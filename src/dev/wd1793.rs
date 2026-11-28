@@ -64,7 +64,17 @@
 //!
 //! The cycles arrive through `tick`, from the machine's interrupt poll, and
 //! the rate they are issued at through `set_pacing_hz` (the resolved
-//! `--throttle`), as for the SIO. `--fast-io` does not reach this device.
+//! `--throttle`), as for the SIO.
+//!
+//! Under `--fast-io` (`set_fast_io`) each time is a cycle and stepping
+//! none, so a transfer runs as fast as the guest's loop takes its bytes,
+//! which it can: a sector's next byte waits for the guest to take the last.
+//! Write Track cannot be shortened that way, because the chip writes a
+//! revolution whether or not the guest keeps up. There each byte slot waits
+//! for the guest's byte instead, and a DRQ left unanswered for a byte time
+//! at the machine's own clock (`FAST_IO_BYTE_WAIT`) means the guest has
+//! stopped writing: the rest of the revolution goes down as zeros with
+//! Lost Data at once, as it would have one byte time at a time.
 
 use crate::console::{DiskImage, DriveBayState, DRIVE_BAYS};
 
@@ -89,6 +99,10 @@ const BYTE_MICROS: u64 = 32;
 /// A revolution in byte times: 200 ms at 300 rpm, 32 us a byte. Write
 /// Track runs from index to index whatever the guest sends.
 const TRACK_BYTES: u32 = 6250;
+/// Under `--fast-io`, how long a Write Track waits on an unanswered DRQ
+/// before taking the guest to have stopped: a byte time at the Kaypro's
+/// clock, in machine cycles whatever the pacing.
+const FAST_IO_BYTE_WAIT: u32 = (crate::system::kaypro::CLOCK_HZ * BYTE_MICROS / 1_000_000) as u32;
 /// The Type I step rates, WD1793 with the 1 MHz clock a 5.25" drive uses,
 /// by the command's low two bits (datasheet table): 6, 12, 20 and 30 ms.
 const STEP_RATE_MS: [u64; 4] = [6, 12, 20, 30];
@@ -158,6 +172,8 @@ pub struct Wd1793 {
     intrq_in: u32,
     /// The rate machine cycles are issued at, for the times above.
     pacing_hz: u64,
+    /// `--fast-io`: the times above are a cycle each.
+    fast_io: bool,
 
     /// The disk in each drive, with the path it came from for the bay's
     /// label.
@@ -197,6 +213,7 @@ impl Wd1793 {
             drq_in: 0,
             intrq_in: 0,
             pacing_hz: crate::system::kaypro::CLOCK_HZ,
+            fast_io: false,
             images: [None, None],
             bay: None,
             loaded: None,
@@ -219,12 +236,30 @@ impl Wd1793 {
         self.pacing_hz = pacing_hz;
     }
 
+    /// Bytes as fast as the guest takes them, no stepping time, and Write
+    /// Track's revolution paced by the guest (module doc).
+    pub fn set_fast_io(&mut self) {
+        self.fast_io = true;
+    }
+
     fn byte_cycles(&self) -> u32 {
+        if self.fast_io {
+            return 1;
+        }
         (self.pacing_hz * BYTE_MICROS / 1_000_000).max(1) as u32
     }
 
     fn ms_cycles(&self, ms: u64) -> u32 {
+        if self.fast_io {
+            return 0;
+        }
         (self.pacing_hz * ms / 1000) as u32
+    }
+
+    /// How long a Write Track waits for its first byte: a revolution.
+    fn revolution_cycles(&self) -> u32 {
+        let byte = if self.fast_io { FAST_IO_BYTE_WAIT } else { self.byte_cycles() };
+        TRACK_BYTES.saturating_mul(byte)
     }
 
     /// Advance by `elapsed` machine cycles: a byte becomes due, a command
@@ -280,6 +315,10 @@ impl Wd1793 {
                 }
                 return;
             }
+            if self.fast_io {
+                self.fast_track_slot(left);
+                return;
+            }
             if self.drq_in > left {
                 self.drq_in -= left;
                 return;
@@ -303,6 +342,35 @@ impl Wd1793 {
             self.drq = true;
             self.drq_in = cost * byte;
         }
+    }
+
+    /// A Write Track's slot under `--fast-io`: the guest's byte as soon as
+    /// it is there, or, after `FAST_IO_BYTE_WAIT` with none, the rest of the
+    /// revolution as zeros.
+    fn fast_track_slot(&mut self, elapsed: u32) {
+        let Some(tw) = &mut self.track_write else {
+            return;
+        };
+        if tw.loaded {
+            tw.loaded = false;
+            tw.stream.push(self.data);
+            tw.used += if self.data == 0xf7 { 2 } else { 1 };
+            if tw.used < TRACK_BYTES {
+                self.drq = true;
+                self.drq_in = FAST_IO_BYTE_WAIT;
+                return;
+            }
+        } else if self.drq_in > elapsed {
+            self.drq_in -= elapsed;
+            return;
+        } else {
+            let rest = TRACK_BYTES.saturating_sub(tw.used);
+            tw.stream.extend(std::iter::repeat_n(0, rest as usize));
+            tw.used = TRACK_BYTES;
+            self.status |= STATUS_LOST_DATA;
+        }
+        self.end_track_write();
+        self.complete_in(self.byte_cycles());
     }
 
     /// Put what a Write Track wrote on the disk: at the index, or where a
@@ -639,7 +707,7 @@ impl Wd1793 {
                     loaded: false,
                     stream: Vec::with_capacity(TRACK_BYTES as usize),
                     used: 0,
-                    first_byte_in: TRACK_BYTES.saturating_mul(self.byte_cycles()),
+                    first_byte_in: self.revolution_cycles(),
                 });
             }
         } else {
@@ -660,7 +728,7 @@ impl Wd1793 {
         let Wd1793 {
             status, track, sector, data, command, intrq, drq, index_pulse, index_counter, selected, motor,
             sector_index, buffer_count, sector_bytes, writing, write_drive, track_write, drq_in, intrq_in,
-            pacing_hz: _session, images, bay: _mirror, loaded: _mid_load,
+            pacing_hz: _session, fast_io: _also_session, images, bay: _mirror, loaded: _mid_load,
         } = self;
         for v in [status, track, sector, data, command] {
             w.u8(*v);
@@ -1332,6 +1400,64 @@ mod tests {
         assert!(!fdc.data_ready());
         fdc.tick(1);
         assert!(fdc.data_ready());
+    }
+
+    /// Under `--fast-io` a sector's bytes come a cycle after each is taken,
+    /// a seek's stepping takes no time, and the completion a cycle each.
+    #[test]
+    fn fast_io_goes_as_fast_as_the_guest() {
+        let mut fdc = Wd1793::new();
+        fdc.set_fast_io();
+        fdc.write(0, 0x88);
+        for _ in 0..SECTOR_SIZE {
+            fdc.tick(1);
+            assert!(fdc.data_ready());
+            fdc.read(3);
+        }
+        fdc.tick(1);
+        assert!(!fdc.interrupt_pending(), "the crc's two cycles");
+        fdc.tick(1);
+        assert!(fdc.interrupt_pending());
+        fdc.write(3, 39);
+        fdc.write(0, 0x13); // seek to 39 at 30 ms a step
+        fdc.tick(1);
+        assert!(fdc.interrupt_pending());
+    }
+
+    /// Under `--fast-io` a Write Track takes each byte as the guest hands it
+    /// over and ends a byte time at the machine's clock after the last,
+    /// writing what the timed revolution writes.
+    #[test]
+    fn fast_io_write_track_ends_when_the_guest_stops() {
+        let stream = kaypro_format_stream(5, |s| 0xa0 + s);
+        let p = image_with_pattern("format-timed");
+        let mut fdc = Wd1793::new();
+        fdc.load_image(0, &p, false);
+        write_track(&mut fdc, 5, &stream);
+        let timed_status = fdc.read(0);
+
+        let q = image_with_pattern("format-fast");
+        let mut fdc = Wd1793::new();
+        fdc.set_fast_io();
+        fdc.load_image(0, &q, false);
+        fdc.write(1, 5);
+        fdc.write(0, 0xf4);
+        for &b in &stream {
+            fdc.tick(1);
+            assert!(fdc.data_ready(), "a byte asked for each cycle");
+            fdc.write(3, b);
+        }
+        fdc.tick(1);
+        assert!(fdc.data_ready(), "the last byte taken, the next asked for");
+        fdc.tick(FAST_IO_BYTE_WAIT - 1);
+        assert!(!fdc.interrupt_pending(), "still waiting on the guest");
+        fdc.tick(1);
+        fdc.tick(1);
+        assert!(fdc.interrupt_pending(), "the rest of the revolution at once");
+        assert_eq!(fdc.read(0), timed_status, "lost data, as timed");
+        assert_eq!(std::fs::read(&q).unwrap(), std::fs::read(&p).unwrap(), "the same track");
+        std::fs::remove_file(&p).ok();
+        std::fs::remove_file(&q).ok();
     }
 
     #[test]

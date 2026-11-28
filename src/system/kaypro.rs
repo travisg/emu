@@ -228,10 +228,12 @@ impl Kaypro {
         self.drive_pio_inputs();
     }
 
-    /// `--fast-io`: the serial ports complete instantly in both directions.
-    /// The floppy keeps its byte time (`dev/wd1793`).
+    /// `--fast-io`: the serial ports complete instantly in both directions,
+    /// and the floppy goes as fast as the guest takes its bytes
+    /// (`dev/wd1793`).
     pub fn set_fast_io(&mut self) {
         self.sio.set_fast_io();
+        self.fdc.set_fast_io();
     }
 
     /// The bitport's lines: what the PIO drives, the rest pulled up.
@@ -883,8 +885,31 @@ mod tests {
     /// track of the image.
     #[test]
     fn the_format_loop_writes_a_track() {
-        let fx = Fixture::new("formatloop");
+        format_loop("formatloop", false);
+    }
+
+    /// The same loop under `--fast-io` writes the same track at the loop's
+    /// own speed, 65 cycles a byte against the disk's 80, and the
+    /// revolution ends a byte time after the guest's last byte rather than
+    /// at the index.
+    #[test]
+    fn the_format_loop_writes_the_same_track_under_fast_io() {
+        let (timed, timed_cycles) = format_loop("formatloop-timed", false);
+        let (fast, fast_cycles) = format_loop("formatloop-fast", true);
+        assert!(timed == fast, "the same image");
+        assert!(timed_cycles >= 6250 * 80, "timed {timed_cycles}: a revolution");
+        assert!(fast_cycles <= 6082 * 66, "fast {fast_cycles}: the loop's own time");
+    }
+
+    /// Run FORMAT's Write Track loop for track 0 on the core; the image
+    /// after, and the cycles the loop took.
+    fn format_loop(name: &str, fast_io: bool) -> (Vec<u8>, u64) {
+        use crate::cpu::Cpu;
+        let fx = Fixture::new(name);
         let (mut sys, _) = fx.build();
+        if fast_io {
+            sys.set_fast_io();
+        }
         let stream = crate::dev::wd1793::kaypro_format_stream(0, |s| 0xa0 + s);
         for (i, &b) in stream.iter().enumerate() {
             sys.ram.write_byte(0x9000 + i as u32, b);
@@ -912,12 +937,24 @@ mod tests {
             0x20, 0xfa,       // 8022 jr nz,801e
             0x18, 0xfe,       // 8024 jr $
         ];
-        run_z80(&mut sys, &program, 0x8000, 0x8024, 1_000_000);
+        // to the write track command, then count the loop's cycles
+        let mut cpu = run_z80(&mut sys, &program, 0x8000, 0x8015, 100);
+        let mut cycles = 0u64;
+        for _ in 0..1_000_000 {
+            if cpu.pc() == 0x8024 {
+                break;
+            }
+            cpu.step(&mut sys);
+            cycles += cpu.last_step_cycles() as u64;
+        }
+        assert_eq!(cpu.pc(), 0x8024, "the loop never finished");
         let image = std::fs::read(&fx.floppy).unwrap();
         for s in 0..10 {
             assert!(image[s * 512..(s + 1) * 512].iter().all(|&b| b == 0xa0 + s as u8), "sector {s}");
         }
         assert_eq!(image[10 * 512], 0x11, "track 1 untouched");
+        assert_ne!(sys.fdc.read(0) & 0x04, 0, "lost data past the guest's last byte");
+        (image, cycles)
     }
 
     /// A write to a protected disk: the chip refuses before the first DRQ
