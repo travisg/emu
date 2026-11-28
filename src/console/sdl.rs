@@ -32,13 +32,19 @@
 //! touches the machine. The debug port's `disk` and `eject` are the same
 //! doors without the window.
 //!
+//! The window is the keyboard's beeper too: a ring of the machine's
+//! [`Bell`] sounds a short tone, if the host has audio. What the Kaypro's
+//! beeper sounded like is not in any document at hand, so the tone is
+//! invented.
+//!
 //! The `sdl2` crate's context types are `!Send`, so main-thread confinement is
 //! enforced by the compiler; and the shutdown flag is polled inside the
 //! already-ticking loop, so the C++ `SDL_PushEvent(SDL_QUIT)` wake-up hack in
 //! `ConsoleSDL::Stop` has no equivalent here.
 
-use super::{ConsoleFrontend, DiskImage, Display, DriveBayDisplay, DriveBaySnapshot, VideoBuffer, DRIVE_BAYS};
+use super::{Bell, ConsoleFrontend, DiskImage, Display, DriveBayDisplay, DriveBaySnapshot, VideoBuffer, DRIVE_BAYS};
 use crate::dev::wd1793::drive_letter;
+use sdl2::audio::{AudioQueue, AudioSpecDesired};
 use sdl2::event::Event;
 use sdl2::keyboard::{Keycode, Mod};
 use sdl2::mouse::MouseButton;
@@ -115,6 +121,49 @@ const ATLAS_SIZE: u32 = ATLAS_GLYPHS_PER_ROW * GLYPH_W;
 
 /// Roughly 60 Hz.
 const FRAME_DELAY: Duration = Duration::from_millis(16);
+
+/// The bell's tone: a square wave this high, this long, this loud (of
+/// full scale). Invented; see the module doc.
+const BELL_HZ: u32 = 880;
+const BELL_MS: u32 = 120;
+const BELL_LEVEL: f32 = 0.2;
+
+/// The bell's voice: an audio queue and the tone it plays, made for the
+/// device's own rate and channels.
+struct Beeper {
+    queue: AudioQueue<i16>,
+    tone: Vec<i16>,
+}
+
+impl Beeper {
+    fn open(sdl: &sdl2::Sdl) -> Result<Self, String> {
+        let audio = sdl.audio()?;
+        let want = AudioSpecDesired { freq: Some(44_100), channels: Some(1), samples: None };
+        let queue = audio.open_queue::<i16, _>(None, &want)?;
+        let (rate, channels) = (queue.spec().freq.max(1) as u32, queue.spec().channels.max(1) as usize);
+        let frames = rate * BELL_MS / 1000;
+        // a few milliseconds' ramp at each end, so it starts and stops
+        // without a click
+        let ramp = (rate / 250).max(1);
+        let mut tone = Vec::with_capacity(frames as usize * channels);
+        for n in 0..frames {
+            let high = (n * BELL_HZ * 2 / rate).is_multiple_of(2);
+            let envelope = n.min(frames - 1 - n).min(ramp) as f32 / ramp as f32;
+            let v = (if high { 1.0 } else { -1.0 } * BELL_LEVEL * envelope * i16::MAX as f32) as i16;
+            tone.extend(std::iter::repeat_n(v, channels));
+        }
+        queue.resume();
+        Ok(Beeper { queue, tone })
+    }
+
+    /// Sound the tone, unless it is sounding already: rings that come
+    /// while it does are heard as the one.
+    fn beep(&self) {
+        if self.queue.size() == 0 {
+            let _ = self.queue.queue_audio(&self.tone);
+        }
+    }
+}
 
 const PHOSPHOR: Color = Color::RGB(0, 255, 0);
 const BLACK: Color = Color::RGB(0, 0, 0);
@@ -324,13 +373,18 @@ pub struct SdlFrontend {
     /// A file chooser up for a drive, and where its answer arrives. One
     /// at a time: clicks on either drive are ignored while it is up.
     chooser: Option<(usize, Receiver<Option<PathBuf>>)>,
+    /// The keyboard's bell, the rings of it last heard, and its voice when
+    /// the host has audio.
+    bell: Bell,
+    heard: u32,
+    beeper: Option<Beeper>,
 }
 
 impl SdlFrontend {
     pub fn new(tx: Sender<u8>, display: Display) -> Result<Self, String> {
         // main.rs routes each Display variant to its own frontend; this one
         // renders character cells and the drive bay beside them.
-        let Display::CharCell { title, video, font_rom, drives } = display else {
+        let Display::CharCell { title, video, font_rom, drives, bell } = display else {
             return Err("SdlFrontend needs a character-cell display".to_string());
         };
         let sdl = sdl2::init()?;
@@ -342,6 +396,9 @@ impl SdlFrontend {
             .map_err(|e| e.to_string())?;
         let canvas = window.into_canvas().accelerated().build().map_err(|e| e.to_string())?;
         video_subsystem.text_input().start();
+        let beeper = Beeper::open(&sdl)
+            .map_err(|e| eprintln!("SdlFrontend: no audio ({e}); the keyboard's bell is silent"))
+            .ok();
 
         Ok(SdlFrontend {
             tx,
@@ -353,6 +410,9 @@ impl SdlFrontend {
             canvas,
             prev_bay: DriveBaySnapshot::default(),
             chooser: None,
+            heard: bell.rings(),
+            bell,
+            beeper,
         })
     }
 
@@ -626,6 +686,13 @@ impl ConsoleFrontend for SdlFrontend {
             }
 
             self.poll_chooser();
+            let rings = self.bell.rings();
+            if rings != self.heard {
+                self.heard = rings;
+                if let Some(beeper) = &self.beeper {
+                    beeper.beep();
+                }
+            }
             // every frame, not just on a dirty screen: the LEDs are a duty
             // over the frame, and the labels change under the doors
             self.video.take_dirty();

@@ -55,6 +55,8 @@ struct Args {
     disks: Vec<PathBuf>,
     /// `--serial SPEC`, given once per spare serial port: their host ends.
     serial: Vec<SerialSpec>,
+    /// `--printer FILE`: a printer on the machine's printer port.
+    printer: Option<PathBuf>,
     /// `--debug PATH`: listen on a Unix socket for a debugger.
     debug: Option<PathBuf>,
     /// `--halt`: start halted, waiting for RUN from the panel or the port.
@@ -83,6 +85,9 @@ fn usage(argv0: &str) -> String {
         for port in s.serial_ports {
             writeln!(out, "  {:<12}{:<18}{port}", "", "--serial").unwrap();
         }
+        if let Some(printer) = s.printer {
+            writeln!(out, "  {:<12}{:<18}{printer}", "", "--printer").unwrap();
+        }
     }
     writeln!(out, "  panel and tty combine with another variant in any order, e.g. ray703-panel-ptb").unwrap();
     writeln!(out).unwrap();
@@ -98,6 +103,7 @@ fn usage(argv0: &str) -> String {
         ("--disk FILE", "mount FILE in place of the default disk (above); again for the next drive"),
         ("--serial pty|tcp:PORT", "a spare serial port (above) on a pty or localhost port; once per port"),
         ("--serial window", "a 703 teletype's port in a teletype window of its own"),
+        ("--printer FILE", "a printer on the printer port (above), appending to FILE"),
         ("--debug SOCKET", "debug port on a unix socket, for tools/emudbg.py"),
         ("--halt", "start halted; needs a panel or --debug to run"),
         ("--restore FILE", "start from a snapshot of the same system"),
@@ -128,6 +134,7 @@ fn parse_args(argv: Vec<String>) -> Result<Args, ()> {
         fast_io: false,
         disks: Vec::new(),
         serial: Vec::new(),
+        printer: None,
         debug: None,
         halt: false,
         restore: None,
@@ -249,6 +256,10 @@ fn parse_args(argv: Vec<String>) -> Result<Args, ()> {
                     }
                 }
             }
+            "--printer" => {
+                let v = value(&mut i).ok_or(())?;
+                args.printer = Some(PathBuf::from(v));
+            }
             "--debug" => {
                 let v = value(&mut i).ok_or(())?;
                 args.debug = Some(PathBuf::from(v));
@@ -329,6 +340,10 @@ fn main() -> ExitCode {
         }
         return ExitCode::FAILURE;
     }
+    if args.printer.is_some() && desc.printer.is_none() {
+        eprintln!("--printer: system '{}' has no printer port", desc.name);
+        return ExitCode::FAILURE;
+    }
 
     // Load the ROM
     let rom = args.rom.unwrap_or_else(|| PathBuf::from(desc.default_rom));
@@ -355,6 +370,7 @@ fn main() -> ExitCode {
         fast_io: args.fast_io,
         disks: args.disks,
         serial: args.serial,
+        printer: args.printer,
     };
     let mut machine = match (desc.factory)(&rom, endpoint, subsystem, &opts) {
         Ok(m) => m,

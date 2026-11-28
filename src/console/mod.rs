@@ -110,6 +110,24 @@ pub trait ConsoleFrontend {
     fn run(&mut self, shutdown: Arc<AtomicBool>);
 }
 
+/// A bell the machine rings and a frontend sounds: a count of rings, which
+/// the frontend compares with the last it heard. Rung on the CPU thread,
+/// heard on the main thread; a count rather than a flag, so no ring is
+/// lost between two looks however close together they come.
+#[derive(Clone, Default)]
+pub struct Bell(Arc<AtomicU32>);
+
+impl Bell {
+    pub fn ring(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many times it has rung.
+    pub fn rings(&self) -> u32 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 /// A character-mode framebuffer shared between the CPU thread (which writes
 /// it through the bus) and a display frontend on the main thread (which reads
 /// it when the dirty flag is set).
@@ -912,6 +930,8 @@ pub enum Display {
         font_rom: Vec<u8>,
         /// The drive bay drawn beside the screen.
         drives: DriveBayDisplay,
+        /// The keyboard's bell.
+        bell: Bell,
     },
     /// The 703's windows, rendered together by one
     /// [`windows::WindowsFrontend`]: SDL allows one context and one event

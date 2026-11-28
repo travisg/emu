@@ -12,7 +12,8 @@
 //! `console::sdl`. The machine here is the bus: a 64K ram, a 4K boot rom and
 //! 4K of video ram bank-switched over the bottom of it, a Z80 SIO whose
 //! channel B is the keyboard, a WD1793 floppy controller with drives A and
-//! B reading raw disk images, and the multi-function latch at port `0x1c`.
+//! B reading raw disk images, and two Z80 PIOs: the system bitport at
+//! `0x1c`-`0x1f` and the Centronics printer port at `0x08`-`0x0b`.
 //!
 //! What's *not* here: the video ram is a [`VideoBuffer`] shared with the
 //! frontend rather than a private `Memory`, and the frontend gets it (plus the
@@ -23,12 +24,13 @@
 //! doors come back as `Bus::change_disk` over the run loop's channel.
 
 use crate::bus::{Bus, IntStatus, MemoryDevice};
-use crate::console::{ConsoleEndpoint, DiskImage, Display, DriveBayDisplay, VideoBuffer};
+use crate::console::{Bell, ConsoleEndpoint, DiskImage, Display, DriveBayDisplay, VideoBuffer};
 use crate::dev::memory::Memory;
 use crate::dev::wd1793::{drive_letter, image_note, Wd1793, DRIVES, IMAGE_SIZE};
+use crate::dev::z80pio::{self, Z80Pio};
 use crate::dev::z80sio::{Ch, Z80Sio};
 use crate::rom;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_ROM: &str = "roms/kaypro/kayproii_u47.bin";
@@ -40,9 +42,9 @@ pub const VIDEO_ROM: &str = "roms/kaypro/kayproii_u43.bin";
 /// rather than a working copy, and `tools/fetch-roms.py` never puts back a
 /// file that is already there, so a write to it would be permanent. A
 /// session on it keeps what it writes until the disk comes out. Not
-/// write-protect: the rom's write loop hangs on a protected disk (see
-/// `dev/wd1793`), which would make an `ERA` on the default floppy the end
-/// of the machine. `--disk` takes a copy to write on for keeps.
+/// write-protect, which would make every `SAVE` or `ERA` on the default
+/// floppy a `Bdos Err On A: Bad Sector`. `--disk` takes a copy to write on
+/// for keeps.
 pub const DEFAULT_FLOPPY: &str = "disks/mbasic-games.img";
 
 pub const WINDOW_TITLE: &str = "Kaypro II Emulator";
@@ -50,6 +52,10 @@ pub const WINDOW_TITLE: &str = "Kaypro II Emulator";
 /// What `--serial` connects to the host: SIO channel A on ports 0x04/0x06,
 /// the back panel's RS-232 connector. (Channel B is the keyboard.)
 pub const SERIAL_PORT: &str = "SIO channel A, the RS-232 port";
+
+/// What `--printer` plugs a printer into: its name, and its line in `-h`.
+pub const PRINTER_PORT_NAME: &str = "the Centronics port";
+pub const PRINTER_PORT: &str = "a printer on the Centronics port, printing into FILE; none without it";
 
 /// The Z80's clock.
 pub const CLOCK_HZ: u64 = 2_500_000;
@@ -69,15 +75,20 @@ const VIDEO_ROM_SIZE: usize = 2 * 1024;
 
 const VIDEO_BASE: u16 = 0x3000;
 
-// port 0x1c control latch bits. The drive selects are active high: the
-// rom's select routine (at $049c) clears both bits, ors in the drive
-// number plus one and writes it back, so A is bit 0 set and B bit 1 set.
-// The motor bit is active low, and the rom's motor-off (set 6, at $04b5)
-// leaves the selects as they were.
-const LATCH_DRIVE_A: u8 = 1 << 0;
-const LATCH_DRIVE_B: u8 = 1 << 1;
-const LATCH_MOTOR_OFF: u8 = 1 << 6;
-const LATCH_BANK1: u8 = 1 << 7; // rom/video bank in
+// The bitport's lines: the system PIO's channel A at 0x1c, which the
+// rom's init table puts in mode 3 with bit 3 the one input. The drive
+// selects are active high: the rom's select routine (at $049c) clears both
+// bits, ors in the drive number plus one and writes it back, so A is bit 0
+// set and B bit 1 set. The motor bit is active low, and the rom's
+// motor-off (set 6, at $04b5) leaves the selects as they were. Bit 2
+// selects side 2 and bit 5 (low) double density, which nothing reads: the
+// image is one side, double density. Bits 3 and 4 are the printer's.
+const BIT_DRIVE_A: u8 = 1 << 0;
+const BIT_DRIVE_B: u8 = 1 << 1;
+const BIT_PRINTER_READY: u8 = 1 << 3;
+const BIT_PRINTER_STROBE: u8 = 1 << 4;
+const BIT_MOTOR_OFF: u8 = 1 << 6;
+const BIT_BANK1: u8 = 1 << 7; // rom/video bank in
 
 pub struct Kaypro {
     ram: Memory,
@@ -95,12 +106,31 @@ pub struct Kaypro {
     /// the emulator runs from the top of the checkout -- the same
     /// assumption every default under `roms/` and `disks/` makes.
     stock_floppy: PathBuf,
-    /// Port `0x1c`, a read/write system port. Bit 7 selects the bank (set =
-    /// rom + video ram visible), bits 0-1 are the drive selects, and bit 6
-    /// is the active-low drive-motor control. Reset with the rom banked
-    /// in. Reads return the byte as written -- the BIOS depends on that,
-    /// see `io_read8`.
-    control_latch: u8,
+    /// The system PIO, `0x1c`-`0x1f`: channel A the bitport -- bit 7
+    /// selects the bank (set = rom + video ram visible), bits 0-1 the
+    /// drives, bit 6 the active-low drive motors, bits 3 and 4 the
+    /// printer's READY and STROBE -- and channel B wired to nothing but
+    /// solder pads (Theory of Operation, I/O). A line the chip is not
+    /// driving reads high: at power-on the PIO drives nothing, and the rom
+    /// is there to run, so the bank line is pulled up.
+    sys_pio: Z80Pio,
+    /// The general-purpose PIO, `0x08`-`0x0b`: channel A the Centronics
+    /// port's data lines, channel B to solder pads.
+    gp_pio: Z80Pio,
+    /// The STROBE line as last driven, for its rising edge.
+    strobe: bool,
+    /// `--printer`: where what is printed goes, when a printer is plugged
+    /// into the Centronics port. With none, READY reads busy, and the rom's
+    /// LIST waits for it as it would for a printer switched off.
+    printer: Option<Box<dyn Write + Send>>,
+    /// The Z80's HALT*, which gates the floppy's NMI (`poll_interrupts`).
+    cpu_halted: bool,
+    /// The keyboard's beeper: SIO channel B's transmit line "is used only
+    /// for the keyboard bell" (Theory of Operation, serial I/O, B2). The
+    /// rom rings it with a 4 for a ^G ("BELL sends a 4 to the keyboard to
+    /// beep"); what the keyboard's undumped firmware made of other bytes is
+    /// not known, so any byte rings it.
+    bell: Bell,
 }
 
 /// Whether two paths name the same file. A path that does not resolve is
@@ -154,7 +184,9 @@ impl Kaypro {
         fdc.load_image(0, floppy_path, same_file(floppy_path, stock_floppy));
 
         let video = VideoBuffer::new(VIDEO_RAM_SIZE);
-        let display = Display::CharCell { title: WINDOW_TITLE, video: video.clone(), font_rom, drives };
+        let bell = Bell::default();
+        let display =
+            Display::CharCell { title: WINDOW_TITLE, video: video.clone(), font_rom, drives, bell: bell.clone() };
 
         let mut sys = Kaypro {
             ram: Memory::new(RAM_SIZE),
@@ -167,9 +199,15 @@ impl Kaypro {
             // the rom sets the baud rates before it programs the channels
             sio: Z80Sio::new(CLOCK_HZ),
             stock_floppy: stock_floppy.to_path_buf(),
-            control_latch: LATCH_BANK1,
+            sys_pio: Z80Pio::new(),
+            gp_pio: Z80Pio::new(),
+            strobe: false,
+            printer: None,
+            cpu_halted: false,
+            bell,
         };
-        sys.select_fdc();
+        sys.drive_pio_inputs();
+        sys.bitport_changed();
         Ok((sys, display))
     }
 
@@ -182,27 +220,72 @@ impl Kaypro {
         self.serial = Some(line);
     }
 
+    /// Plug a printer into the Centronics port: what it prints goes to
+    /// `out`, a byte at a time as it is strobed in. It is always ready --
+    /// the paper never runs out and the head is never busy.
+    pub fn attach_printer(&mut self, out: Box<dyn Write + Send>) {
+        self.printer = Some(out);
+        self.drive_pio_inputs();
+    }
+
     /// `--fast-io`: the serial ports complete instantly in both directions.
-    /// The floppy keeps its byte time, which is what the rom's HALT loops
-    /// need -- see `dev/wd1793`.
+    /// The floppy keeps its byte time (`dev/wd1793`).
     pub fn set_fast_io(&mut self) {
         self.sio.set_fast_io();
     }
 
+    /// The bitport's lines: what the PIO drives, the rest pulled up.
+    fn system_bits(&self) -> u8 {
+        let (driven, value) = self.sys_pio.lines(z80pio::A);
+        value | !driven
+    }
+
     fn bank1(&self) -> bool {
-        self.control_latch & LATCH_BANK1 != 0
+        self.system_bits() & BIT_BANK1 != 0
     }
 
     fn drive_a_selected(&self) -> bool {
-        self.control_latch & LATCH_DRIVE_A != 0
+        self.system_bits() & BIT_DRIVE_A != 0
     }
 
     fn drive_b_selected(&self) -> bool {
-        self.control_latch & LATCH_DRIVE_B != 0
+        self.system_bits() & BIT_DRIVE_B != 0
     }
 
     fn motor_on(&self) -> bool {
-        self.control_latch & LATCH_MOTOR_OFF == 0
+        self.system_bits() & BIT_MOTOR_OFF == 0
+    }
+
+    /// What the PIOs' input lines see: READY from a printer, if one is
+    /// plugged in, and every other line pulled up.
+    fn drive_pio_inputs(&mut self) {
+        let ready = if self.printer.is_some() { BIT_PRINTER_READY } else { 0 };
+        self.sys_pio.set_input(z80pio::A, !BIT_PRINTER_READY | ready);
+        self.sys_pio.set_input(z80pio::B, 0xff);
+        self.gp_pio.set_input(z80pio::A, 0xff);
+        self.gp_pio.set_input(z80pio::B, 0xff);
+    }
+
+    /// The bitport's lines may have moved: the drives follow them, and a
+    /// rising STROBE hands the printer the byte on the Centronics port's
+    /// data lines.
+    fn bitport_changed(&mut self) {
+        self.select_fdc();
+        let strobe = self.system_bits() & BIT_PRINTER_STROBE != 0;
+        let rising = strobe && !self.strobe;
+        self.strobe = strobe;
+        if !rising {
+            return;
+        }
+        let (driven, value) = self.gp_pio.lines(z80pio::A);
+        let byte = value | !driven;
+        if let Some(out) = self.printer.as_mut() {
+            if let Err(e) = out.write_all(&[byte]).and_then(|_| out.flush()) {
+                eprintln!("Kaypro: printer: {e}; unplugged");
+                self.printer = None;
+                self.drive_pio_inputs();
+            }
+        }
     }
 
     /// Hand queued keystrokes to the keyboard end of SIO channel B's line;
@@ -222,9 +305,9 @@ impl Kaypro {
         }
     }
 
-    /// The latch's drive selects and motor bit, to the controller: A, else
-    /// B, else none (not ready). Follows every latch write, so the selected
-    /// drive's light is lit for exactly as long as the latch says.
+    /// The bitport's drive selects and motor bit, to the controller: A,
+    /// else B, else none (not ready). Follows every change to the lines, so
+    /// the selected drive's light is lit for exactly as long as they say.
     fn select_fdc(&mut self) {
         let drive = if self.drive_a_selected() {
             Some(0)
@@ -265,23 +348,30 @@ impl Bus for Kaypro {
         self.ram.write_byte(addr as u32, val);
     }
 
-    /// The same decode as `read8`, which has no side effects on this
-    /// machine -- the video ram is a locked buffer, the floppy and SIO are
-    /// on ports.
     /// IRQ is the SIO's INT: the rom programs both channels with WR1 = 0,
     /// so the line is wired but nothing on this machine ever requests
     /// service. NMI is the floppy controller's INTRQ or DRQ, and that one
     /// is the disk system: the rom's transfer loops sleep in HALT for each
     /// byte's DRQ and for the completion, with a RET planted at 0x0066 to
-    /// return them past the HALT. Keystrokes reach the keyboard's line, the
-    /// serial port's far end its own, and the SIO's frames and the
-    /// floppy's bytes advance here, once an instruction.
+    /// return them past the HALT. The lines reach NMI* only while the Z80
+    /// is halted: ORed by U61, inverted by U73 "and negative ANDed with the
+    /// HALT* output from the processor" (Theory of Operation, interrupt
+    /// decode, A8). So a request makes its edge when the loop reaches its
+    /// HALT, however early it came, and code that polls the status
+    /// register -- FORMAT.COM's Restore -- takes no NMI into whatever is at
+    /// 0x0066. Keystrokes reach the keyboard's line, the serial port's far
+    /// end its own, and the SIO's frames and the floppy's bytes advance
+    /// here, once an instruction.
     fn poll_interrupts(&mut self, elapsed_cycles: u32) -> IntStatus {
         self.poll_keyboard();
         self.poll_serial();
         self.sio.tick(elapsed_cycles);
         self.fdc.tick(elapsed_cycles);
-        IntStatus { irq: self.sio.int_pending(), nmi: self.fdc.nmi_line(), firq: false }
+        IntStatus { irq: self.sio.int_pending(), nmi: self.fdc.nmi_line() && self.cpu_halted, firq: false }
+    }
+
+    fn set_halt_line(&mut self, halted: bool) {
+        self.cpu_halted = halted;
     }
 
     fn interrupt_acknowledge(&mut self) -> u8 {
@@ -351,12 +441,15 @@ impl Bus for Kaypro {
         use crate::snapshot::Snapshot;
         let Kaypro {
             ram, rom, video, console: _session, serial: _session_too, fdc, sio, stock_floppy: _session_path,
-            control_latch,
+            sys_pio, gp_pio, strobe, printer: _session_printer, cpu_halted: _the_cores,
+            bell: _a_sound_not_state,
         } = self;
         w.section(b"RAM ", |w| ram.save(w));
         w.section(b"ROM ", |w| rom.save(w));
         w.section(b"VRAM", |w| w.bytes(&video.contents()));
-        w.u8(*control_latch);
+        w.section(b"PIOS", |w| sys_pio.save(w));
+        w.section(b"PIOG", |w| gp_pio.save(w));
+        w.bool(*strobe);
         w.section(b"SIO ", |w| sio.save(w));
         // the fdc last: nothing after it can fail once its disks are in
         let mut disks = Ok(());
@@ -369,15 +462,24 @@ impl Bus for Kaypro {
         r.section(b"RAM ", |r| self.ram.load(r))?;
         r.section(b"ROM ", |r| self.rom.load(r))?;
         r.section(b"VRAM", |r| self.video.set_contents(r.bytes()?))?;
-        self.control_latch = r.u8()?;
+        r.section(b"PIOS", |r| self.sys_pio.load(r))?;
+        r.section(b"PIOG", |r| self.gp_pio.load(r))?;
+        self.strobe = r.bool()?;
         r.section(b"SIO ", |r| self.sio.load(r))?;
-        r.section(b"FDC ", |r| self.fdc.load_state(r))
+        r.section(b"FDC ", |r| self.fdc.load_state(r))?;
+        // the lines the session drives in: READY is this session's printer
+        self.drive_pio_inputs();
+        self.select_fdc();
+        Ok(())
     }
 
     fn commit_loaded_disks(&mut self) {
         self.fdc.commit_loaded();
     }
 
+    /// The same decode as `read8`, which has no side effects on this
+    /// machine -- the video ram is a locked buffer, the floppy and SIO are
+    /// on ports.
     fn peek8(&self, addr: u32) -> Option<u8> {
         let addr = (addr & 0xffff) as u16;
         Some(if self.bank1() && addr < ROM_SIZE as u16 {
@@ -399,9 +501,14 @@ impl Bus for Kaypro {
             0x07 => self.sio.read_control(Ch::B),
             // floppy: status, track, sector, data
             0x10..=0x13 => self.fdc.read((port & 0x03) as u8),
-            // System port: reads back exactly what was written. The BIOS
-            // keeps the drive-motor state in the latch itself -- before
-            // every disk operation it reads the port, tests bit 6, and only
+            // the printer's data port, and the PIOs' channels on solder pads
+            0x08 => self.gp_pio.read_data(z80pio::A),
+            0x0a => self.gp_pio.read_data(z80pio::B),
+            0x1e => self.sys_pio.read_data(z80pio::B),
+            // The bitport: its output bits read back exactly as written,
+            // and bit 3, READY, off the printer's line. The BIOS keeps the
+            // drive-motor state in the port itself -- before every disk
+            // operation it reads the port, tests bit 6, and only
             // when it believes the motors are off pays a 50 x 16ms spin-up
             // delay. The C++ instead returned the FDC's INTRQ/DRQ lines in
             // bits 6-7 on read; since a force-interrupt precedes the check,
@@ -410,7 +517,7 @@ impl Bus for Kaypro {
             // uncapped, and a two-minute program load under --throttle.
             // Nothing polls INTRQ/DRQ here: the BIOS waits for the disk
             // with HALT, woken by the lines' NMI gate (`poll_interrupts`).
-            0x1c => self.control_latch,
+            0x1c => self.sys_pio.read_data(z80pio::A),
             _ => 0,
         }
     }
@@ -421,8 +528,7 @@ impl Bus for Kaypro {
             0x00 => self.sio.set_clock_hz(Ch::A, 16 * COM8116_BAUD[(val & 0x0f) as usize]),
             0x0c => self.sio.set_clock_hz(Ch::B, 16 * COM8116_BAUD[(val & 0x0f) as usize]),
             // serial port A: down the line to whatever `--serial` plugged
-            // in, or into the ether. The keyboard channel has nothing
-            // listening.
+            // in, or into the ether
             0x04 => {
                 if let Some(line) = self.serial.as_mut() {
                     line.put_char(val);
@@ -430,19 +536,32 @@ impl Bus for Kaypro {
                 self.sio.write_data(Ch::A, val);
             }
             0x06 => self.sio.write_control(Ch::A, val),
-            0x05 => self.sio.write_data(Ch::B, val),
-            0x07 => self.sio.write_control(Ch::B, val),
-            // PIO 1: unmodelled
-            0x08..=0x0b => {}
-            0x10..=0x13 => self.fdc.write((port & 0x03) as u8, val),
-            // bank register and floppy PIO: unmodelled
-            0x14..=0x17 => {}
-            0x1c => {
-                self.control_latch = val;
-                self.select_fdc();
+            // down the keyboard's line, to its beeper
+            0x05 => {
+                self.bell.ring();
+                self.sio.write_data(Ch::B, val);
             }
-            // PIO 2 control and channel B: unmodelled
-            0x1d..=0x1f => {}
+            0x07 => self.sio.write_control(Ch::B, val),
+            // the general-purpose PIO: the Centronics port's data, and B
+            0x08 => self.gp_pio.write_data(z80pio::A, val),
+            0x09 => self.gp_pio.write_control(z80pio::A, val),
+            0x0a => self.gp_pio.write_data(z80pio::B, val),
+            0x0b => self.gp_pio.write_control(z80pio::B, val),
+            0x10..=0x13 => self.fdc.write((port & 0x03) as u8, val),
+            // U57's output 5, which selects nothing on the Kaypro II
+            0x14..=0x17 => {}
+            // the system PIO: the bitport, whose lines a mode change moves
+            // as much as a data write, and B
+            0x1c => {
+                self.sys_pio.write_data(z80pio::A, val);
+                self.bitport_changed();
+            }
+            0x1d => {
+                self.sys_pio.write_control(z80pio::A, val);
+                self.bitport_changed();
+            }
+            0x1e => self.sys_pio.write_data(z80pio::B, val),
+            0x1f => self.sys_pio.write_control(z80pio::B, val),
             _ => eprintln!("out to unknown port {port:#x}"),
         }
     }
@@ -457,6 +576,18 @@ mod tests {
     /// A bay with nobody at its doors.
     fn bay() -> DriveBayDisplay {
         DriveBayDisplay { state: DriveBayState::new(), control: DriveControl(std::sync::mpsc::channel().0) }
+    }
+
+    /// The PIOs as the rom's init table (at 0x05d7) leaves them: every
+    /// channel's interrupts off, the bitport at 0x81 in mode 3 with bit 3
+    /// the one input, the Centronics data port in mode 0, its B in mode 1.
+    fn rom_init((mut sys, display): (Kaypro, Display)) -> (Kaypro, Display) {
+        for (port, val) in
+            [(0x1d, 0x03), (0x1c, 0x81), (0x1d, 0xcf), (0x1d, 0x08), (0x09, 0x03), (0x09, 0x0f), (0x0b, 0x03), (0x0b, 0x4f)]
+        {
+            sys.io_write8(port, val);
+        }
+        (sys, display)
     }
 
     struct Fixture {
@@ -489,7 +620,7 @@ mod tests {
         fn build(&self) -> (Kaypro, Display) {
             let (_tx, rx) = std::sync::mpsc::channel();
             let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
-            Kaypro::new(&self.rom, &self.video_rom, &self.floppy, &self.stock, console, bay()).unwrap()
+            rom_init(Kaypro::new(&self.rom, &self.video_rom, &self.floppy, &self.stock, console, bay()).unwrap())
         }
     }
 
@@ -653,7 +784,7 @@ mod tests {
         let fx = Fixture::new("kbd");
         let (tx, rx) = std::sync::mpsc::channel();
         let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
-        let (mut sys, _) = Kaypro::new(&fx.rom, &fx.video_rom, &fx.floppy, &fx.stock, console, bay()).unwrap();
+        let (mut sys, _) = rom_init(Kaypro::new(&fx.rom, &fx.video_rom, &fx.floppy, &fx.stock, console, bay()).unwrap());
         init_keyboard(&mut sys);
         assert_eq!(sys.io_read8(0x07) & 0x01, 0);
         tx.send(b'x').unwrap();
@@ -665,14 +796,15 @@ mod tests {
         assert_eq!(sys.io_read8(0x07) & 0x01, 0);
     }
 
-    /// The floppy controller's INTRQ and DRQ are the NMI line: a read
-    /// sector raises it for each byte, a byte time apart, and reading the
-    /// data register drops it again -- the edges the rom's `HALT; INI` loop
-    /// sleeps for.
+    /// The floppy controller's INTRQ and DRQ are the NMI line while the
+    /// Z80 is halted: a read sector raises it for each byte, a byte time
+    /// apart, and reading the data register drops it again -- the edges
+    /// the rom's `HALT; INI` loop sleeps for.
     #[test]
     fn the_floppy_drives_nmi_a_byte_at_a_time() {
         let fx = Fixture::new("nmi");
         let (mut sys, _) = fx.build();
+        sys.set_halt_line(true); // asleep in the loop's HALT
         assert!(!sys.poll_interrupts(0).nmi);
         sys.io_write8(0x1c, 0x81); // bank in, drive a selected, motors on
         sys.io_write8(0x10, 0x88); // read sector
@@ -683,6 +815,218 @@ mod tests {
         assert!(sys.poll_interrupts(80).nmi, "the next");
     }
 
+    /// HALT* gates the floppy's NMI: a request raised while the Z80 runs
+    /// reaches the pin only once it halts. A guest polling the status
+    /// register takes no NMI however long the request stands.
+    #[test]
+    fn the_floppys_nmi_waits_for_halt() {
+        let fx = Fixture::new("nmigate");
+        let (mut sys, _) = fx.build();
+        sys.io_write8(0x1c, 0x81);
+        sys.io_write8(0x10, 0x00); // restore: INTRQ when the stepping ends
+        sys.set_halt_line(false);
+        assert!(!sys.poll_interrupts(1_000_000).nmi, "running: gated off");
+        assert_eq!(sys.io_read8(0x10) & 0x01, 0, "though the command is done");
+        sys.io_write8(0x10, 0x88); // read sector: DRQ a byte time on
+        assert!(!sys.poll_interrupts(80).nmi, "a drq while running");
+        sys.set_halt_line(true);
+        assert!(sys.poll_interrupts(0).nmi, "the pin follows the halt");
+        sys.set_halt_line(false);
+        assert!(!sys.poll_interrupts(0).nmi, "and drops on the wake");
+    }
+
+    /// Run the Z80 on `sys` from `pc` until it reaches `end`, at most
+    /// `limit` instructions; the cpu as it was there.
+    fn run_z80(sys: &mut Kaypro, program: &[u8], pc: u16, end: u16, limit: u32) -> crate::cpu::z80::CpuZ80 {
+        use crate::cpu::Cpu;
+        for (i, &b) in program.iter().enumerate() {
+            sys.write8(pc as u32 + i as u32, b);
+        }
+        let mut cpu = crate::cpu::z80::CpuZ80::new();
+        assert!(cpu.set_register("PC", pc as u32));
+        assert!(cpu.set_register("SP", 0xf000));
+        for _ in 0..limit {
+            if cpu.pc() == end as u32 {
+                return cpu;
+            }
+            cpu.step(sys);
+        }
+        panic!("never reached {end:#06x}; pc {:#06x}", cpu.pc());
+    }
+
+    /// A guest that polls the status register while the controller
+    /// interrupts takes no NMI, the Z80 never halting: FORMAT.COM's Restore,
+    /// with nothing at 0x0066 to come back from one.
+    #[test]
+    fn a_polled_command_takes_no_nmi() {
+        use crate::cpu::Cpu;
+        let fx = Fixture::new("polled");
+        let (mut sys, _) = fx.build();
+        sys.io_write8(0x1c, 0x01); // ram in, drive a, motors on
+        assert_eq!(sys.read8(0x66), 0, "a nop slide into the program");
+        #[rustfmt::skip]
+        let program = [
+            0xaf,             // 8000 xor a
+            0xd3, 0x10,       // 8001 out (0x10),a   restore
+            0xdb, 0x10,       // 8003 in a,(0x10)
+            0xcb, 0x47,       // 8005 bit 0,a
+            0x20, 0xfa,       // 8007 jr nz,8003
+            0x18, 0xfe,       // 8009 jr $
+        ];
+        let cpu = run_z80(&mut sys, &program, 0x8000, 0x8009, 100_000);
+        // the INTRQ rose and the loop's next status read took it down
+        assert_eq!(cpu.registers().iter().find(|r| r.name == "SP").unwrap().value, 0xf000, "nothing stacked");
+    }
+
+    /// FORMAT.COM's own Write Track loop -- `HALT; OUTI` for each byte, a
+    /// RET planted at 0x0066, then a busy poll -- on the core, formats a
+    /// track of the image.
+    #[test]
+    fn the_format_loop_writes_a_track() {
+        let fx = Fixture::new("formatloop");
+        let (mut sys, _) = fx.build();
+        let stream = crate::dev::wd1793::kaypro_format_stream(0, |s| 0xa0 + s);
+        for (i, &b) in stream.iter().enumerate() {
+            sys.ram.write_byte(0x9000 + i as u32, b);
+        }
+        let [lo, hi] = (stream.len() as u16).to_le_bytes();
+        #[rustfmt::skip]
+        let program = [
+            0x3e, 0x01,       // 8000 ld a,0x01
+            0xd3, 0x1c,       // 8002 out (0x1c),a   ram in, drive a, motors on
+            0x3e, 0xc9,       // 8004 ld a,0xc9
+            0x32, 0x66, 0x00, // 8006 ld (0x0066),a  ret
+            0x21, 0x00, 0x90, // 8009 ld hl,0x9000
+            0x11, lo, hi,     // 800c ld de,len
+            0x0e, 0x13,       // 800f ld c,0x13
+            0x3e, 0xf4,       // 8011 ld a,0xf4
+            0xd3, 0x10,       // 8013 out (0x10),a   write track
+            0x76,             // 8015 halt
+            0xed, 0xa3,       // 8016 outi
+            0x1b,             // 8018 dec de
+            0x7a,             // 8019 ld a,d
+            0xb3,             // 801a or e
+            0xc2, 0x15, 0x80, // 801b jp nz,8015
+            0xdb, 0x10,       // 801e in a,(0x10)
+            0xcb, 0x47,       // 8020 bit 0,a
+            0x20, 0xfa,       // 8022 jr nz,801e
+            0x18, 0xfe,       // 8024 jr $
+        ];
+        run_z80(&mut sys, &program, 0x8000, 0x8024, 1_000_000);
+        let image = std::fs::read(&fx.floppy).unwrap();
+        for s in 0..10 {
+            assert!(image[s * 512..(s + 1) * 512].iter().all(|&b| b == 0xa0 + s as u8), "sector {s}");
+        }
+        assert_eq!(image[10 * 512], 0x11, "track 1 untouched");
+    }
+
+    /// A write to a protected disk: the chip refuses before the first DRQ
+    /// and its INTRQ stands, so each of the loop's `HALT`s is a fresh NMI
+    /// edge, and the loop runs through its 512 writing nothing, to find
+    /// Write Protect in the status. CP/M makes that a Bad Sector.
+    #[test]
+    fn a_protected_disk_lets_the_write_loop_run_out() {
+        let fx = Fixture::new("protected");
+        let mut perms = std::fs::metadata(&fx.floppy).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&fx.floppy, perms).unwrap();
+        let (mut sys, _) = fx.build();
+        #[rustfmt::skip]
+        let program = [
+            0x3e, 0x01,       // 8000 ld a,0x01
+            0xd3, 0x1c,       // 8002 out (0x1c),a   ram in, drive a, motors on
+            0x3e, 0xc9,       // 8004 ld a,0xc9
+            0x32, 0x66, 0x00, // 8006 ld (0x0066),a  ret
+            0x21, 0x00, 0x90, // 8009 ld hl,0x9000
+            0x11, 0x00, 0x02, // 800c ld de,512
+            0x0e, 0x13,       // 800f ld c,0x13
+            0x3e, 0xa8,       // 8011 ld a,0xa8
+            0xd3, 0x10,       // 8013 out (0x10),a   write sector
+            0x76,             // 8015 halt
+            0xed, 0xa3,       // 8016 outi
+            0x1b,             // 8018 dec de
+            0x7a,             // 8019 ld a,d
+            0xb3,             // 801a or e
+            0xc2, 0x15, 0x80, // 801b jp nz,8015
+            0xdb, 0x10,       // 801e in a,(0x10)
+            0x18, 0xfe,       // 8020 jr $
+        ];
+        run_z80(&mut sys, &program, 0x8000, 0x8020, 100_000);
+        assert_ne!(sys.fdc.read(0) & 0x40, 0, "write protect");
+        assert!(std::fs::read(&fx.floppy).unwrap().iter().all(|&b| b == 0x11), "nothing written");
+    }
+
+    /// At power-on the system PIO drives nothing and the bitport's lines
+    /// are pulled up: the rom is in, the motors are off, and a read is the
+    /// lines -- READY busy, with no printer.
+    #[test]
+    fn the_bitport_powers_up_driving_nothing_with_the_rom_in() {
+        let fx = Fixture::new("powerup");
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
+        let (mut sys, _) = Kaypro::new(&fx.rom, &fx.video_rom, &fx.floppy, &fx.stock, console, bay()).unwrap();
+        assert_eq!(sys.read8(0x0005), 0x05, "the rom");
+        assert!(!sys.motor_on());
+        assert_eq!(sys.io_read8(0x1c), 0xf7);
+        sys.io_write8(0x1c, 0x01);
+        assert_eq!(sys.read8(0x0005), 0x05, "a write before mode 3 drives nothing");
+    }
+
+    /// A printer on the Centronics port: READY reads ready, and the byte on
+    /// the data port goes to it on STROBE's rising edge -- the rom's LIST
+    /// routine, port by port. Unplugged, READY reads busy.
+    #[test]
+    fn the_printer_takes_a_byte_on_strobe() {
+        #[derive(Clone, Default)]
+        struct Paper(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Paper {
+            fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let fx = Fixture::new("printer");
+        let (mut sys, _) = fx.build();
+        assert_eq!(sys.io_read8(0x1c) & 0x08, 0, "no printer: busy");
+        let paper = Paper::default();
+        sys.attach_printer(Box::new(paper.clone()));
+        let list = |sys: &mut Kaypro, c: u8| {
+            assert_ne!(sys.io_read8(0x1c) & 0x08, 0, "ready");
+            sys.io_write8(0x08, c);
+            let bits = sys.io_read8(0x1c);
+            sys.io_write8(0x1c, bits | 0x10);
+            sys.io_write8(0x1c, bits & !0x10);
+        };
+        for &c in b"OK\r\n" {
+            list(&mut sys, c);
+        }
+        sys.io_write8(0x08, b'x');
+        let bits = sys.io_read8(0x1c);
+        sys.io_write8(0x1c, bits | 0x10);
+        sys.io_write8(0x1c, bits | 0x10); // held high: no second byte
+        assert_eq!(*paper.0.lock().unwrap(), b"OK\r\nx");
+        assert_eq!(sys.io_read8(0x08), b'x', "the data port reads back");
+    }
+
+    /// A byte down the keyboard's line rings its bell, which the window
+    /// holds: the rom's ^G is a 4 written to the channel's data port.
+    #[test]
+    fn a_byte_to_the_keyboard_rings_its_bell() {
+        let fx = Fixture::new("bell");
+        let (mut sys, display) = fx.build();
+        let Display::CharCell { bell, .. } = display else {
+            panic!("a character screen");
+        };
+        assert_eq!(bell.rings(), 0);
+        sys.io_write8(0x05, 0x04);
+        assert_eq!(bell.rings(), 1);
+        sys.io_write8(0x04, 0x07);
+        assert_eq!(bell.rings(), 1, "the serial port's BEL is the far end's");
+    }
+
     /// The baud rate generator's code sets the rate: 9600 is 260 cycles a
     /// character.
     #[test]
@@ -690,7 +1034,7 @@ mod tests {
         let fx = Fixture::new("baud");
         let (tx, rx) = std::sync::mpsc::channel();
         let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
-        let (mut sys, _) = Kaypro::new(&fx.rom, &fx.video_rom, &fx.floppy, &fx.stock, console, bay()).unwrap();
+        let (mut sys, _) = rom_init(Kaypro::new(&fx.rom, &fx.video_rom, &fx.floppy, &fx.stock, console, bay()).unwrap());
         init_keyboard(&mut sys);
         sys.io_write8(0x0c, 0x0e);
         tx.send(b'y').unwrap();
@@ -744,7 +1088,7 @@ mod tests {
         let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
         let bay = bay();
         let state = bay.state.clone();
-        let (mut sys, _) = Kaypro::new(&fx.rom, &fx.video_rom, &fx.floppy, &fx.stock, console, bay).unwrap();
+        let (mut sys, _) = rom_init(Kaypro::new(&fx.rom, &fx.video_rom, &fx.floppy, &fx.stock, console, bay).unwrap());
         assert_eq!(state.mounted(0), Some(fx.floppy.clone()));
         assert_eq!(state.mounted(1), None);
         sys.io_write8(0x1c, 0x82); // select B
@@ -794,7 +1138,7 @@ mod tests {
         let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
         let bay = bay();
         let state = bay.state.clone();
-        let (mut sys, _) = Kaypro::new(&fx.rom, &fx.video_rom, &fx.floppy, &fx.stock, console, bay).unwrap();
+        let (mut sys, _) = rom_init(Kaypro::new(&fx.rom, &fx.video_rom, &fx.floppy, &fx.stock, console, bay).unwrap());
         let short = fx.dir.join("short.img");
         std::fs::write(&short, [0u8; 512]).unwrap();
         let err = sys.change_disk(0, Some(DiskImage::open(short).unwrap())).unwrap_err();
@@ -807,9 +1151,10 @@ mod tests {
     }
 
     /// Write sector `sector` of track 0 on the selected drive with
-    /// `byte`, through the ports and the NMI line, as the rom's loop does;
-    /// returns the status at the end.
+    /// `byte`, through the ports and the NMI line, as the rom's loop does,
+    /// halted between bytes; returns the status at the end.
     fn write_sector_through_the_ports(sys: &mut Kaypro, sector: u8, byte: u8) -> u8 {
+        sys.set_halt_line(true);
         sys.io_write8(0x11, 0); // track
         sys.io_write8(0x12, sector);
         sys.io_write8(0x10, 0xa8); // write sector
@@ -859,7 +1204,7 @@ mod tests {
         let fx = Fixture::new("stock");
         let (_tx, rx) = std::sync::mpsc::channel();
         let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
-        let (mut sys, _) = Kaypro::new(&fx.rom, &fx.video_rom, &fx.stock, &fx.stock, console, bay()).unwrap();
+        let (mut sys, _) = rom_init(Kaypro::new(&fx.rom, &fx.video_rom, &fx.stock, &fx.stock, console, bay()).unwrap());
         sys.io_write8(0x1c, 0x81);
         assert_eq!(sys.io_read8(0x10) & 0x40, 0, "writable, not protected");
         let status = write_sector_through_the_ports(&mut sys, 0, 0x5a);
@@ -893,7 +1238,7 @@ mod tests {
         // a missing floppy is not: the controller just reports not-ready
         let (_tx, rx) = std::sync::mpsc::channel();
         let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
-        let (mut sys, _) = Kaypro::new(&fx.rom, &fx.video_rom, &bad, &fx.stock, console, bay()).unwrap();
+        let (mut sys, _) = rom_init(Kaypro::new(&fx.rom, &fx.video_rom, &bad, &fx.stock, console, bay()).unwrap());
         sys.io_write8(0x1c, 0x81);
         assert_ne!(sys.io_read8(0x10) & 0x80, 0);
     }

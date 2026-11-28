@@ -63,7 +63,8 @@
 //! vector through I in IM 2, ignored in IM 1 -- `HALT` sleeping in four-cycle
 //! NOPs until either line wakes it, and `RETI` telling the bus
 //! (`Bus::interrupt_return`) so the device under service can release the
-//! daisy chain. A `HALT` with nothing to wake it sleeps forever, as on the
+//! daisy chain. HALT* goes to the bus as a level before every poll
+//! (`Bus::set_halt_line`): the Kaypro gates its floppy's NMI with it. A `HALT` with nothing to wake it sleeps forever, as on the
 //! real part; the machines here can all wake one.
 
 use super::{Addressing, Cpu, Register, StepResult};
@@ -1681,7 +1682,9 @@ impl Cpu for CpuZ80 {
         // Interrupt entry. NMI on the line's rising edge, ahead of the
         // maskable line; the maskable line with IFF1 set and not on the one
         // instruction after an `EI` (`ei_shadow`). Either wakes a `HALT`,
-        // and the address pushed is then the one past it.
+        // and the address pushed is then the one past it. HALT* goes out
+        // first, since a machine may gate a line with it.
+        bus.set_halt_line(self.halted);
         let ints = bus.poll_interrupts(elapsed);
         let nmi_edge = ints.nmi && !self.nmi_line;
         self.nmi_line = ints.nmi;

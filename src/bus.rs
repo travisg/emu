@@ -158,6 +158,13 @@ pub trait Bus {
         IntStatus::NONE
     }
 
+    /// The core's HALT* output, as a level: whether it is asleep in a
+    /// `HALT`. A core that has the pin sets it before every
+    /// `poll_interrupts`, so a machine that gates a line with it -- the
+    /// Kaypro's floppy NMI -- answers for the state the core is in now.
+    /// Default: nothing is wired to it.
+    fn set_halt_line(&mut self, _halted: bool) {}
+
     /// The maskable interrupt acknowledge cycle: the core has accepted the
     /// interrupt and reads the data bus. The requesting device answers with
     /// its vector (IM 2), or with an instruction (IM 0), and marks itself

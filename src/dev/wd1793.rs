@@ -9,19 +9,34 @@
 //! Western Digital WD1793 floppy disk controller (Kaypro II).
 //!
 //! Port of `dev/wd1793.{h,cpp}`. Restore, Seek, Read Sector, Write Sector,
-//! Read Address and Force Interrupt do what they say; the rest complete with
-//! an interrupt. A written sector goes through to the image when its last
+//! Read Address, Write Track and Force Interrupt do what they say; Read
+//! Track completes with an interrupt and nothing read, and Step does not
+//! move the head. A written sector goes through to the image when its last
 //! byte is in -- to the file, or to the in-memory copy of a disk mounted
 //! copy-on-write ([`DiskImage`]). A write-protected disk -- a file that
 //! could only be opened read-only -- shows Write Protect in the status
-//! register, and a Write Sector to it ends at once with that bit set and
-//! nothing transferred, as on the chip. On the Kaypro that is a hang, as
-//! it was on the machine: the rom's write loop sleeps in `HALT` for each
-//! byte's DRQ, the refusal's INTRQ wakes only the first, and the line then
-//! stays high with no edge to come.
+//! register, and a Write Sector or Write Track to it ends at once with that
+//! bit set and nothing transferred, as on the chip. On the Kaypro the rom's
+//! write loop then runs through its 512 `HALT`s on the refusal's standing
+//! INTRQ, each a fresh NMI edge (see `system/kaypro`), writing nothing, and
+//! CP/M reports `Bdos Err On B: Bad Sector`.
 //!
 //! The image geometry is fixed to the Kaypro II single-sided format the C++
 //! assumes: 40 tracks x 10 sectors x 512 bytes, sectors numbered from 0.
+//!
+//! Write Track formats the track the head is on. The chip runs a
+//! revolution, index to index -- 6,250 byte times -- taking a byte from the
+//! data register each byte time and writing a zero with Lost Data when the
+//! guest has not given one, so a formatter that hands over less than a
+//! track (FORMAT.COM gives 6,082 bytes) still gets its INTRQ at the index.
+//! At the index the stream is read as the disk would have it in MFM: an ID
+//! field and the data field after it are one sector, written to the image
+//! at the sector the ID names. The image has only the data, so an ID it
+//! cannot hold -- another track, a sector past 9, a size other than 512 --
+//! and a sector the track did not format are reported on the terminal and
+//! leave the image as it was there. The interleave is lost with the IDs,
+//! which a read never sees: the sector is found the moment it is asked
+//! for.
 //!
 //! Two drives hang off the chip, A and B, and the machine's latch selects
 //! one (or neither: not ready). Either may be empty, and the window's drive
@@ -34,29 +49,22 @@
 //! leaves the last drive selected between accesses and only drops the
 //! motor bit, and on the machine the light goes out with the motors.
 //!
-//! # Timing, and why it is load-bearing
+//! # Timing
 //!
-//! On the Kaypro the chip's INTRQ and DRQ are ORed onto the Z80's NMI, and
-//! the rom's transfer loops are `HALT; INI; JR NZ`: sleep until the byte's
-//! DRQ, take it, sleep again. NMI is edge-triggered, so that only works if
-//! each DRQ rises *after* the loop has reached its HALT. A controller that
-//! raised the next DRQ the moment the data register was read would fire
-//! the NMI at the `JR`, the handler's RET would land on the `HALT`, and the
-//! machine would sleep forever waiting for an edge that already came. So
-//! the bytes come at the bit rate: 32 us each at the Kaypro's 250 kbit/s
-//! MFM, 80 cycles of its 2.5 MHz -- the real chip's spacing, and what the
-//! rom's loop was written against. The completion INTRQ follows the last
-//! byte by the two CRC bytes' time, Type I commands complete after their
-//! stepping at the command's step rate (at least one byte time, the chip's
-//! own overhead), and Force Interrupt's interrupt takes a byte time too.
-//! Nothing else is timed: the sector is found the moment it is asked for,
-//! with no rotation and no head settle.
+//! On the Kaypro the chip's INTRQ and DRQ reach the Z80's NMI while it is
+//! halted, and the rom's transfer loops are `HALT; INI; JR NZ`: sleep until
+//! the byte's DRQ, take it, sleep again. The bytes come at the bit rate:
+//! 32 us each at the Kaypro's 250 kbit/s MFM, 80 cycles of its 2.5 MHz --
+//! the real chip's spacing. The completion INTRQ follows the last byte by
+//! the two CRC bytes' time, Type I commands complete after their stepping
+//! at the command's step rate (at least one byte time, the chip's own
+//! overhead), Force Interrupt's interrupt takes a byte time too, and Write
+//! Track a revolution. Nothing else is timed: the sector is found the
+//! moment it is asked for, with no rotation and no head settle.
 //!
 //! The cycles arrive through `tick`, from the machine's interrupt poll, and
 //! the rate they are issued at through `set_pacing_hz` (the resolved
-//! `--throttle`), as for the SIO. `--fast-io` does not reach this device:
-//! the byte time is what makes the guest's loop work, and at 80 cycles it
-//! is already faster than any real drive.
+//! `--throttle`), as for the SIO. `--fast-io` does not reach this device.
 
 use crate::console::{DiskImage, DriveBayState, DRIVE_BAYS};
 
@@ -78,6 +86,9 @@ const INDEX_PULSE_PERIOD: u32 = 64;
 
 /// A byte's time on the disk: 32 us at 250 kbit/s MFM.
 const BYTE_MICROS: u64 = 32;
+/// A revolution in byte times: 200 ms at 300 rpm, 32 us a byte. Write
+/// Track runs from index to index whatever the guest sends.
+const TRACK_BYTES: u32 = 6250;
 /// The Type I step rates, WD1793 with the 1 MHz clock a 5.25" drive uses,
 /// by the command's low two bits (datasheet table): 6, 12, 20 and 30 ms.
 const STEP_RATE_MS: [u64; 4] = [6, 12, 20, 30];
@@ -86,10 +97,30 @@ const STEP_RATE_MS: [u64; 4] = [6, 12, 20, 30];
 const STATUS_BUSY: u8 = 1 << 0;
 const STATUS_INDEX_OR_DRQ: u8 = 1 << 1;
 const STATUS_TRACK0: u8 = 1 << 2;
+/// The same bit in Type II and III status.
+const STATUS_LOST_DATA: u8 = 1 << 2;
 const STATUS_RECORD_NOT_FOUND: u8 = 1 << 4;
 const STATUS_WRITE_FAULT: u8 = 1 << 5;
 const STATUS_WRITE_PROTECT: u8 = 1 << 6;
 const STATUS_NOT_READY: u8 = 1 << 7;
+
+/// A Write Track between its command and the index that ends it.
+struct TrackWrite {
+    /// The head's track when it began, which the sectors land on.
+    track: u8,
+    /// The first byte is in: the track is being written.
+    started: bool,
+    /// The data register holds a byte the next byte time will take.
+    loaded: bool,
+    /// The bytes as the data register handed them over, `F5`-`F7` and
+    /// all, lost bytes as their zeros.
+    stream: Vec<u8>,
+    /// Byte times of the revolution gone, an `F7`'s CRC taking two.
+    used: u32,
+    /// Cycles left for the first byte; past them the command ends with
+    /// Lost Data.
+    first_byte_in: u32,
+}
 
 pub struct Wd1793 {
     status: u8,
@@ -116,8 +147,10 @@ pub struct Wd1793 {
     /// A Write Sector in progress: the data register takes the bytes.
     writing: bool,
     /// The drive that write goes to, taken when it starts; a disk change
-    /// there drops it.
+    /// there drops it. A Write Track's too.
     write_drive: Option<usize>,
+    /// A Write Track in progress.
+    track_write: Option<TrackWrite>,
 
     /// Cycles until DRQ rises for the next byte; 0 when none is due.
     drq_in: u32,
@@ -160,6 +193,7 @@ impl Wd1793 {
             sector_bytes: [0; SECTOR_SIZE],
             writing: false,
             write_drive: None,
+            track_write: None,
             drq_in: 0,
             intrq_in: 0,
             pacing_hz: crate::system::kaypro::CLOCK_HZ,
@@ -202,12 +236,8 @@ impl Wd1793 {
                 bay.charge(drive, elapsed);
             }
         }
-        if self.drq_in > 0 {
-            self.drq_in = self.drq_in.saturating_sub(elapsed);
-            if self.drq_in == 0 {
-                self.drq = true;
-            }
-        }
+        // the completion first: a Write Track that reaches its index here
+        // completes from now, not from the start of `elapsed`
         if self.intrq_in > 0 {
             self.intrq_in = self.intrq_in.saturating_sub(elapsed);
             if self.intrq_in == 0 {
@@ -215,6 +245,124 @@ impl Wd1793 {
                 self.status &= !STATUS_BUSY;
             }
         }
+        if self.track_write.is_some() {
+            self.tick_track_write(elapsed);
+        } else if self.drq_in > 0 {
+            self.drq_in = self.drq_in.saturating_sub(elapsed);
+            if self.drq_in == 0 {
+                self.drq = true;
+            }
+        }
+    }
+
+    /// A Write Track's revolution: DRQ for the first byte, which may come
+    /// any time before the index; then a byte time per byte, each taking
+    /// what the data register holds -- or, with nothing there, a zero and
+    /// Lost Data, as the chip substitutes -- and asking for the next, until
+    /// the index comes round again.
+    fn tick_track_write(&mut self, elapsed: u32) {
+        let byte = self.byte_cycles();
+        let mut left = elapsed;
+        while let Some(tw) = &mut self.track_write {
+            if !tw.started {
+                if self.drq_in > 0 {
+                    self.drq_in = self.drq_in.saturating_sub(left);
+                    self.drq |= self.drq_in == 0;
+                }
+                tw.first_byte_in = tw.first_byte_in.saturating_sub(left);
+                if tw.first_byte_in == 0 {
+                    // the index came round with nothing to write
+                    self.track_write = None;
+                    self.write_drive = None;
+                    self.drq = false;
+                    self.status |= STATUS_LOST_DATA;
+                    self.complete_in(byte);
+                }
+                return;
+            }
+            if self.drq_in > left {
+                self.drq_in -= left;
+                return;
+            }
+            left -= self.drq_in;
+            let b = if tw.loaded {
+                self.data
+            } else {
+                self.status |= STATUS_LOST_DATA;
+                0
+            };
+            tw.loaded = false;
+            tw.stream.push(b);
+            let cost = if b == 0xf7 { 2 } else { 1 };
+            tw.used += cost;
+            if tw.used >= TRACK_BYTES {
+                self.end_track_write();
+                self.complete_in(byte);
+                return;
+            }
+            self.drq = true;
+            self.drq_in = cost * byte;
+        }
+    }
+
+    /// Put what a Write Track wrote on the disk: at the index, or where a
+    /// new command cuts it short, whose sectors written whole are on the
+    /// disk as on a real one.
+    fn end_track_write(&mut self) {
+        let Some(tw) = self.track_write.take() else {
+            return;
+        };
+        self.drq = false;
+        self.drq_in = 0;
+        let drive = self.write_drive.take();
+        if let Err(bit) = self.format_track(drive, tw.track, &tw.stream) {
+            self.status |= bit;
+        }
+    }
+
+    /// Write the sectors `stream` formats onto `track` of `drive`'s
+    /// image. The image holds data and nothing else -- no ID fields, no
+    /// gaps -- so a sector lands only where its ID says what the image's
+    /// geometry would have it say (this track, sectors 0-9, 512 bytes);
+    /// anything else, and a sector the track left out, is reported and the
+    /// image keeps what it had there. Err is the status bit of a write the
+    /// file refused.
+    fn format_track(&mut self, drive: Option<usize>, track: u8, stream: &[u8]) -> Result<(), u8> {
+        // a disk changed under the write: it lands on neither
+        let Some(image) = drive.and_then(|d| self.images[d].as_mut()) else {
+            return Ok(());
+        };
+        let mut formatted = [false; SECTORS_PER_TRACK as usize];
+        let mut odd = Vec::new();
+        for s in formatted_sectors(stream) {
+            // an ID with no data field after it is a sector nothing reads
+            let Some(data) = s.data else {
+                continue;
+            };
+            let offset = sector_offset(track as u32, s.sector as u32);
+            let Some(offset) = offset.filter(|_| s.track == track && s.size_code == 2) else {
+                odd.push(format!("{}/{}/{}", s.track, s.sector, s.size_code));
+                continue;
+            };
+            image.write_at(offset, &data).map_err(|_| STATUS_WRITE_FAULT)?;
+            formatted[s.sector as usize] = true;
+        }
+        if !odd.is_empty() {
+            println!(
+                "WD1793: Write Track (track {track}): IDs a Kaypro II image cannot hold (track/sector/size code {}), left out",
+                odd.join(" ")
+            );
+        }
+        let missing: Vec<String> =
+            formatted.iter().enumerate().filter(|(_, &f)| !f).map(|(s, _)| s.to_string()).collect();
+        if !missing.is_empty() && (track as u32) < TRACKS {
+            println!(
+                "WD1793: Write Track (track {track}): sector{} {} not formatted; the image keeps what was there",
+                if missing.len() > 1 { "s" } else { "" },
+                missing.join(" ")
+            );
+        }
+        Ok(())
     }
 
     /// Complete the command with INTRQ after `cycles`.
@@ -375,7 +523,15 @@ impl Wd1793 {
             2 => self.sector = val,
             3 => {
                 self.data = val;
-                if self.drq && self.writing && self.sector_index < self.buffer_count {
+                if let Some(tw) = &mut self.track_write {
+                    // the next byte time takes it; the first starts the track
+                    tw.loaded = true;
+                    self.drq = false;
+                    if !tw.started {
+                        tw.started = true;
+                        self.drq_in = self.byte_cycles();
+                    }
+                } else if self.drq && self.writing && self.sector_index < self.buffer_count {
                     // a Write Sector's byte, into the buffer the last one
                     // flushes
                     self.sector_bytes[self.sector_index] = val;
@@ -401,7 +557,9 @@ impl Wd1793 {
 
     fn process_command(&mut self) {
         let cmd = self.command & 0xf0;
-        // a command write clears INTRQ and supersedes whatever was due
+        // a command write clears INTRQ and supersedes whatever was due,
+        // a Write Track's revolution included
+        self.end_track_write();
         self.intrq = false;
         self.intrq_in = 0;
         self.drq_in = 0;
@@ -459,8 +617,33 @@ impl Wd1793 {
             if self.command & 0x0f != 0 {
                 self.complete_in(self.byte_cycles());
             }
+        } else if cmd == 0xf0 {
+            // Type III: write track (format). A protected disk ends it
+            // before the first DRQ, and so does a drive that isn't ready,
+            // whose command the chip does not execute.
+            let ready = self.motor && self.selected_image().is_some();
+            if self.selected_image().is_some_and(|i| i.write_protected) {
+                self.status = STATUS_BUSY | STATUS_WRITE_PROTECT;
+                self.complete_in(self.byte_cycles());
+            } else if !ready {
+                self.status = STATUS_BUSY;
+                self.complete_in(self.byte_cycles());
+            } else {
+                self.status = STATUS_BUSY;
+                self.write_drive = self.selected;
+                self.drq = false;
+                self.drq_in = self.byte_cycles();
+                self.track_write = Some(TrackWrite {
+                    track: self.track,
+                    started: false,
+                    loaded: false,
+                    stream: Vec::with_capacity(TRACK_BYTES as usize),
+                    used: 0,
+                    first_byte_in: TRACK_BYTES.saturating_mul(self.byte_cycles()),
+                });
+            }
         } else {
-            // everything else (read/write track): complete after the overhead
+            // read track: complete after the overhead, with nothing read
             self.status = STATUS_BUSY;
             self.complete_in(self.byte_cycles());
         }
@@ -476,8 +659,8 @@ impl Wd1793 {
     pub fn save_state(&self, w: &mut crate::snapshot::Writer) -> Result<(), String> {
         let Wd1793 {
             status, track, sector, data, command, intrq, drq, index_pulse, index_counter, selected, motor,
-            sector_index, buffer_count, sector_bytes, writing, write_drive, drq_in, intrq_in, pacing_hz: _session,
-            images, bay: _mirror, loaded: _mid_load,
+            sector_index, buffer_count, sector_bytes, writing, write_drive, track_write, drq_in, intrq_in,
+            pacing_hz: _session, images, bay: _mirror, loaded: _mid_load,
         } = self;
         for v in [status, track, sector, data, command] {
             w.u8(*v);
@@ -491,6 +674,15 @@ impl Wd1793 {
         w.u32(*buffer_count as u32);
         w.bytes(sector_bytes);
         w.opt(write_drive, |w, d| w.u8(*d as u8));
+        w.opt(track_write, |w, t| {
+            let TrackWrite { track, started, loaded, stream, used, first_byte_in } = t;
+            w.u8(*track);
+            w.bool(*started);
+            w.bool(*loaded);
+            w.bytes(stream);
+            w.u32(*used);
+            w.u32(*first_byte_in);
+        });
         w.u32(*drq_in);
         w.u32(*intrq_in);
         for image in images {
@@ -531,6 +723,16 @@ impl Wd1793 {
         }
         r.bytes_into(&mut self.sector_bytes)?;
         self.write_drive = r.opt(drive)?;
+        self.track_write = r.opt(|r| {
+            let track = r.u8()?;
+            let started = r.bool()?;
+            let loaded = r.bool()?;
+            let stream = r.bytes()?.to_vec();
+            if stream.len() > TRACK_BYTES as usize {
+                return Err(format!("wd1793: a track of {} bytes", stream.len()));
+            }
+            Ok(TrackWrite { track, started, loaded, stream, used: r.u32()?, first_byte_in: r.u32()? })
+        })?;
         self.drq_in = r.u32()?;
         self.intrq_in = r.u32()?;
         // the disks wait for `commit_loaded`: the snapshot can still be
@@ -562,15 +764,9 @@ impl Wd1793 {
         self.selected.and_then(|d| self.images[d].as_ref())
     }
 
-    /// Where the current track/sector starts in an image, if the track and
-    /// sector are on the disk. Sectors are numbered from 0 (Kaypro II
-    /// convention).
+    /// Where the current track/sector starts in an image.
     fn sector_offset(&self) -> Option<u64> {
-        let (track, sector) = (self.track as u32, self.sector as u32);
-        if track >= TRACKS || sector >= SECTORS_PER_TRACK {
-            return None;
-        }
-        Some((track * SECTORS_PER_TRACK + sector) as u64 * SECTOR_SIZE as u64)
+        sector_offset(self.track as u32, self.sector as u32)
     }
 
     /// Fill the sector buffer from the image at the current track/sector.
@@ -597,6 +793,145 @@ impl Wd1793 {
             _ => STATUS_WRITE_FAULT,
         })
     }
+}
+
+/// Where `track`/`sector` starts in an image, if the track and sector are
+/// on the disk. Sectors are numbered from 0 (Kaypro II convention).
+fn sector_offset(track: u32, sector: u32) -> Option<u64> {
+    if track >= TRACKS || sector >= SECTORS_PER_TRACK {
+        return None;
+    }
+    Some((track * SECTORS_PER_TRACK + sector) as u64 * SECTOR_SIZE as u64)
+}
+
+/// A sector a Write Track formatted: its ID field, and the data field
+/// after it as it reaches the disk -- `None` when the stream ended first,
+/// or the ID had no data field.
+struct FormattedSector {
+    track: u8,
+    sector: u8,
+    size_code: u8,
+    data: Option<Vec<u8>>,
+}
+
+/// The sectors a Write Track stream lays down, in MFM, the Kaypro II's
+/// density. The data register's `F5` writes an `A1` sync mark and `F6` a
+/// `C2`, and `F7` writes the two bytes of the CRC kept since the marks; an
+/// ID field is `A1`s, `FE`, then track, side, sector and size code; a data
+/// field `A1`s, a mark `F8`-`FB`, then 128 << size code bytes. Those three
+/// values are written that way in a data field too, and come back from it
+/// as what they wrote.
+fn formatted_sectors(stream: &[u8]) -> Vec<FormattedSector> {
+    let mut sectors: Vec<FormattedSector> = Vec::new();
+    // the last ID field, waiting for its data field
+    let mut id: Option<usize> = None;
+    let mut i = 0;
+    while i < stream.len() {
+        if stream[i] != 0xf5 {
+            i += 1;
+            continue;
+        }
+        let syncs = stream[i..].iter().take_while(|&&b| b == 0xf5).count();
+        let at = i + syncs;
+        i = at;
+        match stream.get(at) {
+            Some(0xfe) if at + 4 < stream.len() => {
+                let f = &stream[at + 1..at + 5];
+                sectors.push(FormattedSector { track: f[0], sector: f[2], size_code: f[3], data: None });
+                id = Some(sectors.len() - 1);
+                i = at + 5;
+            }
+            Some(&mark @ 0xf8..=0xfb) => {
+                let Some(n) = id.take() else {
+                    continue;
+                };
+                let len = 128usize << (sectors[n].size_code & 3);
+                let mut crc = Crc::new();
+                for b in std::iter::repeat_n(0xa1, syncs).chain([mark]) {
+                    crc.add(b);
+                }
+                let mut data = Vec::with_capacity(len + 1);
+                let mut j = at + 1;
+                while data.len() < len && j < stream.len() {
+                    match stream[j] {
+                        0xf7 => {
+                            let [hi, lo] = crc.value().to_be_bytes();
+                            data.extend([hi, lo]);
+                            crc = Crc::new();
+                        }
+                        b => {
+                            let b = match b {
+                                0xf5 => 0xa1,
+                                0xf6 => 0xc2,
+                                b => b,
+                            };
+                            crc.add(b);
+                            data.push(b);
+                        }
+                    }
+                    j += 1;
+                }
+                // the marks after it are on the disk whatever length the ID
+                // gave, the next ID included when it gave too much
+                i = at + 1;
+                if data.len() >= len {
+                    data.truncate(len);
+                    sectors[n].data = Some(data);
+                }
+            }
+            _ => {}
+        }
+    }
+    sectors
+}
+
+/// The CRC the chip writes for `F7`: CCITT, `x^16 + x^12 + x^5 + 1`,
+/// preset to all ones.
+struct Crc(u16);
+
+impl Crc {
+    fn new() -> Self {
+        Crc(0xffff)
+    }
+
+    fn add(&mut self, byte: u8) {
+        self.0 ^= (byte as u16) << 8;
+        for _ in 0..8 {
+            self.0 = if self.0 & 0x8000 != 0 { (self.0 << 1) ^ 0x1021 } else { self.0 << 1 };
+        }
+    }
+
+    fn value(&self) -> u16 {
+        self.0
+    }
+}
+
+/// A track as the Kaypro II's FORMAT.COM hands Write Track one, byte for
+/// byte: the IBM double density layout, its ten sectors interleaved 0, 8,
+/// 3, 6, 1, 9, 4, 7, 2, 5, each sector's data `fill(sector)` -- 6,082 bytes
+/// of a 6,250-byte revolution. For the tests here and the machine's.
+#[cfg(test)]
+pub(crate) fn kaypro_format_stream(track: u8, fill: impl Fn(u8) -> u8) -> Vec<u8> {
+    let mut s = Vec::new();
+    let run = |s: &mut Vec<u8>, b: u8, n: usize| s.extend(std::iter::repeat_n(b, n));
+    run(&mut s, 0x4e, 80);
+    run(&mut s, 0x00, 12);
+    run(&mut s, 0xf6, 3);
+    s.push(0xfc);
+    run(&mut s, 0x4e, 16);
+    for (n, sector) in [0, 8, 3, 6, 1, 9, 4, 7, 2, 5].into_iter().enumerate() {
+        run(&mut s, 0x00, 8);
+        run(&mut s, 0xf5, 3);
+        s.extend([0xfe, track, 0, sector, 2, 0xf7]);
+        run(&mut s, 0x4e, 22);
+        run(&mut s, 0x00, 12);
+        run(&mut s, 0xf5, 3);
+        s.push(0xfb);
+        run(&mut s, fill(sector), SECTOR_SIZE);
+        s.push(0xf7);
+        run(&mut s, 0x4e, if n == 9 { 56 } else { 26 });
+    }
+    s
 }
 
 /// What the startup and insert messages say about how a disk is mounted.
@@ -1115,5 +1450,196 @@ mod tests {
             seen.insert(fdc.read(0) & STATUS_INDEX_OR_DRQ);
         }
         assert_eq!(seen.len(), 2, "index pulse never toggled");
+    }
+
+    /// Start a Write Track on `track` and hand it `stream` a byte at each
+    /// DRQ; returns how many byte times after the last one INTRQ came.
+    fn write_track(fdc: &mut Wd1793, track: u8, stream: &[u8]) -> u32 {
+        fdc.write(1, track);
+        fdc.write(0, 0xf4);
+        for &b in stream {
+            while !fdc.data_ready() {
+                assert!(!fdc.interrupt_pending(), "the track ended under the guest");
+                fdc.tick(BYTE);
+            }
+            fdc.write(3, b);
+        }
+        let mut after = 0;
+        while !fdc.interrupt_pending() {
+            fdc.tick(BYTE);
+            after += 1;
+            assert!(after <= TRACK_BYTES, "no index");
+        }
+        after
+    }
+
+    fn sector_of(image: &[u8], track: u32, sector: u32) -> &[u8] {
+        let at = sector_offset(track, sector).unwrap() as usize;
+        &image[at..at + SECTOR_SIZE]
+    }
+
+    /// FORMAT.COM's track goes down sector by sector where its IDs say,
+    /// whatever the interleave, and only on the track the head is on.
+    #[test]
+    fn write_track_formats_the_sectors_its_ids_name() {
+        let p = image_with_pattern("format");
+        let mut fdc = Wd1793::new();
+        fdc.load_image(0, &p, false);
+        write_track(&mut fdc, 3, &kaypro_format_stream(3, |s| 0xa0 + s));
+        let image = std::fs::read(&p).unwrap();
+        for s in 0..SECTORS_PER_TRACK {
+            assert!(sector_of(&image, 3, s).iter().all(|&b| b == 0xa0 + s as u8), "sector {s}");
+        }
+        assert!(sector_of(&image, 2, 9).iter().all(|&b| b == 29), "the track before is untouched");
+        assert!(sector_of(&image, 4, 0).iter().all(|&b| b == 40), "and the one after");
+        assert_eq!(fdc.read(0) & (STATUS_BUSY | STATUS_WRITE_FAULT), 0);
+        std::fs::remove_file(&p).ok();
+    }
+
+    /// The command runs a revolution, index to index, whatever the guest
+    /// sends: past the guest's last byte the chip writes zeros and says
+    /// Lost Data, and INTRQ comes at the index. A byte for every slot is no
+    /// loss.
+    #[test]
+    fn write_track_runs_to_the_index() {
+        let p = image_with_pattern("revolution");
+        let mut fdc = Wd1793::new();
+        fdc.load_image(0, &p, false);
+        let stream = kaypro_format_stream(0, |_| 0xe5);
+        // an F7 is two bytes on the disk
+        let on_disk = stream.len() as u32 + stream.iter().filter(|&&b| b == 0xf7).count() as u32;
+        assert_eq!((stream.len(), on_disk), (6082, 6102));
+        let after = write_track(&mut fdc, 0, &stream);
+        // the guest's last byte goes down, zeros to the index, then a byte
+        // time's overhead
+        assert_eq!(after, 1 + (TRACK_BYTES - on_disk) + 1);
+        assert_ne!(fdc.read(0) & STATUS_LOST_DATA, 0, "the zeros past the guest's bytes");
+
+        let mut full = stream.clone();
+        full.resize(TRACK_BYTES as usize - 20, 0x4e);
+        write_track(&mut fdc, 0, &full);
+        assert_eq!(fdc.read(0) & STATUS_LOST_DATA, 0, "every slot filled");
+        std::fs::remove_file(&p).ok();
+    }
+
+    /// A protected disk ends Write Track before the first DRQ, with Write
+    /// Protect, and a Write Track whose first byte never comes ends at the
+    /// index with Lost Data; neither touches the image.
+    #[test]
+    fn write_track_refuses_a_protected_disk_and_a_silent_guest() {
+        let p = image_with_pattern("format-protect");
+        let mut perms = std::fs::metadata(&p).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&p, perms).unwrap();
+        let mut fdc = Wd1793::new();
+        fdc.load_image(0, &p, false);
+        fdc.write(0, 0xf4);
+        fdc.tick(BYTE);
+        assert!(!fdc.data_ready());
+        assert!(fdc.interrupt_pending());
+        assert_ne!(fdc.read(0) & STATUS_WRITE_PROTECT, 0);
+
+        let q = image_with_pattern("format-silent");
+        let mut fdc = Wd1793::new();
+        fdc.load_image(0, &q, false);
+        fdc.write(0, 0xf4);
+        fdc.tick(BYTE);
+        assert!(fdc.data_ready(), "the first byte asked for");
+        fdc.tick(TRACK_BYTES * BYTE);
+        assert!(!fdc.data_ready());
+        fdc.tick(BYTE);
+        assert!(fdc.interrupt_pending());
+        assert_ne!(fdc.read(0) & STATUS_LOST_DATA, 0);
+        assert_eq!(std::fs::read(&q).unwrap(), std::fs::read(&p).unwrap(), "both images as they were");
+        std::fs::remove_file(&p).ok();
+        std::fs::remove_file(&q).ok();
+    }
+
+    /// The image holds 512-byte sectors 0-9 under the track they are on and
+    /// nothing else: an ID for another track, a sector past 9 or another
+    /// size leaves the image as it was there, and so does a sector the
+    /// track never formatted.
+    #[test]
+    fn ids_the_image_cannot_hold_are_left_out() {
+        let p = image_with_pattern("format-odd");
+        let mut fdc = Wd1793::new();
+        fdc.load_image(0, &p, false);
+        let mut stream = kaypro_format_stream(5, |s| 0xa0 + s);
+        let ids: Vec<usize> = (0..stream.len() - 4)
+            .filter(|&i| stream[i..i + 4] == [0xf5, 0xf5, 0xf5, 0xfe])
+            .map(|i| i + 4)
+            .collect();
+        // the IDs in interleave order: 0, 8, 3, 6, 1, 9, ...
+        stream[ids[1] + 2] = 10; // sector 8 claims to be 10
+        stream[ids[2]] = 6; // sector 3 claims track 6
+        stream[ids[3] + 3] = 3; // sector 6 claims 1024 bytes
+        write_track(&mut fdc, 5, &stream);
+        let image = std::fs::read(&p).unwrap();
+        for s in 0..SECTORS_PER_TRACK {
+            let want = if [8, 3, 6].contains(&s) { (5 * SECTORS_PER_TRACK + s) as u8 } else { 0xa0 + s as u8 };
+            assert!(sector_of(&image, 5, s).iter().all(|&b| b == want), "sector {s}");
+        }
+        assert!(sector_of(&image, 6, 3).iter().all(|&b| b == 63), "not on the track it named either");
+        std::fs::remove_file(&p).ok();
+    }
+
+    /// `F7` writes the CRC: CCITT preset to ones, which three `A1` syncs
+    /// take to the well-known 0xcdb4. In a data field it lands as data,
+    /// and `F5`/`F6` land as the `A1`/`C2` they write.
+    #[test]
+    fn the_special_bytes_write_what_the_chip_writes() {
+        let mut crc = Crc::new();
+        for _ in 0..3 {
+            crc.add(0xa1);
+        }
+        assert_eq!(crc.value(), 0xcdb4);
+        crc.add(0xfb);
+        let after_mark = crc.value();
+        let mut stream = vec![0xf5, 0xf5, 0xf5, 0xfe, 0, 0, 0, 2, 0xf7, 0xf5, 0xf5, 0xf5, 0xfb, 0xf7, 0xf5, 0xf6];
+        stream.resize(stream.len() + 508, 0x00);
+        let sectors = formatted_sectors(&stream);
+        assert_eq!(sectors.len(), 1);
+        let data = sectors[0].data.as_ref().unwrap();
+        assert_eq!(&data[..4], &[(after_mark >> 8) as u8, after_mark as u8, 0xa1, 0xc2]);
+        assert_eq!(data.len(), SECTOR_SIZE);
+    }
+
+    /// A snapshot taken part way round a Write Track's revolution, loaded
+    /// into a fresh chip, finishes the same track.
+    #[test]
+    fn a_snapshot_mid_format_finishes_the_track() {
+        let p = image_with_pattern("format-snap");
+        let stream = kaypro_format_stream(1, |s| 0xb0 + s);
+        let mut fdc = Wd1793::new();
+        fdc.load_image(0, &p, false);
+        fdc.write(1, 1);
+        fdc.write(0, 0xf4);
+        let (first, rest) = stream.split_at(3000);
+        for &b in first {
+            while !fdc.data_ready() {
+                fdc.tick(BYTE);
+            }
+            fdc.write(3, b);
+        }
+        let mut w = crate::snapshot::Writer::new();
+        fdc.save_state(&mut w).unwrap();
+        let bytes = w.into_bytes();
+        let mut again = Wd1793::new();
+        again.load_state(&mut crate::snapshot::Reader::new(&bytes)).unwrap();
+        again.commit_loaded();
+        for &b in rest {
+            while !again.data_ready() {
+                again.tick(BYTE);
+            }
+            again.write(3, b);
+        }
+        again.tick(TRACK_BYTES * BYTE); // to the index
+        again.tick(BYTE);
+        assert!(again.interrupt_pending());
+        let image = again.disk_contents(0).unwrap();
+        for s in 0..SECTORS_PER_TRACK {
+            assert!(sector_of(&image, 1, s).iter().all(|&b| b == 0xb0 + s as u8), "sector {s}");
+        }
+        std::fs::remove_file(&p).ok();
     }
 }

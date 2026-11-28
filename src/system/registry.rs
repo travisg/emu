@@ -73,6 +73,9 @@ pub struct MachineOpts {
     /// order of the descriptor's `serial_ports`. `main` refuses more than a
     /// machine has.
     pub serial: Vec<SerialSpec>,
+    /// `--printer FILE`: a printer on the machine's printer port, printing
+    /// into FILE. `main` refuses it for a machine with no `printer`.
+    pub printer: Option<PathBuf>,
 }
 
 /// Open the `--serial` lines asked for, in `ports` order, and announce
@@ -117,6 +120,9 @@ pub struct SystemDescriptor {
     pub serial_ports: &'static [&'static str],
     /// What `--disk` replaces, for `-h`, or why it has nothing to.
     pub disks: Option<&'static str>,
+    /// The port `--printer` plugs a printer into, for `-h`; `None` for a
+    /// machine with none.
+    pub printer: Option<&'static str>,
     /// The subsystem tokens `-h` lists, each with what it does.
     pub variants: &'static [(&'static str, &'static str)],
     /// What `--launch` offers for this machine.
@@ -529,6 +535,17 @@ fn build_kaypro(rom: &Path, console: ConsoleEndpoint, _sub: &str, opts: &Machine
     if let Some(line) = open_serial(opts, &[kaypro::SERIAL_PORT])?.pop() {
         bus.attach_serial(line);
     }
+    // appended to, so a printout runs on from the last session's like
+    // paper in a printer
+    if let Some(path) = &opts.printer {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| io::Error::new(e.kind(), format!("--printer {}: {e}", path.display())))?;
+        println!("printer: {} prints into {}", kaypro::PRINTER_PORT_NAME, path.display());
+        bus.attach_printer(Box::new(file));
+    }
     Ok(Machine {
         cpu: Box::new(crate::cpu::z80::CpuZ80::new()),
         bus: Box::new(bus),
@@ -552,6 +569,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         clock_hz: Some(1_843_200),
         serial_ports: &[],
         disks: None,
+        printer: None,
         variants: &[],
         launch: Launch {
             name: "System09",
@@ -575,6 +593,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         clock_hz: Some(ALTAIR680_CLOCK_HZ),
         serial_ports: &[],
         disks: None,
+        printer: None,
         variants: &[
             ("basic", "loads 680 BASIC off its paper tape: -r roms/mits680b/basic680.s19"),
             ("noterm", "strapped for no terminal: reset jumps to 0"),
@@ -628,6 +647,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         clock_hz: Some(altair8800::CLOCK_HZ),
         serial_ports: &[altair8800::SERIAL_PORT],
         disks: Some("disk: floppy drives 0-3 in turn, drive 0 default disks/altair8800-cpm.dsk"),
+        printer: None,
         variants: &[
             ("4k", "for 4K BASIC: -r roms/altair8800/basic4k40.tap"),
             ("ext", "for Extended BASIC 4.x, its tape given with -r"),
@@ -695,6 +715,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         clock_hz: Some(kaypro::CLOCK_HZ),
         serial_ports: &[kaypro::SERIAL_PORT],
         disks: Some("drive A, default disks/mbasic-games.img; a second is drive B"),
+        printer: Some(kaypro::PRINTER_PORT),
         variants: &[],
         launch: Launch {
             name: "Kaypro II",
@@ -723,6 +744,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         clock_hz: Some(crate::cpu::ray703::CLOCK_HZ),
         serial_ports: &ray703::SERIAL_PORTS,
         disks: Some("unused; disks/ray703-disc0..3.img by name"),
+        printer: None,
         variants: &[
             ("ptb", "key in PTB; -r is the paper tape it reads"),
             ("load", "press LOAD; -r is the boot disc for unit 0"),
@@ -773,6 +795,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         clock_hz: Some(rc2014::CLOCK_HZ),
         serial_ports: &[rc2014::SERIAL_PORT],
         disks: Some("the cpm card, default disks/rc2014-cf.img"),
+        printer: None,
         variants: &[("cpm", "RC2014 Pro: CP/M on a compact flash card")],
         // Any card of a megabyte or more: a card has no fixed size, and that
         // keeps the floppy and platter images in disks/ out of the list.

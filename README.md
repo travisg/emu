@@ -19,7 +19,8 @@ A terminal-driven emulator for several vintage computer systems, written in Rust
 - **RC2014 (Zilog Z80)**: boots the factory ROM image — Grant Searle's monitor into Microsoft
   BASIC 4.7b — on the terminal, over an interrupt-driven serial port.
 - **Kaypro II (Zilog Z80)**: boots CP/M 2.2 from a floppy image into an SDL2 window, with a
-  keyboard and two floppy drives that keep what CP/M saves.
+  keyboard and its bell, two floppy drives that keep what CP/M saves and format new disks, and a
+  printer port.
 - **Raytheon 703 (1967, 16-bit)**: a machine with no ROM at all, running sixteen levels of real
   interrupts, an interrupt-driven teletype, a fixed-head disc and a working front panel. Not a
   port of anything — it is written from the manufacturer's manuals. See below.
@@ -103,6 +104,7 @@ Run a system:
 ./target/debug/emu -s altair8800-disk          # CP/M 2.2 off its floppy; --disk again for drive B
 ./target/debug/emu -s kaypro                # opens a window; also loads disks/mbasic-games.img
 ./target/debug/emu -s kaypro --disk my.img  # a floppy of your own, which keeps what CP/M saves
+./target/debug/emu -s kaypro --printer out.txt   # a printer: LPRINT and ^P append to out.txt
 ./target/debug/emu -s rc2014-cpm --serial tcp:2323   # SIO channel B on localhost:2323 (nc localhost 2323)
 ./target/debug/emu -s 6809 -r roms/6809/BASIC.HEX
 ./target/debug/emu -s 6809 -l 1000000       # stop after a million instructions
@@ -126,6 +128,10 @@ has three more teletypes beside its console, on its Teletype Multiplexer, and ta
 which gives that teletype a paper window of its own. The
 RC2014's monitor takes its console from whichever channel sees a space first, so it can be driven
 entirely over the socket.
+
+The Kaypro has a Centronics printer port as well, and `--printer FILE` plugs a printer into it that
+prints into FILE, appending. Without one nothing is plugged in, and a program that prints waits for
+a printer, as it would on the machine.
 
 The debug port is a monitor on the running machine: registers, memory, breakpoints and write
 watchpoints, a disassembler for each CPU in its assembler's syntax, the last thousand instructions'
