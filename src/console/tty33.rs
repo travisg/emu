@@ -114,7 +114,7 @@ impl TtyWindow {
             .create_texture_static(PixelFormatEnum::RGBA32, tw as u32, th as u32)
             .map_err(|e| e.to_string())?;
         tex.update(None, &pixels, tw * 4).map_err(|e| e.to_string())?;
-        tex.set_blend_mode(BlendMode::Blend);
+        tex.set_blend_mode(BlendMode::BLEND);
         tex.set_color_mod(INK.r, INK.g, INK.b);
         Ok(tex)
     }

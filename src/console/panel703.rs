@@ -654,7 +654,7 @@ mod window {
                 .map_err(|e| e.to_string())?;
             let mut canvas = window.into_canvas().accelerated().build().map_err(|e| e.to_string())?;
             // the lamp glow halos draw with alpha
-            canvas.set_blend_mode(sdl2::render::BlendMode::Blend);
+            canvas.set_blend_mode(sdl2::render::BlendMode::BLEND);
             Ok(PanelWindow { id: canvas.window().id(), view: PanelView::new(display), canvas })
         }
 

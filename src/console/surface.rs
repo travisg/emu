@@ -223,7 +223,7 @@ mod tests {
         // machine, so both see the same accumulators.
         let window = video.window("panel", PanelView::WIDTH, PanelView::HEIGHT).build().unwrap();
         let mut canvas = window.into_canvas().software().build().unwrap();
-        canvas.set_blend_mode(sdl2::render::BlendMode::Blend);
+        canvas.set_blend_mode(sdl2::render::BlendMode::BLEND);
         let mut fb = Framebuffer::new(PanelView::WIDTH, PanelView::HEIGHT);
         let (panel, rack) = (PanelState::new(), DiscRackState::new());
         let (tx, _rx) = std::sync::mpsc::channel();

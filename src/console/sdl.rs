@@ -447,7 +447,7 @@ impl SdlFrontend {
             .create_texture_static(PixelFormatEnum::RGBA8888, ATLAS_SIZE, ATLAS_SIZE)
             .map_err(|e| e.to_string())?;
         tex.update(None, &pixels, (ATLAS_SIZE * 4) as usize).map_err(|e| e.to_string())?;
-        tex.set_blend_mode(BlendMode::Blend);
+        tex.set_blend_mode(BlendMode::BLEND);
         Ok(tex)
     }
 
