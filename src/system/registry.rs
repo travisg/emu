@@ -206,24 +206,24 @@ pub fn fmt_hz(hz: u64) -> String {
 }
 
 /// An Altair's window tokens, taken out of its subsystem: "panel" the
-/// front panel, "tty" the console's teletype, each beside whatever the
-/// rest picks and in any order (altair680-basic-tty-panel). What is left
+/// front panel, "vt100" the console's terminal, each beside whatever the
+/// rest picks and in any order (altair680-basic-vt100-panel). What is left
 /// goes to the machine, a duplicated token included, which it refuses.
 fn altair_windows(sub: &str) -> (bool, bool, String) {
     let mut tokens: Vec<&str> = sub.split('-').filter(|t| !t.is_empty()).collect();
     let mut take = |name: &str| tokens.iter().position(|&t| t == name).map(|i| tokens.remove(i)).is_some();
-    let (panel, tty) = (take("panel"), take("tty"));
-    (panel, tty, tokens.join("-"))
+    let (panel, vt100) = (take("panel"), take("vt100"));
+    (panel, vt100, tokens.join("-"))
 }
 
-/// The console's teletype in a window: the paper is the endpoint's sink
-/// from here on, the debug port's tap surviving the change. No pacing of
-/// its own: the Altairs' ACIAs have no baud rate here, so it prints as fast
-/// as the guest writes.
-fn altair_tty(console: &mut ConsoleEndpoint) -> crate::console::TtyDisplay {
-    let paper = crate::console::Paper::new();
-    console.set_output(Box::new(paper.clone()));
-    crate::console::TtyDisplay { paper, line: None }
+/// The console's VT100 in a window: the screen is the endpoint's sink from
+/// here on, the debug port's tap surviving the change. No pacing of its
+/// own: the Altairs' ACIAs have no baud rate here, so it shows what the
+/// guest writes as fast as it writes it.
+fn altair_vt100(console: &mut ConsoleEndpoint) -> crate::console::vt100::Screen {
+    let screen = crate::console::vt100::Screen::new();
+    console.set_output(Box::new(screen.clone()));
+    screen
 }
 
 /// An Altair's front panel: the lamps' state, the switches' channel to the
@@ -236,8 +236,8 @@ fn altair_panel(state: &crate::console::AltairPanel) -> (crate::console::AltairP
 }
 
 fn build_altair680(rom: &Path, mut console: ConsoleEndpoint, sub: &str, _opts: &MachineOpts) -> io::Result<Machine> {
-    let (panel, tty, sub) = altair_windows(sub);
-    let tty = tty.then(|| altair_tty(&mut console));
+    let (panel, vt100, sub) = altair_windows(sub);
+    let vt100 = vt100.then(|| altair_vt100(&mut console));
     let bus = altair680::Altair680::new(rom, console, &sub)?;
     let mut cpu = crate::cpu::m6800::Cpu6800::new();
     let (mut panel_display, mut control, mut run_lamp, mut throttle_hz) = (None, None, None, None);
@@ -249,8 +249,8 @@ fn build_altair680(rom: &Path, mut console: ConsoleEndpoint, sub: &str, _opts: &
         // a live panel wants real time, as the 703's and the 8800's do
         throttle_hz = Some(ALTAIR680_CLOCK_HZ);
     }
-    let display = (panel || tty.is_some())
-        .then_some(Display::Altair680 { title: "MITS Altair 680b", panel: panel_display, tty });
+    let display = (panel || vt100.is_some())
+        .then_some(Display::Altair680 { title: "MITS Altair 680b", panel: panel_display, vt100 });
     Ok(Machine { cpu: Box::new(cpu), bus: Box::new(bus), display, throttle_hz, control, panel: run_lamp })
 }
 
@@ -289,8 +289,8 @@ fn mount_altair8800_disks(bus: &mut altair8800::Altair8800, opts: &MachineOpts) 
 }
 
 fn build_altair8800(rom: &Path, mut console: ConsoleEndpoint, sub: &str, opts: &MachineOpts) -> io::Result<Machine> {
-    let (panel, tty, sub) = altair_windows(sub);
-    let tty = tty.then(|| altair_tty(&mut console));
+    let (panel, vt100, sub) = altair_windows(sub);
+    let vt100 = vt100.then(|| altair_vt100(&mut console));
     // the disk machine's -r is its boot PROM, not BASIC's tape
     let rom = if altair8800::Altair8800::boots_from_prom(&sub) && rom == Path::new(altair8800::DEFAULT_ROM) {
         println!("boot prom is {}", altair8800::DBL_ROM);
@@ -314,8 +314,8 @@ fn build_altair8800(rom: &Path, mut console: ConsoleEndpoint, sub: &str, opts: &
         // a live panel wants real time, as the 703's does
         throttle_hz = Some(altair8800::CLOCK_HZ);
     }
-    let display = (panel || tty.is_some())
-        .then_some(Display::Altair8800 { title: "MITS Altair 8800", panel: panel_display, tty });
+    let display = (panel || vt100.is_some())
+        .then_some(Display::Altair8800 { title: "MITS Altair 8800", panel: panel_display, vt100 });
     Ok(Machine { cpu: Box::new(cpu), bus: Box::new(bus), display, throttle_hz, control, panel: run_lamp })
 }
 
@@ -598,7 +598,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             ("basic", "loads 680 BASIC off its paper tape: -r roms/mits680b/basic680.s19"),
             ("noterm", "strapped for no terminal: reset jumps to 0"),
             ("panel", "the front panel in a window; starts halted"),
-            ("tty", "the console's teletype in a window"),
+            ("vt100", "the console's VT100 terminal in a window"),
         ],
         launch: Launch {
             name: "MITS Altair 680",
@@ -634,7 +634,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             ],
             // the tape loads through the monitor
             needs: &[altair680::DEFAULT_ROM],
-            windows: &[("panel", "front panel window; starts halted"), ("tty", "teletype in a window")],
+            windows: &[("panel", "front panel window; starts halted"), ("vt100", "VT100 terminal in a window")],
             serial_window: false,
         },
     },
@@ -654,7 +654,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             ("image", "-r is a memory image, run from address 0"),
             ("disk", "88-DCDD floppies; boots drive 0 by the DBL PROM, -r roms/altair8800/dbl.hex"),
             ("panel", "the front panel in a window; starts stopped"),
-            ("tty", "the console's teletype in a window"),
+            ("vt100", "the console's VT100 terminal in a window"),
         ],
         // A tape is for the loader its BASIC's size keys, which nothing in
         // the file says, so each loader lists the tapes named for it.
@@ -701,7 +701,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 },
             ],
             needs: &[],
-            windows: &[("panel", "front panel window; starts stopped"), ("tty", "teletype in a window")],
+            windows: &[("panel", "front panel window; starts stopped"), ("vt100", "VT100 terminal in a window")],
             serial_window: false,
         },
     },
@@ -1058,35 +1058,38 @@ mod tests {
         m
     }
 
-    /// Either Altair's `tty` puts the console on a paper, with or without
-    /// a panel and in any order, and a teletype alone asks for no clock of
-    /// its own; a second `tty` is refused.
+    /// Either Altair's `vt100` puts the console on a VT100's screen, with
+    /// or without a panel and in any order, and a terminal alone asks for
+    /// no clock of its own; a second `vt100`, and the `tty` the 703 has,
+    /// are refused.
     #[test]
-    fn an_altair_tty_is_the_consoles_paper() {
-        for sub in ["image-tty", "tty-image", "tty-image-panel", "panel-tty-image"] {
+    fn an_altair_vt100_is_the_consoles_screen() {
+        for sub in ["image-vt100", "vt100-image", "vt100-image-panel", "panel-vt100-image"] {
             let mut m = build_altair("altair8800", sub).unwrap();
-            let Some(Display::Altair8800 { panel, tty: Some(tty), .. }) = m.display else {
-                panic!("{sub}: an 8800 teletype expected");
+            let Some(Display::Altair8800 { panel, vt100: Some(screen), .. }) = m.display else {
+                panic!("{sub}: an 8800 VT100 expected");
             };
             assert_eq!(panel.is_some(), sub.contains("panel"), "{sub}");
             assert_eq!(m.throttle_hz.is_some(), sub.contains("panel"), "{sub}");
             m.bus.io_write8(0x11, b'A');
-            tty.paper.with_lines(|lines, _| assert_eq!(lines[0][0], b'A', "{sub}"));
+            assert!(screen.with(|t| t.line_text(0)).starts_with('A'), "{sub}");
         }
-        for sub in ["tty", "noterm-tty", "tty-panel"] {
+        for sub in ["vt100", "noterm-vt100", "vt100-panel"] {
             let mut m = build_altair("altair680", sub).unwrap();
-            let Some(Display::Altair680 { panel, tty: Some(tty), .. }) = m.display else {
-                panic!("{sub}: a 680 teletype expected");
+            let Some(Display::Altair680 { panel, vt100: Some(screen), .. }) = m.display else {
+                panic!("{sub}: a 680 VT100 expected");
             };
             assert_eq!(panel.is_some(), sub.contains("panel"), "{sub}");
             m.bus.write8(0xf000, 0x15); // out of master reset
             m.bus.write8(0xf001, b'Z');
-            tty.paper.with_lines(|lines, _| assert_eq!(lines[0][0], b'Z', "{sub}"));
+            assert!(screen.with(|t| t.line_text(0)).starts_with('Z'), "{sub}");
         }
         assert!(build_altair("altair8800", "image").unwrap().display.is_none());
         assert!(build_altair("altair680", "").unwrap().display.is_none());
-        assert!(build_altair("altair8800", "image-tty-tty").is_err());
-        assert!(build_altair("altair680", "tty-tty").is_err());
+        assert!(build_altair("altair8800", "image-vt100-vt100").is_err());
+        assert!(build_altair("altair680", "vt100-vt100").is_err());
+        assert!(build_altair("altair8800", "image-tty").is_err());
+        assert!(build_altair("altair680", "tty").is_err());
     }
 
     /// `--serial window` is teletype 1's line: a paper of its own for what

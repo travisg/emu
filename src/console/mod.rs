@@ -47,6 +47,11 @@ pub mod terminal;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tty33;
 pub mod tty33_font;
+pub mod vt100;
+pub mod vt100_font;
+pub mod vt100_view;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod vt100_window;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod windows;
 
@@ -947,10 +952,11 @@ pub enum Display {
         terminals: Vec<TtyDisplay>,
     },
     /// The Altair 8800's windows, the same way: its front panel, its
-    /// console's teletype, or both, at least one of them.
-    Altair8800 { title: &'static str, panel: Option<AltairPanelDisplay>, tty: Option<TtyDisplay> },
+    /// console's VT100 (the screen the factory has made the console's
+    /// sink), or both, at least one of them.
+    Altair8800 { title: &'static str, panel: Option<AltairPanelDisplay>, vt100: Option<vt100::Screen> },
     /// The Altair 680b's, the same way.
-    Altair680 { title: &'static str, panel: Option<AltairPanelDisplay>, tty: Option<TtyDisplay> },
+    Altair680 { title: &'static str, panel: Option<AltairPanelDisplay>, vt100: Option<vt100::Screen> },
 }
 
 /// An Altair panel window's share of [`Display::Altair8800`] or

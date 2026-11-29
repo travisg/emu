@@ -10,10 +10,11 @@
 //! the pages in `page/` that are their frontends: the Raytheon 703 REX
 //! boots on, with its panel, disc rack, console teletype and the three
 //! teletypes on its multiplexer, and the Altair 8800 with its panel and
-//! its console teletype. Each is driven through the tree's own run loop
-//! one frame at a time (`Emulator::run_cycles`); the panels and the paper
-//! are the windows' own views (`PanelView`, `PanelView8800`, `PaperView`),
-//! drawn into RGBA framebuffers the page puts on its canvases as they are.
+//! its console VT100. Each is driven through the tree's own run loop one
+//! frame at a time (`Emulator::run_cycles`); the panels, the paper and the
+//! screen are the windows' own views (`PanelView`, `PanelView8800`,
+//! `PaperView`, `ScreenView`), drawn into RGBA framebuffers the page puts
+//! on its canvases as they are.
 //!
 //! The interface is plain exported functions over the module's memory, so
 //! the module imports nothing and needs no binding generator. Bytes go in
@@ -27,10 +28,13 @@
 //! wanting a fresh machine can as well take a fresh instance. Every other
 //! call is to the machine booted last; one before any boot traps.
 //!
-//! Teletypes are numbered as the machine numbers them: 0 the console, and
+//! Terminals are numbered as the machine numbers them: 0 the console, and
 //! on the 703 1 to 3 the multiplexer's channels 0 to 2. `terminals` says
-//! how many there are, and a number past them is no teletype -- a key there
-//! goes nowhere and its paper never changes.
+//! how many there are and `terminal_kind` what each is -- a teletype's
+//! paper (the `paper_*` calls) or a VT100's screen (`screen_*`) -- and a
+//! number past them is no terminal: a key there goes nowhere and nothing
+//! of it is ever drawn. A VT100's answers to the guest's questions go back
+//! as its keys at the end of each `run`.
 //!
 //! The machine is a panel machine: it powers on halted, and RUN on the
 //! panel starts it. Nothing paces it; the host passes the cycles a frame
@@ -47,6 +51,8 @@ use emu::console::panel8800::PanelView8800;
 use emu::console::paper::Paper;
 use emu::console::paper_view::PaperView;
 use emu::console::surface::Framebuffer;
+use emu::console::vt100::Screen;
+use emu::console::vt100_view::ScreenView;
 use emu::console::{
     AltairPanel, AltairPanelDisplay, ConsoleEndpoint, DiscRackState, PanelControl, PanelDisplay, PanelState, RunLamp,
 };
@@ -68,16 +74,16 @@ use std::sync::{Arc, Mutex};
 /// frame never comes near it, even under Fast I/O.
 const KEPT_CAP: usize = 64 * 1024;
 
-/// A teletype's output: printed on its paper, and kept for `drain` too.
-#[derive(Clone)]
+/// A terminal's output: on its paper or its screen, and kept for `drain`
+/// too.
 struct Printer {
-    paper: Paper,
+    out: Box<dyn Write + Send>,
     kept: Arc<Mutex<Vec<u8>>>,
 }
 
 impl Write for Printer {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-        self.paper.write_all(b)?;
+        self.out.write_all(b)?;
         let mut kept = self.kept.lock().unwrap();
         kept.extend_from_slice(b);
         let over = kept.len().saturating_sub(KEPT_CAP);
@@ -89,27 +95,66 @@ impl Write for Printer {
     }
 }
 
-/// One teletype: its keyboard, its paper as seen, and what it printed.
+/// What a terminal shows its output on.
+enum Face {
+    Paper(PaperView),
+    Screen(ScreenView),
+}
+
+impl Face {
+    fn take_redraw(&mut self) -> bool {
+        match self {
+            Face::Paper(v) => v.take_redraw(),
+            Face::Screen(v) => v.take_redraw(),
+        }
+    }
+}
+
+/// One terminal: its keyboard, its paper or screen as seen, and what it
+/// printed.
 struct Teletype {
     keys: Sender<u8>,
     kept: Arc<Mutex<Vec<u8>>>,
-    paper: PaperView,
-    /// The paper changed while the host was not drawing it.
+    face: Face,
+    /// The face changed while the host was not drawing it.
     unseen: bool,
 }
 
 impl Teletype {
     /// A teletype and the machine's end of its line.
     fn new() -> (Self, ConsoleEndpoint) {
-        let (keys, rx) = mpsc::channel();
         let paper = Paper::new();
+        Self::with_face(Box::new(paper.clone()), Face::Paper(PaperView::new(paper)))
+    }
+
+    /// A VT100 and the machine's end of its line.
+    fn vt100() -> (Self, ConsoleEndpoint) {
+        let screen = Screen::new();
+        Self::with_face(Box::new(screen.clone()), Face::Screen(ScreenView::new(screen)))
+    }
+
+    fn with_face(out: Box<dyn Write + Send>, mut face: Face) -> (Self, ConsoleEndpoint) {
+        let (keys, rx) = mpsc::channel();
         let kept = Arc::new(Mutex::new(Vec::new()));
-        let line = ConsoleEndpoint::new(rx, Box::new(Printer { paper: paper.clone(), kept: kept.clone() }));
-        let mut view = PaperView::new(paper);
-        // A blank page is nothing unseen: a host draws the paper it shows
+        let line = ConsoleEndpoint::new(rx, Box::new(Printer { out, kept: kept.clone() }));
+        // A blank page is nothing unseen: a host draws the face it shows
         // with `force`, and from then on a change is something printed.
-        view.take_redraw();
-        (Teletype { keys, kept, paper: view, unseen: false }, line)
+        face.take_redraw();
+        (Teletype { keys, kept, face, unseen: false }, line)
+    }
+
+    fn paper(&mut self) -> Option<&mut PaperView> {
+        match &mut self.face {
+            Face::Paper(v) => Some(v),
+            Face::Screen(_) => None,
+        }
+    }
+
+    fn screen(&mut self) -> Option<&mut ScreenView> {
+        match &mut self.face {
+            Face::Screen(v) => Some(v),
+            Face::Paper(_) => None,
+        }
     }
 }
 
@@ -125,6 +170,7 @@ struct Machine {
     panel_fb: Framebuffer,
     teletypes: Vec<Teletype>,
     paper_fb: Framebuffer,
+    screen_fb: Framebuffer,
     drained: Vec<u8>,
 }
 
@@ -157,6 +203,7 @@ impl Machine {
             panel_fb: Framebuffer::new(w, h),
             teletypes,
             paper_fb: Framebuffer::new(PaperView::WIDTH, PaperView::HEIGHT),
+            screen_fb: Framebuffer::new(ScreenView::WIDTH, ScreenView::HEIGHT),
             drained: Vec::new(),
         }
     }
@@ -173,7 +220,7 @@ fn with<R>(f: impl FnOnce(&mut Machine) -> R) -> R {
     MACHINE.with_borrow_mut(|m| f(m.as_mut().expect("no machine booted")))
 }
 
-/// Run `f` on teletype `n`, if the machine has one.
+/// Run `f` on terminal `n`, if the machine has one.
 fn with_teletype<R>(n: u32, f: impl FnOnce(&mut Teletype) -> R) -> Option<R> {
     with(|m| m.teletypes.get_mut(n as usize).map(f))
 }
@@ -249,17 +296,17 @@ pub extern "C" fn boot_disc(time_of_day: u32, fast_io: u32) -> u32 {
     boot_703(make, time_of_day, fast_io)
 }
 
-/// An Altair 8800 around the staged bytes, halted at its panel: with
-/// `image` 0 they are a BASIC 4.x paper tape and MITS's bootstrap is keyed
-/// in to read it (`altair8800`), with 1 a memory image loaded at 0
-/// (`altair8800-image`). 0 if nothing was staged.
+/// An Altair 8800 around the staged bytes, halted at its panel, its
+/// console a VT100: with `image` 0 they are a BASIC 4.x paper tape and
+/// MITS's bootstrap is keyed in to read it (`altair8800`), with 1 a memory
+/// image loaded at 0 (`altair8800-image`). 0 if nothing was staged.
 #[no_mangle]
 pub extern "C" fn boot_altair8800(image: u32) -> u32 {
     let bytes = staged();
     if bytes.is_empty() {
         return 0;
     }
-    let (console, line) = Teletype::new();
+    let (console, line) = Teletype::vt100();
     let Ok(mut bus) = Altair8800::from_image(bytes, line, if image != 0 { "image" } else { "" }) else {
         return 0;
     };
@@ -286,7 +333,17 @@ pub extern "C" fn clock_hz() -> u32 {
 /// goes on, 1 once its run has ended for good.
 #[no_mangle]
 pub extern "C" fn run(cycles: u32) -> u32 {
-    with(|m| m.emu.run_cycles(cycles as u64).is_some() as u32)
+    with(|m| {
+        let ended = m.emu.run_cycles(cycles as u64).is_some();
+        for t in &mut m.teletypes {
+            if let Some(v) = t.screen() {
+                for b in v.screen().take_replies() {
+                    let _ = t.keys.send(b);
+                }
+            }
+        }
+        ended as u32
+    })
 }
 
 /// The panel's run lamp: the 703's HALT lens, the 8800's WAIT.
@@ -354,18 +411,47 @@ pub extern "C" fn panel_knob(dir: i32) {
     });
 }
 
-// -- the teletypes ----------------------------------------------------------
+// -- the terminals ----------------------------------------------------------
 
-/// How many teletypes the machine has, the console included.
+/// How many terminals the machine has, the console included.
 #[no_mangle]
 pub extern "C" fn terminals() -> u32 {
     with(|m| m.teletypes.len() as u32)
 }
 
-/// A key at teletype `n`, as the Model 33 sends it.
+/// What terminal `n` is: 1 a teletype, 2 a VT100, 0 none.
+#[no_mangle]
+pub extern "C" fn terminal_kind(n: u32) -> u32 {
+    with_teletype(n, |t| match t.face {
+        Face::Paper(_) => 1,
+        Face::Screen(_) => 2,
+    })
+    .unwrap_or(0)
+}
+
+/// A key at terminal `n`, the byte it sends.
 #[no_mangle]
 pub extern "C" fn key(n: u32, c: u8) {
     with_teletype(n, |t| t.keys.send(c).ok());
+}
+
+/// A VT100 key whose code depends on the terminal's modes: 1-4 the cursor
+/// keys up, down, right and left, 5 RETURN.
+#[no_mangle]
+pub extern "C" fn vt100_key(n: u32, which: u32) {
+    with_teletype(n, |t| {
+        let Some(v) = t.screen() else {
+            return;
+        };
+        let bytes = v.screen().with(|term| match which {
+            1..=4 => term.cursor_key(b"ABCD"[which as usize - 1]).to_vec(),
+            5 => term.return_key().to_vec(),
+            _ => Vec::new(),
+        });
+        for b in bytes {
+            let _ = t.keys.send(b);
+        }
+    });
 }
 
 #[no_mangle]
@@ -380,28 +466,33 @@ pub extern "C" fn paper_height() -> u32 {
 
 /// Teletype `n`'s paper as RGBA pixels if it changed since it was last
 /// drawn, or whatever it shows if `force` -- a host showing one paper of
-/// several draws the one it switches to -- and null otherwise.
+/// several draws the one it switches to -- and null otherwise, or if `n`
+/// is no teletype.
 #[no_mangle]
 pub extern "C" fn paper_render(n: u32, force: u32) -> *const u8 {
     with(|m| {
         let Some(t) = m.teletypes.get_mut(n as usize) else {
             return std::ptr::null();
         };
-        let changed = t.paper.take_redraw() | std::mem::take(&mut t.unseen);
-        if !changed && force == 0 {
+        if t.paper().is_none() {
             return std::ptr::null();
         }
-        t.paper.render(&mut m.paper_fb);
+        let unseen = std::mem::take(&mut t.unseen);
+        let paper = t.paper().unwrap();
+        if !(paper.take_redraw() | unseen) && force == 0 {
+            return std::ptr::null();
+        }
+        paper.render(&mut m.paper_fb);
         m.paper_fb.pixels.as_ptr()
     })
 }
 
-/// 1 if teletype `n` has printed since its paper was last drawn: a host
-/// showing another one marks it.
+/// 1 if terminal `n` has printed since it was last drawn: a host showing
+/// another one marks it.
 #[no_mangle]
 pub extern "C" fn paper_unseen(n: u32) -> u32 {
     with_teletype(n, |t| {
-        t.unseen |= t.paper.take_redraw();
+        t.unseen |= t.face.take_redraw();
         t.unseen as u32
     })
     .unwrap_or(0)
@@ -411,14 +502,48 @@ pub extern "C" fn paper_unseen(n: u32) -> u32 {
 /// scrollback; 1 if it moved, 0 at a stop.
 #[no_mangle]
 pub extern "C" fn paper_wheel(n: u32, dy: i32) -> u32 {
-    with_teletype(n, |t| t.paper.wheel(dy) as u32).unwrap_or(0)
+    with_teletype(n, |t| t.paper().is_some_and(|p| p.wheel(dy)) as u32).unwrap_or(0)
 }
 
 /// 1 if a roll in `dy`'s direction would move teletype `n`'s platen: the
 /// host hands the wheel on to its page when it would not.
 #[no_mangle]
 pub extern "C" fn paper_can_roll(n: u32, dy: i32) -> u32 {
-    with_teletype(n, |t| t.paper.can_roll(dy) as u32).unwrap_or(0)
+    with_teletype(n, |t| t.paper().is_some_and(|p| p.can_roll(dy)) as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn screen_width() -> u32 {
+    ScreenView::WIDTH
+}
+
+#[no_mangle]
+pub extern "C" fn screen_height() -> u32 {
+    ScreenView::HEIGHT
+}
+
+/// VT100 `n`'s screen as RGBA pixels if it changed since it was last
+/// drawn -- the guest wrote, or the cursor or blinking text flashed by
+/// `now_ms`, milliseconds from any start -- or whatever it shows if
+/// `force`, and null otherwise, or if `n` is no VT100.
+#[no_mangle]
+pub extern "C" fn screen_render(n: u32, now_ms: f64, force: u32) -> *const u8 {
+    with(|m| {
+        let Some(t) = m.teletypes.get_mut(n as usize) else {
+            return std::ptr::null();
+        };
+        if t.screen().is_none() {
+            return std::ptr::null();
+        }
+        let unseen = std::mem::take(&mut t.unseen);
+        let screen = t.screen().unwrap();
+        screen.tick(now_ms.max(0.0) as u64);
+        if !(screen.take_redraw() | unseen) && force == 0 {
+            return std::ptr::null();
+        }
+        screen.render(&mut m.screen_fb);
+        m.screen_fb.pixels.as_ptr()
+    })
 }
 
 // -- for a host checking the machine ---------------------------------------

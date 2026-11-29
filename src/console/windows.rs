@@ -7,8 +7,8 @@
  * https://opensource.org/licenses/MIT
  */
 //! The frontend for a machine with windows of its own -- a front panel
-//! (the 703's, the 8800's or the 680b's), teletypes, or both -- behind one
-//! SDL context.
+//! (the 703's, the 8800's or the 680b's), the 703's teletypes or an
+//! Altair's VT100, or both -- behind one SDL context.
 //!
 //! SDL allows one context and one event pump per process, so the windows
 //! cannot each be a frontend the way the Kaypro's screen is: this frontend
@@ -17,20 +17,23 @@
 //! event. Closing any window -- or Ctrl-D into one -- shuts the whole
 //! machine down, as closing the Kaypro's one window does.
 //!
-//! Without a window for the console's teletype it stays on the terminal:
-//! the ordinary raw-mode [`TerminalFrontend`] runs on a second thread,
-//! feeding the same keystroke channel. With one, the window is the
-//! teletype and the terminal thread runs in idle mode -- raw, silent, only
-//! Ctrl-D/EOF still acted on -- so the documented exit path holds whichever
-//! windows are up. The 703's other teletypes' windows have keyboards of
-//! their own and change nothing here.
+//! Without a window for the console -- the 703's teletype, an Altair's
+//! VT100 -- it stays on the terminal: the ordinary raw-mode
+//! [`TerminalFrontend`] runs on a second thread, feeding the same
+//! keystroke channel. With one, the window is the console and the terminal
+//! thread runs in idle mode -- raw, silent, only Ctrl-D/EOF still acted on
+//! -- so the documented exit path holds whichever windows are up. The
+//! 703's other teletypes' windows have keyboards of their own and change
+//! nothing here. A VT100's bell is the Kaypro window's beeper.
 
 use super::{ConsoleFrontend, Display};
 use crate::console::panel680::PanelWindow680;
 use crate::console::panel703::PanelWindow as PanelWindow703;
 use crate::console::panel8800::PanelWindow8800;
 use crate::console::terminal::TerminalFrontend;
+use crate::console::sdl::Beeper;
 use crate::console::tty33::TtyWindow;
+use crate::console::vt100_window::Vt100Window;
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{Keycode, Mod};
 use sdl2::mouse::MouseButton;
@@ -91,43 +94,50 @@ pub struct WindowsFrontend {
     panel: Option<PanelWindow>,
     /// Every teletype window, the console's first if it has one.
     ttys: Vec<TtyWindow>,
-    /// The console's teletype is one of them, so the terminal is not.
-    console_tty: bool,
+    /// The console's VT100, and the bells it has rung that were heard.
+    vt100: Option<(Vt100Window, u32)>,
+    beeper: Option<Beeper>,
+    /// The console has a window, so the terminal is not the console.
+    console_window: bool,
 }
 
 impl WindowsFrontend {
     pub fn new(tx: Sender<u8>, display: Display) -> Result<Self, String> {
         let sdl = sdl2::init()?;
         let video = sdl.video()?;
-        let (title, panel, tty, terminals) = match display {
+        let (title, panel, tty, terminals, screen) = match display {
             Display::Ray703 { title, panel, tty, terminals } => {
                 let panel = panel.map(|p| PanelWindow703::new(&video, title, p).map(|w| PanelWindow::Ray703(Box::new(w)))).transpose()?;
-                (title, panel, tty, terminals)
+                (title, panel, tty, terminals, None)
             }
-            Display::Altair8800 { title, panel, tty } => {
+            Display::Altair8800 { title, panel, vt100 } => {
                 let panel =
                     panel.map(|p| PanelWindow8800::new(&video, title, p).map(PanelWindow::Altair8800)).transpose()?;
-                (title, panel, tty, Vec::new())
+                (title, panel, None, Vec::new(), vt100)
             }
-            Display::Altair680 { title, panel, tty } => {
+            Display::Altair680 { title, panel, vt100 } => {
                 let panel =
                     panel.map(|p| PanelWindow680::new(&video, title, p).map(PanelWindow::Altair680)).transpose()?;
-                (title, panel, tty, Vec::new())
+                (title, panel, None, Vec::new(), vt100)
             }
             Display::CharCell { .. } => return Err("WindowsFrontend takes no character screen".to_string()),
         };
-        let console_tty = tty.is_some();
+        let console_window = tty.is_some() || screen.is_some();
         let ttys = tty
             .into_iter()
             .chain(terminals)
             .map(|t| TtyWindow::new(&video, title, t, tx.clone()))
             .collect::<Result<Vec<_>, _>>()?;
-        if !ttys.is_empty() {
-            // printable keystrokes for a teletype arrive as text input; a
+        let vt100 = screen.map(|s| Vt100Window::new(&video, title, s, tx.clone())).transpose()?;
+        let beeper = vt100.as_ref().and_then(|_| {
+            Beeper::open(&sdl).map_err(|e| eprintln!("WindowsFrontend: no audio ({e}); the VT100's bell is silent")).ok()
+        });
+        if !ttys.is_empty() || vt100.is_some() {
+            // printable keystrokes for a terminal arrive as text input; a
             // panel alone keeps it off
             video.text_input().start();
         }
-        Ok(WindowsFrontend { tx, sdl, panel, ttys, console_tty })
+        Ok(WindowsFrontend { tx, sdl, panel, ttys, vt100: vt100.map(|w| (w, 0)), beeper, console_window })
     }
 
     fn event_loop(&mut self, shutdown: &Arc<AtomicBool>) {
@@ -172,6 +182,17 @@ impl WindowsFrontend {
                         println!("WindowsFrontend: window closed, exiting");
                         return;
                     }
+                    Event::Window {
+                        window_id,
+                        win_event: WindowEvent::Exposed | WindowEvent::SizeChanged(..) | WindowEvent::Resized(..),
+                        ..
+                    } => {
+                        // the VT100 draws only what changed, so a window
+                        // uncovered or rescaled is drawn again whole
+                        if let Some((v, _)) = self.vt100.as_mut().filter(|(v, _)| v.window_id() == window_id) {
+                            v.invalidate();
+                        }
+                    }
                     Event::KeyDown { keycode: Some(Keycode::D), keymod, .. }
                         if keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD) =>
                     {
@@ -192,6 +213,8 @@ impl WindowsFrontend {
                     Event::TextInput { window_id, text, .. } => {
                         if let Some(t) = self.ttys.iter_mut().find(|t| t.window_id() == window_id) {
                             t.text_input(&text);
+                        } else if let Some((v, _)) = self.vt100.as_mut().filter(|(v, _)| v.window_id() == window_id) {
+                            v.text_input(&text);
                         }
                     }
                     Event::KeyDown { window_id, keycode: Some(key), keymod, .. } => {
@@ -199,6 +222,8 @@ impl WindowsFrontend {
                             p.key_down(key);
                         } else if let Some(t) = self.ttys.iter_mut().find(|t| t.window_id() == window_id) {
                             t.key_down(key, keymod);
+                        } else if let Some((v, _)) = self.vt100.as_mut().filter(|(v, _)| v.window_id() == window_id) {
+                            v.key_down(key, keymod);
                         }
                     }
                     _ => {}
@@ -213,6 +238,16 @@ impl WindowsFrontend {
             for (t, f) in self.ttys.iter_mut().zip(&fonts) {
                 t.render_if_needed(f);
             }
+            if let Some((v, heard)) = &mut self.vt100 {
+                v.render_if_needed();
+                let rings = v.bells();
+                if rings != *heard {
+                    *heard = rings;
+                    if let Some(b) = &self.beeper {
+                        b.beep();
+                    }
+                }
+            }
             std::thread::sleep(FRAME_DELAY);
         }
     }
@@ -225,7 +260,7 @@ impl ConsoleFrontend for WindowsFrontend {
         // still raw, still the Ctrl-D exit -- when a window is. Its 100 ms
         // poll notices the shutdown flag, and its RawMode guard restores
         // termios when its run() returns.
-        let mut terminal = if self.console_tty {
+        let mut terminal = if self.console_window {
             TerminalFrontend::new_idle()
         } else {
             TerminalFrontend::new(self.tx.clone())

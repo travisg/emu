@@ -6,8 +6,8 @@
  * license that can be found in the LICENSE file or at
  * https://opensource.org/licenses/MIT
  */
-//! A teletype window: an ASR33's roll of paper, the console of the 703 or
-//! of either Altair.
+//! A teletype window: an ASR33's roll of paper, the 703's console or one
+//! of its other teletypes.
 //!
 //! One window of [`super::windows`]'s frontend, drawing the [`Paper`] the
 //! machine's serial output feeds as its [`PaperView`] lays it out -- 72
@@ -15,17 +15,15 @@
 //! lines visible and the mouse wheel rolling the platen back through the
 //! scrollback. Glyphs come from the
 //! atlas in [`tty33_font`], rasterized offline from a photograph-derived
-//! recreation of the real typewheel -- the one deliberate font asset in a
-//! tree that otherwise draws its text from hand-drawn tables (the panel's
-//! 5x7 face reads as panel engraving; paper needs the printed letterform).
+//! recreation of the real typewheel (the panel's hand-drawn 5x7 face reads
+//! as panel engraving; paper needs the printed letterform).
 //!
 //! The keyboard maps like the Kaypro window's, with the Model 33's own
 //! conventions on top: letters upcase (the keyboard has no lowercase),
 //! Return is CARRIAGE RETURN, shift-Return the LINE FEED key (X-RAY's
 //! Ctrl-J convention still works too), and Backspace/Delete send RUBOUT --
 //! the Model 33 has no backspace. CR and LF stay distinct end to end, which
-//! is the property the 703's software cannot live without. (The Altair
-//! 680's ACIA hands RUBOUT on to its BASIC as `_`, the erase it knows.)
+//! is the property the 703's software cannot live without.
 
 use super::paper_view::{PaperView, INK, PAPER_BG};
 use super::sdl::control_code;

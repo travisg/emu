@@ -3,10 +3,10 @@
 //
 // What the pages share: fetching the module and the software, booting a
 // machine in a fresh instance, running it a sixtieth of a second at a
-// time, the panel's pixels and clicks, and the teletypes -- one paper on
-// show, with tabs when the machine has more than one teletype, keys and
-// the wheel going to the one shown. The interface is web/src/lib.rs's
-// module doc.
+// time, the panel's pixels and clicks, and the terminals -- a teletype's
+// paper or a VT100's screen, one on show, with tabs when the machine has
+// more than one, keys and the wheel going to the one shown. The interface
+// is web/src/lib.rs's module doc.
 
 const FRAME_MS = 1000 / 60;
 // a hidden tab or a stall runs no faster than this to catch up
@@ -43,8 +43,38 @@ export function teletypeCode(ev) {
     return null;
 }
 
-// A page's machine: the panel canvas, the paper canvas and the tabs over
-// it, and the status line. `halted` is what the status line says while the
+// terminal_kind's answers
+const TELETYPE = 1, VT100 = 2;
+
+// A key as the VT100 sends it, after the SDL window's mapping
+// (vt100_keyboard_code and control_code in src/console): `{ key }` a byte,
+// `{ bytes }` several, `{ special }` one whose code is the terminal's to
+// choose (lib.rs's vt100_key). Characters as typed; Return is RETURN and
+// shift-Return LINE FEED; both erase keys are DELETE, which sends DEL.
+const VT100_SPECIAL = { ArrowUp: 1, ArrowDown: 2, ArrowRight: 3, ArrowLeft: 4 };
+const PF = { F1: 'P', F2: 'Q', F3: 'R', F4: 'S' };
+export function vt100Code(ev) {
+    if (ev.metaKey || ev.altKey) return null;
+    const k = ev.key;
+    if (ev.ctrlKey) {
+        const c = teletypeCode(ev);
+        return c === null ? null : { key: c };
+    }
+    if (k === 'Enter') return ev.shiftKey ? { key: 0x0a } : { special: 5 };
+    if (k in VT100_SPECIAL) return { special: VT100_SPECIAL[k] };
+    if (k in PF) return { bytes: [0x1b, 0x4f, PF[k].charCodeAt(0)] };
+    if (k === 'Backspace' || k === 'Delete') return { key: 0x7f };
+    if (k === 'Escape') return { key: 0x1b };
+    if (k === 'Tab') return { key: 0x09 };
+    if (k.length === 1) {
+        const c = k.charCodeAt(0);
+        if (c >= 0x20 && c < 0x7f) return { key: c };
+    }
+    return null;
+}
+
+// A page's machine: the panel canvas, the terminal canvas and the tabs
+// over it, and the status line. `halted` is what the status line says while the
 // panel's run lamp is lit.
 export class Machine {
     constructor({ panel, paper, tabs, status, halted }) {
@@ -60,7 +90,8 @@ export class Machine {
         this.slice = 0;     // machine cycles in a frame
         this.last = null;
         this.owed = 0;
-        this.shown = 0;     // the teletype on show
+        this.shown = 0;     // the terminal on show
+        this.kind = TELETYPE;
         this.wheelPx = 0;
         this.listen();
         requestAnimationFrame(t => this.tick(t));
@@ -73,7 +104,7 @@ export class Machine {
 
     // A fresh instance is a fresh machine: `image`'s bytes staged, then
     // `boot(exports)`, which says whether it took them. `names` are the
-    // teletypes' tab labels, the console's first; one name is no tabs.
+    // terminals' tab labels, the console's first; one name is no tabs.
     async powerOn(image, boot, names) {
         // the old machine stops now, so nothing writes over what this says
         this.e = null;
@@ -88,8 +119,6 @@ export class Machine {
         if (!boot(x)) throw new Error('the machine did not take its software');
         this.panelCanvas.width = x.panel_width();
         this.panelCanvas.height = x.panel_height();
-        this.paperCanvas.width = x.paper_width();
-        this.paperCanvas.height = x.paper_height();
         this.slice = Math.round(x.clock_hz() / 60);
         this.e = x;
         this.makeTabs(names.slice(0, x.terminals()));
@@ -117,19 +146,22 @@ export class Machine {
             panel = e.panel_render();
         }
         if (panel) this.put(this.panelCtx, panel, this.panelCanvas.width, this.panelCanvas.height);
-        this.drawPaper(false);
+        this.drawTerminal(false);
         this.buttons.forEach((b, n) => {
             if (n !== this.shown) b.classList.toggle('unseen', e.paper_unseen(n) === 1);
         });
         this.setStatus(e.halted() ? this.haltedMsg : '');
     }
 
-    drawPaper(force) {
-        const paper = this.e.paper_render(this.shown, force ? 1 : 0);
-        if (paper) this.put(this.paperCtx, paper, this.paperCanvas.width, this.paperCanvas.height);
+    drawTerminal(force) {
+        const f = force ? 1 : 0;
+        const ptr = this.kind === VT100
+            ? this.e.screen_render(this.shown, performance.now(), f)
+            : this.e.paper_render(this.shown, f);
+        if (ptr) this.put(this.paperCtx, ptr, this.paperCanvas.width, this.paperCanvas.height);
     }
 
-    // -- the teletypes' tabs ------------------------------------------------
+    // -- the terminals' tabs ------------------------------------------------
 
     makeTabs(names) {
         this.tabs.replaceChildren();
@@ -151,12 +183,20 @@ export class Machine {
     select(n) {
         this.shown = n;
         this.wheelPx = 0;
+        if (this.e) {
+            const e = this.e;
+            this.kind = e.terminal_kind(n);
+            const vt = this.kind === VT100;
+            this.paperCanvas.width = vt ? e.screen_width() : e.paper_width();
+            this.paperCanvas.height = vt ? e.screen_height() : e.paper_height();
+        }
         this.buttons.forEach((b, i) => {
             b.setAttribute('aria-selected', i === n ? 'true' : 'false');
             if (i === n) b.classList.remove('unseen');
         });
-        this.paperCanvas.setAttribute('aria-label', `${this.buttons[n]?.textContent ?? 'The teletype'}'s paper`);
-        if (this.e) this.drawPaper(true);
+        const face = this.kind === VT100 ? 'screen' : 'paper';
+        this.paperCanvas.setAttribute('aria-label', `${this.buttons[n]?.textContent ?? 'The console'}'s ${face}`);
+        if (this.e) this.drawTerminal(true);
     }
 
     // -- input --------------------------------------------------------------
@@ -179,10 +219,18 @@ export class Machine {
         panel.addEventListener('contextmenu', ev => ev.preventDefault());
 
         paper.addEventListener('keydown', ev => {
-            if (!this.e) return;
-            const c = teletypeCode(ev);
-            if (c === null) return;
-            this.e.key(this.shown, c);
+            const e = this.e;
+            if (!e) return;
+            if (this.kind === VT100) {
+                const k = vt100Code(ev);
+                if (k === null) return;
+                if (k.special) e.vt100_key(this.shown, k.special);
+                else for (const b of k.bytes ?? [k.key]) e.key(this.shown, b);
+            } else {
+                const c = teletypeCode(ev);
+                if (c === null) return;
+                e.key(this.shown, c);
+            }
             ev.preventDefault();
         });
         // The wheel rolls the platen a notch at a time, deltas added up into
@@ -190,7 +238,7 @@ export class Machine {
         // the wheel is the page's again.
         paper.addEventListener('wheel', ev => {
             const e = this.e;
-            if (!e || ev.deltaY === 0) return;
+            if (!e || ev.deltaY === 0 || this.kind !== TELETYPE) return;
             if (!e.paper_can_roll(this.shown, ev.deltaY < 0 ? 1 : -1)) {
                 this.wheelPx = 0;
                 return;

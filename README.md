@@ -14,8 +14,10 @@ A terminal-driven emulator for several vintage computer systems, written in Rust
   `-s altair8800-disk` adds the 88-DCDD floppy drives and MITS's disk boot loader, and boots
   CP/M 2.2 off an 8-inch disk; Disk BASIC, Altair DOS and the rest of the Altair disks boot too.
 
-  On either Altair a `tty` token puts the console on a teletype's paper in a window of its own,
-  the 703's (below), instead of the terminal.
+  On either Altair a `vt100` token puts the console on a DEC VT100 in a window of its own instead
+  of the terminal: 80 by 24 on a phosphor screen, with the VT100's escape sequences and keys, so
+  CP/M software installed for a VT100 (SuperCalc, the Altair Clone disks' LADDER and CATCHUM)
+  draws as it would on one.
 - **RC2014 (Zilog Z80)**: boots the factory ROM image — Grant Searle's monitor into Microsoft
   BASIC 4.7b — on the terminal, over an interrupt-driven serial port.
 - **Kaypro II (Zilog Z80)**: boots CP/M 2.2 from a floppy image into an SDL2 window, with a
@@ -100,7 +102,7 @@ Run a system:
 ./target/debug/emu -s altair680-basic-panel    # 680 BASIC, with the front panel in a window
 ./target/debug/emu -s altair8800               # loads 8K BASIC off paper tape, then MEMORY SIZE?
 ./target/debug/emu -s altair8800-panel         # ...with the front panel: press RUN
-./target/debug/emu -s altair8800-panel-tty     # ...and the console on a teletype's paper
+./target/debug/emu -s altair8800-panel-vt100   # ...and the console on a VT100
 ./target/debug/emu -s altair8800-disk          # CP/M 2.2 off its floppy; --disk again for drive B
 ./target/debug/emu -s kaypro                # opens a window; also loads disks/mbasic-games.img
 ./target/debug/emu -s kaypro --disk my.img  # a floppy of your own, which keeps what CP/M saves
@@ -190,7 +192,7 @@ only as a Ctrl-D exit path.
 The panel and the teletypes also run in a web page, the same emulator built for WebAssembly
 (`web/`): REX off its disc or Tiny BASIC, the panel above the paper, and under REX a tab for each
 of the three teletypes on the multiplexer beside the console's. The Altair 8800 has a page of its
-own, its panel above its teletype, BASIC off the paper tape. They are static files, served over
+own, its panel above its VT100, BASIC off the paper tape. They are static files, served over
 http:
 
 ```bash
@@ -270,8 +272,8 @@ own diagnostics, math library, Conversational FORTRAN and SYM I assembler run of
 - `src/dev/`: devices — memory banks, MC6850 ACIA, Z80 SIO and CTC, WD1793 and 88-DCDD floppy controllers, the
   RC2014's compact flash, and the 703's teletype, paper tape, multiplexer, clock and disc.
 - `src/console/`: the terminal and SDL2 frontends — the Kaypro screen, the 703's front panel and
-  teletype-paper windows, the Altair 8800's front panel — and the channel/handles that connect them
-  to the CPU thread.
+  teletype-paper windows, the Altairs' front panels and VT100 — and the channel/handles that
+  connect them to the CPU thread.
 - `src/launcher/`: `--launch`, the terminal menu of what there is to run.
 - `src/debug/`: the debug port. `src/snapshot.rs`: save states.
 - `src/emulator.rs`, `src/bus.rs`, `src/rom.rs`, `src/main.rs`.

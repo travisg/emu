@@ -3,16 +3,18 @@
 //
 // The wasm module under node, no browser, driven as the pages drive it:
 // the panels' switches pressed by clicking their pixels, the panel and
-// paper rendered every frame, and the verdicts read off the pixels as well
-// as the teletypes' output.
+// the console's paper or screen rendered every frame, and the verdicts
+// read off the pixels as well as the terminals' output.
 //
 // The 703: Tiny BASIC from a core image, then REX off its platter, a key
 // at the multiplexer's first teletype bringing it a shell on its own
 // paper, then the module's own limits -- an empty core refused, the
 // platen's stops, and the kept output bounded for a page that never
 // drains it. The Altair 8800: a program in a memory image this file
-// assembles, run from the panel, echoing what is typed, and EXAMINE
-// showing a byte on the data lamps; then, given its tape, 8K BASIC loaded
+// assembles, run from the panel, its banner on the VT100's screen asking
+// the terminal what it is and the answer coming back as keys, echoing what
+// is typed, a cursor key included, and EXAMINE showing a byte on the data
+// lamps; then, given its tape, 8K BASIC loaded
 // through the bootstrap, a line run on it and a sense switch read. Every
 // check fails the run; WEB_CONTROL=no-run leaves the 703's RUN unpressed
 // and =no-run-8800 the 8800's, and each must FAIL.
@@ -48,13 +50,18 @@ async function machine(image, boot, what) {
     const slice = Math.round(e.clock_hz() / 60);
     const pw = e.panel_width(), ph = e.panel_height();
     const paperBytes = e.paper_width() * e.paper_height() * 4;
-    const m = { e, outs: Array.from({ length: e.terminals() }, () => ''), panel: null, paper: null };
+    const screenBytes = e.screen_width() * e.screen_height() * 4;
+    const m = { e, outs: Array.from({ length: e.terminals() }, () => ''), panel: null, paper: null, screen: null };
+    let ms = 0;
     m.frame = () => {
         if (e.run(slice) !== 0) check(false, 'the run went on');
+        ms += 1000 / 60;
         const ptr = e.panel_render() >>> 0;
         m.panel = new Uint8Array(e.memory.buffer, ptr, pw * ph * 4).slice();
         const pp = e.paper_render(0, 0) >>> 0;
         if (pp) m.paper = new Uint8Array(e.memory.buffer, pp, paperBytes).slice();
+        const sp = e.screen_render(0, ms, 0) >>> 0;
+        if (sp) m.screen = new Uint8Array(e.memory.buffer, sp, screenBytes).slice();
         for (let n = 0; n < m.outs.length; n++) {
             const k = e.drain(n);
             if (k) m.outs[n] += Buffer.from(new Uint8Array(e.memory.buffer, e.drained_ptr() >>> 0, k)).toString('latin1');
@@ -66,8 +73,9 @@ async function machine(image, boot, what) {
         const pp = e.paper_render(n, 1) >>> 0;
         return new Uint8Array(e.memory.buffer, pp, paperBytes).slice();
     };
-    // the console's paper, drawn as a page shows it
-    m.paper = m.paperOf(0);
+    // the console, drawn as a page shows it
+    if (e.terminal_kind(0) === 1) m.paper = m.paperOf(0);
+    else m.screen = new Uint8Array(e.memory.buffer, e.screen_render(0, 0, 1) >>> 0, screenBytes).slice();
     m.click = ([x, y]) => e.panel_click(x, y, 0);
     m.pixel = ([x, y]) => Array.from(m.panel.subarray((y * pw + x) * 4, (y * pw + x) * 4 + 3));
     // the guest's lines end CR LF
@@ -101,6 +109,13 @@ function ink(paper) {
     return n;
 }
 
+// glow: screen pixels lit well above the glass
+function glow(screen) {
+    let n = 0;
+    for (let i = 0; i < screen.length; i += 4) if (screen[i + 1] > 0x40) n++;
+    return n;
+}
+
 // The HALT lens: lit is a bright red, unlit a deep maroon. The Altair's
 // LEDs are the same red.
 const lensLit = ([r, g, b]) => r > 0xc0 && g < 0x60 && b < 0x60;
@@ -111,6 +126,9 @@ const read = path => new Uint8Array(fs.readFileSync(path));
 
 const basic = await machine(read(basicPath), e => e.boot_core(0, 0), basicPath);
 check(basic.e.terminals() === 4, 'the 703 has its console and the multiplexer\'s three teletypes');
+check([0, 1, 2, 3].every(n => basic.e.terminal_kind(n) === 1) && basic.e.terminal_kind(4) === 0,
+    'all four are teletypes, and there is no fifth');
+check(basic.e.screen_render(0, 0, 1) === 0, 'a teletype has no screen to draw');
 basic.frames(2);
 check(basic.e.paper_render(0, 0) === 0 && [1, 2, 3].every(n => basic.e.paper_unseen(n) === 0),
     'power-on: no paper has anything new to draw');
@@ -214,7 +232,8 @@ const toggle = bit => [col(15 - bit), TOGGLE_Y];
 const dataLamp = bit => [col(15 - bit), DATA_Y];
 
 // The program: the 2SIO's port 0 programmed, a banner printed from MSG,
-// then every character read echoed. MSG is '8800 READY'.
+// then every character read echoed. MSG is '8800 READY' and the VT100's
+// request for its attributes, which it answers as keys the program echoes.
 const MSG = 0x30;
 // prettier-ignore
 const PROGRAM = [
@@ -229,22 +248,30 @@ const PROGRAM = [
     0xdb, 0x11, 0xd3, 0x11,         // 001c in 11h; out 11h
     0xc3, 0x16, 0x00,               // 0020 jmp 0016h
 ];
-const image = new Uint8Array(MSG + 16);
+const image = new Uint8Array(MSG + 24);
 image.set(PROGRAM);
-image.set(Buffer.from('8800 READY\r\n\0', 'latin1'), MSG);
+image.set(Buffer.from('8800 READY\r\n\x1b[c\0', 'latin1'), MSG);
 
 const a = await machine(image, e => e.boot_altair8800(1), 'the 8800 image');
-check(a.e.terminals() === 1 && a.e.pc_lamps() === 0, 'the 8800 has one teletype and no 703 lamps');
+check(a.e.terminals() === 1 && a.e.terminal_kind(0) === 2 && a.e.pc_lamps() === 0,
+    'the 8800 has one terminal, a VT100, and no 703 lamps');
+check(a.e.paper_render(0, 1) === 0 && a.e.paper_wheel(0, 1) === 0, 'and no paper to draw or roll');
+// a character cell is 16 by 26 pixels
+const CELL_PX = 16 * 26;
+check(glow(a.screen) <= CELL_PX, `power-on: a blank screen but for the cursor (${glow(a.screen)} pixels lit)`);
 a.frames(2);
 check(a.e.halted() === 1 && lensLit(a.pixel(WAIT)), 'power-on: stopped, WAIT lit');
 if (control !== 'no-run-8800') a.click(RUN8800);
 a.frames(10);
 check(a.text().includes('8800 READY\n'), 'RUN runs the program, which prints its banner');
 check(a.e.halted() === 0 && !lensLit(a.pixel(WAIT)), 'running: WAIT is out');
-check(ink(a.paper) > 200, `the banner is on the paper (${ink(a.paper)} pixels of ink)`);
-for (const c of 'HI\r') a.e.key(0, c.charCodeAt(0));
+check(glow(a.screen) > 2 * CELL_PX, `the banner is on the screen (${glow(a.screen)} pixels lit)`);
+check(a.outs[0].endsWith('READY\r\n\x1b[c\x1b[?1;0c'), 'the VT100 answers what it is, as keys the program echoes');
+for (const c of 'HI') a.e.key(0, c.charCodeAt(0));
+a.e.vt100_key(0, 1);
+a.e.vt100_key(0, 5);
 a.frames(10);
-check(a.outs[0].endsWith('READY\r\nHI\r'), 'what is typed is echoed, its Return a carriage return alone');
+check(a.outs[0].endsWith('0cHI\x1b[A\r'), 'what is typed is echoed, the up key ESC [ A and Return a carriage return alone');
 a.click(STOP); a.frames(2);
 check(a.e.halted() === 1 && lensLit(a.pixel(WAIT)), 'STOP stops it, WAIT lit');
 a.click(toggle(5)); a.click(toggle(4)); a.click(EXAMINE); a.frames(2);

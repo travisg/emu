@@ -30,10 +30,10 @@ of the tape with one byte of BASIC changed (the checksum loader stops with
 its C error before BASIC starts).
 
 ALTAIR8800_BASIC_PANEL=1 runs the same session on `altair8800-panel` and
-ALTAIR8800_BASIC_TTY=1 on `altair8800-tty`, the windows on SDL's dummy
+ALTAIR8800_BASIC_VT100=1 on `altair8800-vt100`, the windows on SDL's dummy
 driver: the panel's lamps charged every machine cycle, and the console on
-the teletype's paper rather than the terminal, the session read from the
-debug port's tap, which the paper does not replace. The two compose.
+the VT100's screen rather than the terminal, the session read from the
+debug port's tap, which the screen does not replace. The two compose.
 
 Needs `roms/altair8800/basic8k40.tap` (tools/fetch-roms.py), so it runs
 locally rather than in CI.
@@ -56,7 +56,7 @@ TAPE_FILE = os.environ.get('TAPE_FILE', os.path.join(ROOT, 'roms', 'altair8800',
 LOG_FILE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, 'altair8800_basic_test.log')
 CONTROL = os.environ.get('ALTAIR8800_BASIC_CONTROL', '')
 PANEL = os.environ.get('ALTAIR8800_BASIC_PANEL', '') not in ('', '0')
-TTY = os.environ.get('ALTAIR8800_BASIC_TTY', '') not in ('', '0')
+VT100 = os.environ.get('ALTAIR8800_BASIC_VT100', '') not in ('', '0')
 
 PROGRAM = [
     '10 E=0:S=0',
@@ -101,8 +101,8 @@ def main():
             tape = os.path.join(workdir, 'corrupt.tap')
             with open(tape, 'wb') as f:
                 f.write(data)
-        system = 'altair8800' + ('-panel' if PANEL else '') + ('-tty' if TTY else '')
-        if PANEL or TTY:
+        system = 'altair8800' + ('-panel' if PANEL else '') + ('-vt100' if VT100 else '')
+        if PANEL or VT100:
             os.environ['SDL_VIDEODRIVER'] = 'dummy'
             os.environ['SDL_RENDER_DRIVER'] = 'software'
         try:
@@ -144,7 +144,7 @@ def main():
             print('FAIL: altair8800 basic test (see %s)' % LOG_FILE, file=sys.stderr)
             return 1
 
-    print('PASS: altair8800 basic test (%s)' % ', '.join([EMU_BIN] + [w for w, on in [('panel', PANEL), ('tty', TTY)] if on]))
+    print('PASS: altair8800 basic test (%s)' % ', '.join([EMU_BIN] + [w for w, on in [('panel', PANEL), ('vt100', VT100)] if on]))
     return 0
 
 

@@ -89,7 +89,7 @@ fn usage(argv0: &str) -> String {
             writeln!(out, "  {:<12}{:<18}{printer}", "", "--printer").unwrap();
         }
     }
-    writeln!(out, "  panel and tty combine with another variant in any order, e.g. ray703-panel-ptb").unwrap();
+    writeln!(out, "  panel, tty and vt100 combine with another variant in any order, e.g. altair8800-disk-vt100").unwrap();
     writeln!(out).unwrap();
     writeln!(out, "options:").unwrap();
     for (opt, what) in [

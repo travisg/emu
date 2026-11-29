@@ -130,13 +130,13 @@ const BELL_LEVEL: f32 = 0.2;
 
 /// The bell's voice: an audio queue and the tone it plays, made for the
 /// device's own rate and channels.
-struct Beeper {
+pub(crate) struct Beeper {
     queue: AudioQueue<i16>,
     tone: Vec<i16>,
 }
 
 impl Beeper {
-    fn open(sdl: &sdl2::Sdl) -> Result<Self, String> {
+    pub(crate) fn open(sdl: &sdl2::Sdl) -> Result<Self, String> {
         let audio = sdl.audio()?;
         let want = AudioSpecDesired { freq: Some(44_100), channels: Some(1), samples: None };
         let queue = audio.open_queue::<i16, _>(None, &want)?;
@@ -158,7 +158,7 @@ impl Beeper {
 
     /// Sound the tone, unless it is sounding already: rings that come
     /// while it does are heard as the one.
-    fn beep(&self) {
+    pub(crate) fn beep(&self) {
         if self.queue.size() == 0 {
             let _ = self.queue.queue_audio(&self.tone);
         }
