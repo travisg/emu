@@ -42,6 +42,7 @@ pub mod sdl;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod serial;
 pub mod surface;
+pub mod tape_view;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod terminal;
 #[cfg(not(target_arch = "wasm32"))]
@@ -649,6 +650,133 @@ impl DiscRackState {
     }
 }
 
+/// Frames of punched tape the [`TapeDeckState`] keeps for the window: far
+/// more than it shows above the punch's head.
+pub const PUNCH_TAIL: usize = 1024;
+
+/// The 703's high speed reader and punch as the tape window shows them.
+/// Same shape as [`DiscRackState`]: a `Clone` handle written by the devices
+/// on the CPU thread and read at frame rate. The reader's tape is copied in
+/// once a mount, and its position is a single store as each frame is read;
+/// the punch keeps only the last [`PUNCH_TAIL`] frames here, with a count of
+/// all of them. `changes` moves on every publish, so the window redraws only
+/// when the tape has.
+#[derive(Clone, Default)]
+pub struct TapeDeckState(Arc<TapeDeckInner>);
+
+#[derive(Default)]
+struct TapeDeckInner {
+    reader_tape: Mutex<Arc<[u8]>>,
+    /// Frames read off the tape: the last read, `pos - 1`, is under the
+    /// head.
+    reader_pos: AtomicU64,
+    /// Reading forward.
+    reader_running: AtomicBool,
+    punch_tail: Mutex<std::collections::VecDeque<u8>>,
+    /// Frames punched since the tape was last torn off.
+    punch_count: AtomicU64,
+    punch_motor: AtomicBool,
+    changes: AtomicU64,
+}
+
+/// One frame's view of the tapes.
+#[derive(Clone)]
+pub struct TapeDeckSnapshot {
+    pub reader_tape: Arc<[u8]>,
+    pub reader_pos: u64,
+    pub reader_running: bool,
+    /// The last frames punched, oldest first, the newest punched last.
+    pub punch_tail: Vec<u8>,
+    pub punch_count: u64,
+    pub punch_motor: bool,
+    pub changes: u64,
+}
+
+impl TapeDeckState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn changed(&self) {
+        self.0.changes.fetch_add(1, Ordering::Relaxed);
+    }
+
+    // -- the CPU-thread side, called by the reader and the punch -----------
+
+    /// A tape threaded through the reader (or restored into it).
+    pub fn mount_reader(&self, frames: &[u8], pos: usize, running: bool) {
+        *self.0.reader_tape.lock().unwrap() = frames.into();
+        self.0.reader_pos.store(pos as u64, Ordering::Relaxed);
+        self.0.reader_running.store(running, Ordering::Relaxed);
+        self.changed();
+    }
+
+    pub fn set_reader_pos(&self, pos: usize) {
+        self.0.reader_pos.store(pos as u64, Ordering::Relaxed);
+        self.changed();
+    }
+
+    pub fn set_reader_running(&self, running: bool) {
+        if self.0.reader_running.swap(running, Ordering::Relaxed) != running {
+            self.changed();
+        }
+    }
+
+    /// The whole punched tape: on attaching, on a restore, and on tearing
+    /// it off.
+    pub fn set_punched(&self, tape: &[u8], motor: bool) {
+        let mut tail = self.0.punch_tail.lock().unwrap();
+        tail.clear();
+        tail.extend(&tape[tape.len().saturating_sub(PUNCH_TAIL)..]);
+        self.0.punch_count.store(tape.len() as u64, Ordering::Relaxed);
+        self.0.punch_motor.store(motor, Ordering::Relaxed);
+        drop(tail);
+        self.changed();
+    }
+
+    pub fn punch(&self, frame: u8) {
+        let mut tail = self.0.punch_tail.lock().unwrap();
+        if tail.len() == PUNCH_TAIL {
+            tail.pop_front();
+        }
+        tail.push_back(frame);
+        self.0.punch_count.fetch_add(1, Ordering::Relaxed);
+        drop(tail);
+        self.changed();
+    }
+
+    pub fn set_punch_motor(&self, on: bool) {
+        if self.0.punch_motor.swap(on, Ordering::Relaxed) != on {
+            self.changed();
+        }
+    }
+
+    // -- the frontend side -------------------------------------------------
+
+    /// How many times the tapes have changed: cheap, for deciding whether
+    /// to take a [`snapshot`](Self::snapshot) at all.
+    pub fn changes(&self) -> u64 {
+        self.0.changes.load(Ordering::Relaxed)
+    }
+
+    pub fn snapshot(&self) -> TapeDeckSnapshot {
+        // `changes` first: a publish racing this is then drawn again next
+        // frame rather than missed
+        let changes = self.changes();
+        let reader_tape = self.0.reader_tape.lock().unwrap().clone();
+        let tail = self.0.punch_tail.lock().unwrap();
+        TapeDeckSnapshot {
+            reader_tape,
+            reader_pos: self.0.reader_pos.load(Ordering::Relaxed),
+            reader_running: self.0.reader_running.load(Ordering::Relaxed),
+            punch_tail: tail.iter().copied().collect(),
+            punch_count: self.0.punch_count.load(Ordering::Relaxed),
+            punch_motor: self.0.punch_motor.load(Ordering::Relaxed),
+            changes,
+        }
+    }
+}
+
 /// Drives in the Kaypro's bay: A and B. `dev/wd1793.rs` pins its slot
 /// count to this at compile time.
 pub const DRIVE_BAYS: usize = 2;
@@ -865,6 +993,34 @@ impl DriveControl {
     }
 }
 
+/// The operator's hands at the 703's paper tape devices, from the tape
+/// window: thread a tape through a reader, or tear off what the punch has
+/// punched into a new file. Applied between instructions through
+/// `Bus::load_tape` and `Bus::save_tape`, as the debug port's `tape` and
+/// `savetape` are.
+pub enum TapeCommand {
+    Thread { reader: usize, frames: Vec<u8> },
+    TearOff(PathBuf),
+}
+
+/// The tape window's end of the run loop's control channel.
+#[derive(Clone)]
+pub struct TapeControl(pub Sender<crate::emulator::Control>);
+
+impl TapeControl {
+    /// Err means the run loop is gone -- shutdown is already in flight.
+    pub fn send(&self, cmd: TapeCommand) -> Result<(), SendError<crate::emulator::Control>> {
+        self.0.send(crate::emulator::Control::Tape(cmd))
+    }
+}
+
+/// The tape window's share of [`Display::Ray703`]: the tapes the devices
+/// publish, and the operator's hands back to the run loop.
+pub struct TapeDisplay {
+    pub deck: TapeDeckState,
+    pub control: TapeControl,
+}
+
 /// One actuation of a front panel control, sent from the panel window to
 /// the run loop on the CPU thread. The run-state switches (`Run`, `Halt`,
 /// `SingleCommand`, `Reset`) are handled by the `Emulator` itself; the
@@ -944,12 +1100,14 @@ pub enum Display {
     /// for must share a frontend, and the composition lives in this variant
     /// rather than in `main`. There is at least one window -- a machine with
     /// none returns no `Display` at all. `tty` is the console's teletype,
-    /// `terminals` the papers of the others `--serial window` gave one.
+    /// `terminals` the papers of the others `--serial window` gave one,
+    /// `tape` the high speed reader's and punch's tapes.
     Ray703 {
         title: &'static str,
         panel: Option<PanelDisplay>,
         tty: Option<TtyDisplay>,
         terminals: Vec<TtyDisplay>,
+        tape: Option<TapeDisplay>,
     },
     /// The Altair 8800's windows, the same way: its front panel, its
     /// console's VT100 (the screen the factory has made the console's

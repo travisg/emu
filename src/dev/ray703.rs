@@ -542,12 +542,17 @@ pub struct TapeReader703 {
     irq: bool,
     /// Cycles to a frame at the pacing rate.
     frame_cycles: u32,
+    /// The tape window's view, when there is one.
+    view: Option<crate::console::TapeDeckState>,
 }
 
 /// The tape is in the snapshot, as a disk is: it is what the reader holds.
 impl crate::snapshot::Snapshot for TapeReader703 {
     fn save(&self, w: &mut crate::snapshot::Writer) {
-        let TapeReader703 { level: _wiring, frames, pos, running, remaining, frame, irq, frame_cycles: _session_pacing } = self;
+        let TapeReader703 {
+            level: _wiring, frames, pos, running, remaining, frame, irq, frame_cycles: _session_pacing,
+            view: _window_mirror,
+        } = self;
         w.bytes(frames);
         w.u32(*pos as u32);
         w.bool(*running);
@@ -563,6 +568,7 @@ impl crate::snapshot::Snapshot for TapeReader703 {
         self.remaining = r.u32()?;
         self.frame = r.opt(|r| r.u8())?;
         self.irq = r.bool()?;
+        self.publish_tape();
         Ok(())
     }
 }
@@ -578,9 +584,28 @@ impl TapeReader703 {
             frame: None,
             irq: false,
             frame_cycles: 0,
+            view: None,
         };
         reader.set_pacing_hz(CLOCK_HZ);
         reader
+    }
+
+    /// Show the tape in the tape window, from whatever is threaded now.
+    pub fn attach_view(&mut self, view: crate::console::TapeDeckState) {
+        self.view = Some(view);
+        self.publish_tape();
+    }
+
+    fn publish_tape(&self) {
+        if let Some(v) = &self.view {
+            v.mount_reader(&self.frames, self.pos, self.running);
+        }
+    }
+
+    fn publish_running(&self) {
+        if let Some(v) = &self.view {
+            v.set_reader_running(self.running);
+        }
     }
 
     /// Keep 300 frames a second of wall clock at whatever rate machine time
@@ -619,6 +644,7 @@ impl TapeReader703 {
         self.frame = None;
         self.irq = false;
         self.remaining = self.frame_cycles;
+        self.publish_tape();
     }
 
     /// Read forward or disconnect. Function 8 starts the reader as 9 does:
@@ -634,6 +660,7 @@ impl TapeReader703 {
         } else {
             self.running = false;
         }
+        self.publish_running();
     }
 
     /// The status word, or the frame. A transfer says in the same code
@@ -662,6 +689,7 @@ impl TapeReader703 {
         if function & FN_READ_FORWARD != 0 {
             self.read_forward();
         }
+        self.publish_running();
         self.irq = false;
         self.frame.take().unwrap_or(0) as u16
     }
@@ -681,6 +709,9 @@ impl TapeReader703 {
         }
         self.frame = Some(self.frames[self.pos]);
         self.pos += 1;
+        if let Some(v) = &self.view {
+            v.set_reader_pos(self.pos);
+        }
         self.irq = true;
         1 << self.level
     }
@@ -724,6 +755,8 @@ pub struct TapePunch703 {
     frame_cycles: u32,
     spin_up_cycles: u32,
     fast_io: bool,
+    /// The tape window's view, when there is one.
+    view: Option<crate::console::TapeDeckState>,
 }
 
 impl crate::snapshot::Snapshot for TapePunch703 {
@@ -731,6 +764,7 @@ impl crate::snapshot::Snapshot for TapePunch703 {
         let TapePunch703 {
             level: _wiring, tape, on_line, motor, spin_up, busy, remaining, irq,
             frame_cycles: _session_pacing, spin_up_cycles: _session_spin_up, fast_io: _session_flag,
+            view: _window_mirror,
         } = self;
         w.bytes(tape);
         w.bool(*on_line);
@@ -749,6 +783,7 @@ impl crate::snapshot::Snapshot for TapePunch703 {
         self.busy = r.bool()?;
         self.remaining = r.u32()?;
         self.irq = r.bool()?;
+        self.publish_tape();
         Ok(())
     }
 }
@@ -767,9 +802,22 @@ impl TapePunch703 {
             frame_cycles: 0,
             spin_up_cycles: 0,
             fast_io: false,
+            view: None,
         };
         punch.set_pacing_hz(CLOCK_HZ);
         punch
+    }
+
+    /// Show the tape in the tape window, from what is punched now.
+    pub fn attach_view(&mut self, view: crate::console::TapeDeckState) {
+        self.view = Some(view);
+        self.publish_tape();
+    }
+
+    fn publish_tape(&self) {
+        if let Some(v) = &self.view {
+            v.set_punched(&self.tape, self.motor);
+        }
     }
 
     /// Punch at host speed (`--fast-io`).
@@ -796,7 +844,9 @@ impl TapePunch703 {
 
     /// Tear the tape off: what was punched, the punch left with none.
     pub fn take_tape(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.tape)
+        let tape = std::mem::take(&mut self.tape);
+        self.publish_tape();
+        tape
     }
 
     fn start_motor(&mut self) {
@@ -817,6 +867,9 @@ impl TapePunch703 {
                 // sent over one still being punched takes its place in the
                 // timing and both are on the tape, a thing no driver does.
                 self.tape.push(val as u8);
+                if let Some(v) = &self.view {
+                    v.punch(val as u8);
+                }
                 self.busy = true;
                 self.remaining = self.frame_cycles;
             }
@@ -826,6 +879,9 @@ impl TapePunch703 {
             }
             FN_PUNCH_OFF => self.motor = false,
             _ => self.on_line = false,
+        }
+        if let Some(v) = &self.view {
+            v.set_punch_motor(self.motor);
         }
     }
 
@@ -2025,6 +2081,45 @@ mod tests {
     }
 
     // -- the punch ---------------------------------------------------------
+
+    /// The tape window follows the reader frame by frame and both devices
+    /// through a restore, and is no part of what is saved.
+    #[test]
+    fn the_tape_view_follows_the_devices_and_a_restore() {
+        use crate::snapshot::{Reader, Snapshot, Writer};
+        let deck = crate::console::TapeDeckState::new();
+        let mut reader = TapeReader703::new(0);
+        reader.load_tape(vec![1, 2, 3]);
+        let mut punch = punch_at_host_speed();
+        punch.dot(FN_PUNCH, 0x77);
+        let (mut bare_r, mut bare_p) = (Writer::new(), Writer::new());
+        reader.save(&mut bare_r);
+        punch.save(&mut bare_p);
+
+        reader.attach_view(deck.clone());
+        punch.attach_view(deck.clone());
+        let snap = deck.snapshot();
+        assert_eq!((&snap.reader_tape[..], snap.punch_tail.as_slice()), (&[1, 2, 3][..], &[0x77][..]), "synced on attach");
+        reader.dot(FN_READ_FORWARD, 0);
+        assert!(deck.snapshot().reader_running);
+        while reader.poll(1000) == 0 {}
+        assert_eq!(deck.snapshot().reader_pos, 1);
+
+        let (mut w_r, mut w_p) = (Writer::new(), Writer::new());
+        reader.save(&mut w_r);
+        punch.save(&mut w_p);
+        let (saved_r, saved_p) = (w_r.into_bytes(), w_p.into_bytes());
+        assert_eq!(saved_p, bare_p.into_bytes(), "the view is not saved");
+        assert_ne!(saved_r, bare_r.into_bytes(), "the reader has moved on");
+
+        reader.load_tape(vec![9; 10]);
+        punch.dot(FN_PUNCH, 0x55);
+        reader.load(&mut Reader::new(&saved_r)).unwrap();
+        punch.load(&mut Reader::new(&saved_p)).unwrap();
+        let snap = deck.snapshot();
+        assert_eq!((&snap.reader_tape[..], snap.reader_pos), (&[1, 2, 3][..], 1));
+        assert_eq!((snap.punch_count, snap.punch_tail.as_slice()), (1, &[0x77][..]));
+    }
 
     fn punch_at_host_speed() -> TapePunch703 {
         let mut punch = TapePunch703::new(0);

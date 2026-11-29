@@ -306,21 +306,17 @@ fn mix(a: Color, b: Color, f: f32) -> Color {
 /// The choosers are subprocesses rather than a crate: a native dialog
 /// binding would pull in a toolkit on every platform for one call. Each
 /// prints the chosen path on stdout and exits non-zero on cancel.
-fn choose_file(prompt: &str, start: &Path) -> Option<PathBuf> {
+pub(crate) fn choose_file(prompt: &str, start: &Path) -> Option<PathBuf> {
     let start = start.to_string_lossy().into_owned();
-    // (program, arguments) in order of preference for the platform; the
-    // first one that can be spawned decides.
-    let candidates: Vec<(&str, Vec<String>)> = if cfg!(target_os = "macos") {
-        // AppleScript string literals take backslash escapes
-        let quote = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    run_chooser(if cfg!(target_os = "macos") {
         vec![(
             "osascript",
             vec![
                 "-e".into(),
                 format!(
                     "POSIX path of (choose file with prompt \"{}\" default location (POSIX file \"{}\"))",
-                    quote(prompt),
-                    quote(&start)
+                    applescript_quote(prompt),
+                    applescript_quote(&start)
                 ),
             ],
         )]
@@ -336,7 +332,51 @@ fn choose_file(prompt: &str, start: &Path) -> Option<PathBuf> {
             ),
             ("kdialog", vec!["--getopenfilename".into(), start.clone(), prompt.to_string()]),
         ]
-    };
+    })
+}
+
+/// [`choose_file`] for a file to write: the platform's save dialog,
+/// offering `name` in `start`.
+pub(crate) fn choose_new_file(prompt: &str, start: &Path, name: &str) -> Option<PathBuf> {
+    let start = start.to_string_lossy().into_owned();
+    run_chooser(if cfg!(target_os = "macos") {
+        vec![(
+            "osascript",
+            vec![
+                "-e".into(),
+                format!(
+                    "POSIX path of (choose file name with prompt \"{}\" default location (POSIX file \"{}\") \
+                     default name \"{}\")",
+                    applescript_quote(prompt),
+                    applescript_quote(&start),
+                    applescript_quote(name)
+                ),
+            ],
+        )]
+    } else {
+        vec![
+            (
+                "zenity",
+                vec![
+                    "--file-selection".into(),
+                    "--save".into(),
+                    format!("--title={prompt}"),
+                    format!("--filename={start}/{name}"),
+                ],
+            ),
+            ("kdialog", vec!["--getsavefilename".into(), format!("{start}/{name}"), prompt.to_string()]),
+        ]
+    })
+}
+
+/// AppleScript string literals take backslash escapes.
+fn applescript_quote(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Run the first of `candidates`, (program, arguments) in order of
+/// preference, that can be spawned, and take the path it prints.
+fn run_chooser(candidates: Vec<(&str, Vec<String>)>) -> Option<PathBuf> {
     for (program, args) in &candidates {
         let out = match Command::new(program).args(args).output() {
             Ok(out) => out,

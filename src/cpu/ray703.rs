@@ -121,6 +121,10 @@ pub struct Cpu703 {
     /// switch n, set = up. Down until the debugger's `SS` register moves
     /// them, which is how a headless run sets a diagnostic's options.
     sense: u8,
+    /// Where RESET leaves the program counter: the start address the
+    /// operator keyed in after it, 0 unless the factory booted a tape that
+    /// names one (`set_start`).
+    start: u16,
 }
 
 impl Default for Cpu703 {
@@ -145,6 +149,7 @@ impl Cpu703 {
             cycles: 0,
             panel: None,
             sense: 0,
+            start: 0,
         }
     }
 
@@ -161,6 +166,15 @@ impl Cpu703 {
     /// here, so the machine's factory does it instead.
     pub fn set_index(&mut self, ixr: u16) {
         self.ixr = ixr;
+    }
+
+    /// The start address the operator keyed into the PC after RESET, for a
+    /// program the factory has put in core somewhere other than at word 0.
+    /// Reset takes it, so a RESET from the panel or the debugger goes back
+    /// to it too.
+    pub fn set_start(&mut self, pc: u16) {
+        self.start = pc & 0x7fff;
+        self.pcr = self.start;
     }
 
     // -- memory ------------------------------------------------------------
@@ -860,8 +874,9 @@ impl Cpu for Cpu703 {
 
         // There is no reset vector: on real hardware the operator keys a
         // starting address into the front panel and presses RUN. With no panel
-        // here, word 0 is the convention, which is also where PTB is entered.
-        self.pcr = 0;
+        // here, word 0 is the convention, which is also where PTB is entered,
+        // or the start of a tape the factory booted (`set_start`).
+        self.pcr = self.start;
 
         // ACR, IXR, EXR and the flip flops are left alone on purpose. Nothing
         // in the manual says RESET clears them, and PTB's operating procedure
@@ -1016,7 +1031,7 @@ impl Cpu for Cpu703 {
     }
 
     fn save_state(&self, w: &mut crate::snapshot::Writer) -> Result<(), String> {
-        let Cpu703 { acr, ixr, pcr, exr, neg, eql, ovf, global, levels, inhibit, cycles, panel: _session, sense: _operator } = self;
+        let Cpu703 { acr, ixr, pcr, exr, neg, eql, ovf, global, levels, inhibit, cycles, panel: _session, sense: _operator, start: _boot } = self;
         for v in [acr, ixr, pcr] {
             w.u16(*v);
         }
@@ -1242,6 +1257,16 @@ mod tests {
     /// Reset does what the manual says it does -- disable every level, drop
     /// the inhibit mask -- and nothing more. In particular it must not touch
     /// the index register, which is the one thing PTB needs preset before RUN.
+    #[test]
+    fn reset_returns_to_the_start_address() {
+        let mut bus = TestBus::new();
+        let mut cpu = Cpu703::new();
+        cpu.set_start(0x80);
+        cpu.pcr = 0x1234;
+        cpu.reset(&mut bus);
+        assert_eq!(cpu.pcr, 0x80);
+    }
+
     #[test]
     fn reset_clears_the_interrupt_system_and_leaves_the_registers() {
         let mut bus = TestBus::new();

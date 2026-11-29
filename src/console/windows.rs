@@ -7,8 +7,8 @@
  * https://opensource.org/licenses/MIT
  */
 //! The frontend for a machine with windows of its own -- a front panel
-//! (the 703's, the 8800's or the 680b's), the 703's teletypes or an
-//! Altair's VT100, or both -- behind one SDL context.
+//! (the 703's, the 8800's or the 680b's), the 703's teletypes and its
+//! paper tapes, or an Altair's VT100 -- behind one SDL context.
 //!
 //! SDL allows one context and one event pump per process, so the windows
 //! cannot each be a frontend the way the Kaypro's screen is: this frontend
@@ -32,6 +32,7 @@ use crate::console::panel703::PanelWindow as PanelWindow703;
 use crate::console::panel8800::PanelWindow8800;
 use crate::console::terminal::TerminalFrontend;
 use crate::console::sdl::Beeper;
+use crate::console::tape_view::TapeWindow;
 use crate::console::tty33::TtyWindow;
 use crate::console::vt100_window::Vt100Window;
 use sdl2::event::{Event, WindowEvent};
@@ -94,6 +95,8 @@ pub struct WindowsFrontend {
     panel: Option<PanelWindow>,
     /// Every teletype window, the console's first if it has one.
     ttys: Vec<TtyWindow>,
+    /// The 703's paper tapes.
+    tape: Option<TapeWindow>,
     /// The console's VT100, and the bells it has rung that were heard.
     vt100: Option<(Vt100Window, u32)>,
     beeper: Option<Beeper>,
@@ -105,9 +108,11 @@ impl WindowsFrontend {
     pub fn new(tx: Sender<u8>, display: Display) -> Result<Self, String> {
         let sdl = sdl2::init()?;
         let video = sdl.video()?;
+        let mut tape = None;
         let (title, panel, tty, terminals, screen) = match display {
-            Display::Ray703 { title, panel, tty, terminals } => {
+            Display::Ray703 { title, panel, tty, terminals, tape: deck } => {
                 let panel = panel.map(|p| PanelWindow703::new(&video, title, p).map(|w| PanelWindow::Ray703(Box::new(w)))).transpose()?;
+                tape = deck.map(|d| TapeWindow::new(&video, title, d)).transpose()?;
                 (title, panel, tty, terminals, None)
             }
             Display::Altair8800 { title, panel, vt100 } => {
@@ -137,7 +142,7 @@ impl WindowsFrontend {
             // panel alone keeps it off
             video.text_input().start();
         }
-        Ok(WindowsFrontend { tx, sdl, panel, ttys, vt100: vt100.map(|w| (w, 0)), beeper, console_window })
+        Ok(WindowsFrontend { tx, sdl, panel, ttys, tape, vt100: vt100.map(|w| (w, 0)), beeper, console_window })
     }
 
     fn event_loop(&mut self, shutdown: &Arc<AtomicBool>) {
@@ -187,10 +192,14 @@ impl WindowsFrontend {
                         win_event: WindowEvent::Exposed | WindowEvent::SizeChanged(..) | WindowEvent::Resized(..),
                         ..
                     } => {
-                        // the VT100 draws only what changed, so a window
-                        // uncovered or rescaled is drawn again whole
+                        // the VT100 and the tapes draw only when they
+                        // change, so a window uncovered or rescaled is
+                        // drawn again
                         if let Some((v, _)) = self.vt100.as_mut().filter(|(v, _)| v.window_id() == window_id) {
                             v.invalidate();
+                        }
+                        if let Some(t) = self.tape.as_mut().filter(|t| t.window_id() == window_id) {
+                            t.invalidate();
                         }
                     }
                     Event::KeyDown { keycode: Some(Keycode::D), keymod, .. }
@@ -203,6 +212,8 @@ impl WindowsFrontend {
                     Event::MouseButtonDown { window_id, x, y, mouse_btn, .. } => {
                         if let Some(p) = self.panel.as_mut().filter(|p| p.window_id() == window_id) {
                             p.click(x, y, mouse_btn);
+                        } else if let Some(t) = self.tape.as_mut().filter(|t| t.window_id() == window_id) {
+                            t.click(x, y);
                         }
                     }
                     Event::MouseWheel { window_id, y, .. } => {
@@ -237,6 +248,9 @@ impl WindowsFrontend {
             }
             for (t, f) in self.ttys.iter_mut().zip(&fonts) {
                 t.render_if_needed(f);
+            }
+            if let Some(t) = &mut self.tape {
+                t.frame();
             }
             if let Some((v, heard)) = &mut self.vt100 {
                 v.render_if_needed();

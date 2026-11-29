@@ -40,6 +40,8 @@ pub enum Control {
     /// out. Applied through `Bus::change_disk` between instructions, so
     /// the window never touches the machine itself.
     Drive { drive: usize, image: Option<DiskImage> },
+    /// The tape window: a tape threaded or the punch torn off.
+    Tape(crate::console::TapeCommand),
 }
 
 /// What a HLT, a bad opcode or a dead branch-to-self do.
@@ -379,12 +381,30 @@ impl Emulator {
                         eprintln!("drive {drive}: {e}");
                     }
                 }
+                Some(Control::Tape(cmd)) => self.handle_tape(cmd),
             }
             // A step budget executes before the next command is looked at:
             // two SINGLE COMMANDs queued together are two instructions.
             if self.pending_steps > 0 {
                 return Ok(());
             }
+        }
+    }
+
+    /// The tape window's command. It has no reply channel either, so what
+    /// came of it is told on the terminal.
+    fn handle_tape(&mut self, cmd: crate::console::TapeCommand) {
+        use crate::console::TapeCommand;
+        match cmd {
+            TapeCommand::Thread { reader, frames } => {
+                if let Err(e) = self.bus.load_tape(reader, frames) {
+                    eprintln!("tape: {e}");
+                }
+            }
+            TapeCommand::TearOff(path) => match self.bus.save_tape(&path) {
+                Ok(()) => println!("tape: punched tape torn off into '{}'", path.display()),
+                Err(e) => eprintln!("tape: {e}"),
+            },
         }
     }
 

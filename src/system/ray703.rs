@@ -25,10 +25,13 @@
 //! for the two halves of that ritual:
 //!
 //! * `ray703` loads a flat image into core from word 0 and starts there, which
-//!   is what a keyed-in program amounts to.
+//!   is what a keyed-in program amounts to; or, given an absolute tape
+//!   ([`AbsoluteTape`]), the whole ritual's outcome: the image at its origin
+//!   and the start address keyed in after RESET ([`Preset`]).
 //! * `ray703-ptb` keys in the real thing instead -- the eleven words of the
 //!   PTB bootstrap (drawing 390364) -- and treats `-r` as the paper tape to
-//!   feed it, so a period absolute tape loads the period way.
+//!   feed it, the index register keyed for the tape's origin, so a period
+//!   absolute tape loads the period way.
 //! * `ray703-load` presses the LOAD button on the disc controller (706 UM
 //!   Table 5-30): `-r` is reinterpreted as the disc image for unit 0, and the
 //!   button's fixed sequence reads its sector 0, track 0 into words 0-46.
@@ -88,6 +91,66 @@ const PTB: [u16; 11] = [
 /// number and says so.
 const PTB_LOAD_ORIGIN: u16 = 0x0100;
 
+/// A Raytheon absolute paper tape: a core image behind a twelve-frame
+/// header, as X-RAY, the loaders, the diagnostics and SYM I's output are
+/// punched. `tools/tape703.py` is the reference reading of the format;
+/// this is the part a boot needs.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AbsoluteTape<'a> {
+    /// The word the image begins at.
+    pub origin: u16,
+    pub image: &'a [u8],
+    /// Where to start, from the record after the image, which not every
+    /// tape has: SYM I punches X'8000' with its END card's address there.
+    pub start: Option<u16>,
+}
+
+impl<'a> AbsoluteTape<'a> {
+    /// The tape in `frames`, if it is one: a record `8A 00 02 hh ll 8D`
+    /// naming the origin, up to four blank frames, `8A cc cc` counting the
+    /// image's frames, exactly that many, and a carriage return closing it.
+    /// The header is looked for rather than counted to, since leader may be
+    /// blank or punched with a legend; the closing carriage return is what
+    /// keeps a core image from passing for a tape.
+    pub fn read(frames: &'a [u8]) -> Option<Self> {
+        (0..frames.len()).find_map(|at| {
+            let rest = &frames[at..];
+            let [0x8a, 0x00, 0x02, hi, lo, 0x8d, ..] = *rest else {
+                return None;
+            };
+            let blank = rest[6..].iter().take(4).take_while(|&&f| f == 0).count();
+            let [0x8a, c0, c1, ..] = *rest.get(6 + blank..)? else {
+                return None;
+            };
+            let begin = 9 + blank;
+            let end = begin + u16::from_be_bytes([c0, c1]) as usize;
+            if rest.get(end) != Some(&0x8d) {
+                return None;
+            }
+            let start = rest[end..].windows(6).find_map(|r| match *r {
+                [0x8a, 0x00, 0x02, hi, lo, 0x8d] => Some(u16::from_be_bytes([hi, lo]) & 0x3fff),
+                _ => None,
+            });
+            Some(AbsoluteTape { origin: u16::from_be_bytes([hi, lo]), image: &rest[begin..end], start })
+        })
+    }
+
+    /// What the operator keys into the index register for PTB to load the
+    /// tape at its origin: the JXR written on a tape's label.
+    pub fn ptb_index(&self) -> u16 {
+        (self.origin * 2).wrapping_sub(12)
+    }
+}
+
+/// What the operator keyed into the cpu at the panel before pressing RUN,
+/// which the factory keys in for a machine with no panel or a boot that
+/// needs it: the start address, and PTB's index register.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Preset {
+    pub start: u16,
+    pub index: Option<u16>,
+}
+
 /// The multiplexer's channels `--serial` plugs, one line each in turn:
 /// teletype n is channel n-1, REX's terminal n.
 pub const SERIAL_PORTS: [&str; 3] = [
@@ -105,6 +168,8 @@ pub struct Ray703 {
     punch: TapePunch703,
     disc: Disc74601,
     tod: TodClock703,
+    /// What the boot needs keyed into the cpu; not machine state.
+    preset: Preset,
 }
 
 impl Ray703 {
@@ -138,17 +203,34 @@ impl Ray703 {
                         format!("{} is empty; there is nothing to run", rom_path.display()),
                     ));
                 }
-                sys.core.load_at(0, &image);
+                // An absolute tape is booted as its operator did: loaded at
+                // its origin by PTB, then RESET and the start address keyed
+                // in. Anything else is a core image from word 0.
+                if let Some(tape) = AbsoluteTape::read(&image) {
+                    sys.core.load_at(tape.origin as usize * 2, tape.image);
+                    sys.preset.start = tape.start.unwrap_or(tape.origin);
+                    println!(
+                        "703: absolute tape, words {:04X}-{:04X}; {} {:04X}.",
+                        tape.origin,
+                        tape.origin as usize + tape.image.len().div_ceil(2) - 1,
+                        if tape.start.is_some() { "starting at" } else { "no start on the tape; starting at its origin," },
+                        sys.preset.start
+                    );
+                } else {
+                    sys.core.load_at(0, &image);
+                }
             }
             "ptb" => {
                 for (word, insn) in PTB.iter().enumerate() {
                     sys.core.load_at(word * 2, &insn.to_be_bytes());
                 }
                 sys.reader.load_image(rom_path)?;
-                println!(
-                    "703: PTB keyed into words 0-A; the tape will load at word {:#06x}.",
-                    PTB_LOAD_ORIGIN
-                );
+                // The operator keyed in the index register from the tape's
+                // label; a tape with no header loads at the default origin.
+                let frames = std::fs::read(rom_path)?;
+                let origin = AbsoluteTape::read(&frames).map_or(PTB_LOAD_ORIGIN, |t| t.origin);
+                sys.preset.index = Some((origin * 2).wrapping_sub(12));
+                println!("703: PTB keyed into words 0-A; the tape will load at word {origin:#06x}.");
                 println!(
                     "703: PTB is a loader and stops there -- an operator would now press \
                      HALT and RESET and key in a start address."
@@ -201,6 +283,7 @@ impl Ray703 {
             punch: TapePunch703::new(0),
             disc: Disc74601::new(1),
             tod: TodClock703::at_power_on(2),
+            preset: Preset::default(),
         }
     }
 
@@ -254,6 +337,12 @@ impl Ray703 {
         self.disc.attach_rack(rack);
     }
 
+    /// Show the high speed reader's and punch's tapes in the tape window.
+    pub fn attach_tape_deck(&mut self, deck: crate::console::TapeDeckState) {
+        self.reader.attach_view(deck.clone());
+        self.punch.attach_view(deck);
+    }
+
     /// Try to mount a disc image on one of the controller's four units.
     /// Policy -- which paths, and that a missing one is fine -- lives in the
     /// factory, the way the registry hands the Kaypro its floppy path.
@@ -261,12 +350,10 @@ impl Ray703 {
         self.disc.load_image(unit, path)
     }
 
-    /// The index register PTB needs preloaded, or `None` for a plain boot.
-    ///
-    /// The front panel set this by hand; with no panel, the machine hands it
-    /// to the factory to poke into the core before it starts.
-    pub fn ptb_index(subsystem: &str) -> Option<u16> {
-        (subsystem == "ptb").then(|| (PTB_LOAD_ORIGIN * 2).wrapping_sub(12))
+    /// What the boot needs keyed into the cpu: the front panel set these
+    /// by hand, and the machine hands them to the factory instead.
+    pub fn preset(&self) -> Preset {
+        self.preset
     }
 }
 
@@ -310,7 +397,7 @@ impl Bus for Ray703 {
 
     fn save_state(&self, w: &mut crate::snapshot::Writer) -> Result<(), String> {
         use crate::snapshot::Snapshot;
-        let Ray703 { core, tty, mux, reader, punch, disc, tod } = self;
+        let Ray703 { core, tty, mux, reader, punch, disc, tod, preset: _boot } = self;
         w.section(b"CORE", |w| core.save(w));
         w.section(b"TTY ", |w| tty.save(w));
         w.section(b"MUX ", |w| mux.save(w));
@@ -482,14 +569,56 @@ mod tests {
         assert_eq!(sys.read16(2, Endian::Big), 0x1003);
     }
 
+    /// Leader with a legend, the header, an image of two words, its
+    /// closing carriage return, and a start record.
+    fn absolute(origin: u16, start: Option<u16>) -> Vec<u8> {
+        let mut t = vec![0, 0, 0xc1, 0xc2, 0, 0x8a, 0x00, 0x02];
+        t.extend(origin.to_be_bytes());
+        t.extend([0x8d, 0, 0, 0, 0x8a, 0x00, 0x04, 0x12, 0x34, 0x56, 0x78, 0x8d, 0, 0]);
+        if let Some(s) = start {
+            t.extend([0x8a, 0x00, 0x02]);
+            t.extend((0x8000 | s).to_be_bytes());
+            t.push(0x8d);
+        }
+        t.extend([0, 0, 0]);
+        t
+    }
+
+    #[test]
+    fn an_absolute_tape_is_read_and_a_core_image_is_not() {
+        let tape = absolute(0x80, Some(0x800));
+        let read = AbsoluteTape::read(&tape).unwrap();
+        assert_eq!(read, AbsoluteTape { origin: 0x80, image: &[0x12, 0x34, 0x56, 0x78], start: Some(0x800) });
+        assert_eq!(read.ptb_index(), 0xf4, "PTIOS's label");
+        assert_eq!(AbsoluteTape::read(&absolute(0x40, None)).unwrap().start, None);
+        // the count running past the closing carriage return
+        let mut short = tape.clone();
+        short[16] = 0x05;
+        assert_eq!(AbsoluteTape::read(&short), None);
+        assert_eq!(AbsoluteTape::read(&[0x10, 0x40]), None);
+    }
+
+    #[test]
+    fn an_absolute_tape_boots_at_its_origin_and_its_start() {
+        let path = scratch_file("abs", &absolute(0x80, Some(0x82)));
+        let mut sys = machine("", &path).unwrap();
+        assert_eq!(sys.read16(0x80 * 2, Endian::Big), 0x1234);
+        assert_eq!(sys.read16(0x81 * 2, Endian::Big), 0x5678);
+        assert_eq!(sys.read16(0, Endian::Big), 0, "nothing below the origin");
+        assert_eq!(sys.preset(), Preset { start: 0x82, index: None });
+        let path = scratch_file("abs-nostart", &absolute(0x40, None));
+        assert_eq!(machine("", &path).unwrap().preset().start, 0x40, "no start record: the origin");
+        let path = scratch_file("abs-ptb", &absolute(0x80, Some(0x80)));
+        assert_eq!(machine("ptb", &path).unwrap().preset(), Preset { start: 0, index: Some(0xf4) }, "PTB keyed for the label");
+    }
+
     #[test]
     fn the_ptb_subsystem_keys_the_bootstrap_and_mounts_the_tape() {
         let tape = scratch_file("tape", &[0x00, 0xff]);
         let mut sys = machine("ptb", &tape).unwrap();
         assert_eq!(sys.read16(0, Endian::Big), 0x0020, "ENB 0");
         assert_eq!(sys.read16(2 * 2, Endian::Big), 0x03d9, "the high speed reader variant");
-        assert_eq!(Ray703::ptb_index("ptb"), Some(0x0200 - 12));
-        assert_eq!(Ray703::ptb_index(""), None);
+        assert_eq!(sys.preset(), Preset { start: 0, index: Some(0x0200 - 12) }, "a tape with no header loads at 100");
     }
 
     #[test]
@@ -687,7 +816,7 @@ mod tests {
         // it in that order here: a reset that clobbered the preset would leave
         // PTB storing frames over itself.
         let mut cpu = Cpu703::new();
-        cpu.set_index(Ray703::ptb_index("ptb").unwrap());
+        cpu.set_index(sys.preset().index.unwrap());
         cpu.reset(&mut sys);
 
         // 31 frames at 300 a second is some 59,000 cycles, nearly all of

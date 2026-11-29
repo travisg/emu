@@ -375,8 +375,8 @@ fn build_ray703(
     opts: &MachineOpts,
 ) -> io::Result<Machine> {
     // The subsystem is a set of tokens: "panel" opens the front panel
-    // window, "tty" the teletype window, "ptb" keys in the bootstrap, in
-    // any order. Strip the window tokens here and hand the rest to the
+    // window, "tty" the teletype window, "tape" the paper tape window, "ptb"
+    // keys in the bootstrap, in any order. Strip the window tokens here and hand the rest to the
     // machine, which knows nothing about displays. A duplicated window
     // token leaves a copy behind for the match below to reject.
     let take = |tokens: &mut Vec<&str>, name: &str| {
@@ -385,6 +385,7 @@ fn build_ray703(
     let mut tokens: Vec<&str> = sub.split('-').filter(|t| !t.is_empty()).collect();
     let panel = take(&mut tokens, "panel");
     let tty = take(&mut tokens, "tty");
+    let tape = take(&mut tokens, "tape");
     let sub = match tokens.as_slice() {
         [] => "",
         [one] => *one,
@@ -397,12 +398,6 @@ fn build_ray703(
     };
 
     let mut cpu = crate::cpu::ray703::Cpu703::new();
-    // The one thing the 703 needs that the other machines don't: an operator
-    // at the front panel. PTB is keyed in with the index register preset to
-    // the load origin, so the factory stands in for the operator's hands.
-    if let Some(ixr) = ray703::Ray703::ptb_index(sub) {
-        cpu.set_index(ixr);
-    }
 
     let mut throttle_hz = None;
     let mut control = None;
@@ -444,6 +439,15 @@ fn build_ray703(
     }
 
     let mut bus = ray703::Ray703::new(rom, console, sub)?;
+    // The one thing the 703 needs that the other machines don't: an operator
+    // at the front panel. PTB is keyed in with the index register preset to
+    // the load origin, and a booted tape's start address keyed into the PC,
+    // so the factory stands in for the operator's hands.
+    let preset = bus.preset();
+    if let Some(ixr) = preset.index {
+        cpu.set_index(ixr);
+    }
+    cpu.set_start(preset.start);
     // The operator set the time-of-day clock from its panel and started it;
     // the host's local time is what an operator would have set.
     bus.set_time_of_day(host_time_of_day());
@@ -465,11 +469,25 @@ fn build_ray703(
         };
         bus.attach_terminal(n + 1, line);
     }
-    let display = (panel || tty || !terminals.is_empty()).then_some(Display::Ray703 {
+    // The tapes in a window, asking for no real time of its own: what the
+    // devices publish, attached after Ray703::new, which may have threaded
+    // -r through the reader already; and the operator's hands, on the
+    // panel's control channel or one of their own.
+    let tape_display = tape.then(|| {
+        let deck = crate::console::TapeDeckState::new();
+        bus.attach_tape_deck(deck.clone());
+        let tx = control.get_or_insert_with(|| {
+            let (tx, rx) = mpsc::channel();
+            ControlChannel { tx, rx }
+        });
+        crate::console::TapeDisplay { deck, control: crate::console::TapeControl(tx.tx.clone()) }
+    });
+    let display = (panel || tty || tape || !terminals.is_empty()).then_some(Display::Ray703 {
         title: "Raytheon 703",
         panel: panel_display,
         tty: tty_display,
         terminals,
+        tape: tape_display,
     });
     if opts.fast_io {
         bus.set_fast_io();
@@ -750,6 +768,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             ("load", "press LOAD; -r is the boot disc for unit 0"),
             ("panel", "front panel and disc rack window; starts halted"),
             ("tty", "the teletype in a window"),
+            ("tape", "the paper tape reader and punch in a window"),
         ],
         launch: Launch {
             name: "Raytheon 703",
@@ -779,7 +798,11 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 },
             ],
             needs: &[],
-            windows: &[("panel", "front panel and disc rack; starts halted"), ("tty", "teletype in a window")],
+            windows: &[
+                ("panel", "front panel and disc rack; starts halted"),
+                ("tty", "teletype in a window"),
+                ("tape", "paper tape reader and punch"),
+            ],
             serial_window: true,
         },
     },
@@ -1131,9 +1154,67 @@ mod tests {
         assert_eq!(SerialSpec::parse("window"), Ok(SerialSpec::Window));
     }
 
+    /// The tape window sees the tape `-r` threaded before it was attached,
+    /// what the punch punches and its tearing off, and asks for no real
+    /// time.
+    #[test]
+    fn the_tape_subsystem_mirrors_the_reader_and_the_punch() {
+        let mut m = build_703("tape-ptb").unwrap();
+        assert_eq!(m.throttle_hz, None);
+        let Some(Display::Ray703 { panel: None, tty: None, tape: Some(tape), .. }) = m.display.take() else {
+            panic!("tape display expected");
+        };
+        let deck = tape.deck;
+        let snap = deck.snapshot();
+        assert_eq!(&snap.reader_tape[..], &[0x10, 0x40], "-r is the tape");
+        assert_eq!(snap.reader_pos, 0);
+        m.bus.io_write16(0xc6, 0xa5); // DOT C,6: punch a frame
+        let snap = deck.snapshot();
+        assert_eq!((snap.punch_count, snap.punch_tail.as_slice(), snap.punch_motor), (1, &[0xa5][..], true));
+        let path = std::env::temp_dir().join(format!("emu-registry-tape-{}", std::process::id()));
+        m.bus.save_tape(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(deck.snapshot().punch_count, 0, "torn off");
+    }
+
+    /// The tape window's clicks reach the machine over the run loop's
+    /// control channel, which a tape machine has without a panel: a tape
+    /// threaded through the reader in place of `-r`, and the punch torn off
+    /// into a new file.
+    #[test]
+    fn the_tape_windows_hands_reach_the_reader_and_the_punch() {
+        use crate::console::TapeCommand;
+        use crate::emulator::{Emulator, ExitReason, StopPolicy};
+        let mut m = build_703("tape-ptb").unwrap();
+        let Some(Display::Ray703 { tape: Some(tape), .. }) = m.display.take() else {
+            panic!("tape display expected");
+        };
+        m.bus.io_write16(0xc6, 0x5a); // DOT C,6: punch a frame
+        let ControlChannel { tx, rx } = m.control.take().expect("a tape machine carries the control channel");
+        drop(tx);
+        let mut emu = Emulator::new(m.cpu, m.bus, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        emu.set_control(Some(rx));
+        emu.set_stop_policy(StopPolicy::Halt);
+        emu.set_halted(true);
+        let path = std::env::temp_dir().join(format!("emu-registry-tearoff-{}", std::process::id()));
+        std::fs::remove_file(&path).ok();
+        tape.control.send(TapeCommand::Thread { reader: 0, frames: vec![7, 8, 9] }).unwrap();
+        tape.control.send(TapeCommand::TearOff(path.clone())).unwrap();
+        // a second tear-off over the file just written is refused
+        tape.control.send(TapeCommand::TearOff(path.clone())).unwrap();
+        let deck = tape.deck.clone();
+        drop(tape);
+        assert_eq!(emu.run(), ExitReason::Shutdown);
+        let snap = deck.snapshot();
+        assert_eq!((&snap.reader_tape[..], snap.reader_pos), (&[7, 8, 9][..], 0));
+        assert_eq!(snap.punch_count, 0);
+        assert_eq!(std::fs::read(&path).unwrap(), [0x5a]);
+        std::fs::remove_file(&path).ok();
+    }
+
     #[test]
     fn the_window_tokens_compose_in_any_order() {
-        for sub in ["panel-tty", "tty-panel", "tty-ptb", "ptb-tty", "panel-tty-ptb"] {
+        for sub in ["panel-tty", "tty-panel", "tty-ptb", "ptb-tty", "panel-tty-ptb", "tape-tty", "ptb-tape-panel-tty"] {
             let m = build_703(sub);
             // three tokens exceed the one-non-window-token rule only if a
             // window token was not stripped; all of these must build

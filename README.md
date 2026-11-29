@@ -155,7 +155,8 @@ Model 33 did.
 
 There was nothing in core at power-on: an operator keyed a bootstrap in from the front panel and
 fed the machine a paper tape. The subsystems stand in for the operator, so `-s ray703` loads a
-core image and starts it.
+core image and starts it — or one of Raytheon's absolute paper tapes, which it loads where the
+tape says and starts at the tape's start address.
 
 ```bash
 make -C test ray703                                   # build the guests first
@@ -163,6 +164,7 @@ make -C test ray703                                   # build the guests first
 ./target/debug/emu -s ray703                          # a demo: banner, then echoes what you type
 ./target/debug/emu -s ray703 -r roms/703/basic.bin    # Tiny BASIC, ~1,850 words, written for it
 ./target/debug/emu -s ray703 -r roms/703/xray.bin     # X-RAY EXEC, transcribed from a 1968 listing
+./target/debug/emu -s ray703-tty-tape -r roms/703/tapes/PTIOS.bin   # the museum's PTIOS, at ASSIGN I-O
 ```
 
 Ctrl-D exits. X-RAY wants **Ctrl-J before a command and Return after it** — its records open on a
@@ -181,10 +183,17 @@ teletype paper, the mouse wheel rolling the platen back. Letters upcase as the r
 did, shift-Return is the LINE FEED key, Backspace sends RUBOUT, and the host terminal stays
 only as a Ctrl-D exit path.
 
+A `tape` token opens a window of the high speed reader's and punch's paper tapes, each climbing
+past its head as the machine reads or punches it: the reader's head near the top with the tape
+still to come below it, the punch's near the bottom with what it has punched above. Click the
+reader to thread a tape from a file chooser, and the punch to tear off what it has punched into
+a new file.
+
 ```bash
 ./target/debug/emu -s ray703-panel                    # at its own 571 kHz, so the lamps move
 ./target/debug/emu -s ray703-panel-ptb -r roms/703/tape.tape --throttle 10   # a tape, in slow motion
 ./target/debug/emu -s ray703-tty                      # the teletype in its own window
+./target/debug/emu -s ray703-tape-ptb -r roms/703/tape.tape   # the tape through the reader, in a window
 ./target/debug/emu -s ray703-panel-tty-load -r rex/build/rex.img --fast-io   # the whole installation: RUN, and REX boots
 ./target/debug/emu -s ray703 --fast-io                # skip the teletype's real 10 chars/sec
 ```

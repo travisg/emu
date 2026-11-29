@@ -552,7 +552,7 @@ mod tests {
     #[test]
     fn each_serial_port_is_offered_once_the_one_before_it_is_plugged_in() {
         let mut p = picker();
-        keys(&mut p, &[Key::Tab, Key::Tab, Key::Down, Key::Down]);
+        keys(&mut p, &[Key::Tab, Key::Tab, Key::Down, Key::Down, Key::Down]);
         assert_eq!(p.options()[p.opt], Opt::Serial(0));
         assert!(!p.options().contains(&Opt::Serial(1)));
         // off, window, pty, tcp

@@ -131,16 +131,22 @@ loaded over it; `392325.bin` is the math library, as relocatable text.
 `../run_ray703_fortran_test.py` is the reference for the session: PTIOS
 started at 80, its units assigned (`4:R` is the loader's tape to the reader,
 `2:R` the compiler's source, `n:P` a unit to the punch, `n:T` to the
-teletype; it answers `OK`), `AL` for the loader, then `G` to the compiler,
-`E` back to the loader for the library, and `G` to run. Every line typed at
-PTIOS or a program under it opens with a line feed and closes with a
-carriage return, as at X-RAY. By hand it is a debug port and three
-commands of its own -- `tape 0 FILE` threads a tape through the high speed
-reader, `tape 1 FILE` through the teletype's, and `savetape FILE` tears off
-what the punch has punched:
+teletype; it answers `OK`, and `SAY IT AGAIN` to what it cannot take),
+`AL` for the loader, then `G` to the compiler, `E` back to the loader for
+the library, and `G` to run. Unit 13 is the teletype already. Every line
+typed at PTIOS or a program under it opens with a line feed and closes with
+a carriage return, as at X-RAY. `-s ray703` boots PTIOS's tape as it is,
+and the tape window threads the tapes and tears off the punch's; with
+`2:T` the compiler reads its source from the keyboard, unechoed, a line at
+a time to `END`:
 
-    tools/tape703.py roms/703/tapes/PTIOS.bin -o /tmp/ptios.core --start 80
-    ./target/debug/emu -s ray703 -r /tmp/ptios.core --debug /tmp/emu.sock
+    ./target/debug/emu -s ray703-tty-tape -r roms/703/tapes/PTIOS.bin
+
+or with a debug port, whose `tape 0 FILE` threads a tape through the high
+speed reader, `tape 1 FILE` through the teletype's, and `savetape FILE`
+tears off what the punch has punched:
+
+    ./target/debug/emu -s ray703 -r roms/703/tapes/PTIOS.bin --debug /tmp/emu.sock
     tools/emudbg.py /tmp/emu.sock -c 'tape 0 roms/703/tapes/393295B.bin'   # from another terminal
 
 The math library is not loaded by the machine: `tools/reload703.py --library`

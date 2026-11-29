@@ -225,9 +225,9 @@ def main():
             else:
                 pick, image = [b'\r', b'\r'], 'demo.bin'
             terminal_case('bare', '', pick, workdir, log, True, '-s ray703 -r roms/703/' + image)
-            # the options start on the panel switch: tty, then teletype 1,
-            # which goes off, window, pty, tcp
-            burst = b'\r\t' + DOWN + DOWN + b'   ' + END + b' \r'
+            # the options start on the panel switch: tty, tape, then
+            # teletype 1, which goes off, window, pty, tcp
+            burst = b'\r\t' + DOWN + DOWN + DOWN + b'   ' + END + b' \r'
             terminal_case('burst', '-L --fast-io', [burst], workdir, log, True,
                           '-s ray703 -r roms/703/demo.bin --serial tcp:0 --no-throttle --fast-io',
                           b'serial: teletype 1, multiplexer channel 0 is on 127.0.0.1:')
