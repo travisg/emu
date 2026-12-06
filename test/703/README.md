@@ -222,9 +222,14 @@ file; its README says how they are made and kept.
 ## Where things stand
 
 Both listings are transcribed in full and reconcile against their own trailers.
-X-RAY boots, takes a `D 0300,0310` and prints a dump that matches its image
-byte for byte. The loader re-assembles to **596 of 596 printed words with zero
-mismatches**, which is the strongest statement available about a transcription:
+The extractor takes every card of both: the numbering runs unbroken (X-RAY's
+2..1862, card 1 lost with the missing PAGE 1), and a card line whose number is
+four decimal digits -- also a valid word, and so eaten by the object-column
+pattern when source text follows it that passes as fields -- is still read as
+the card it is. X-RAY boots, takes a `D 0300,0310` and prints a dump that
+matches its image byte for byte. The loader re-assembles to **596 of 596
+printed words with zero mismatches**, which is the strongest statement
+available about a transcription:
 the source text and the object column are independent readings of the same
 card, and an assembler that saw neither agrees with both.
 
@@ -274,14 +279,7 @@ gives every directive's input format. Directives are two characters, all
 arguments are hexadecimal, and every one must be preceded by a line feed and
 followed by a carriage return.
 
-### 4. The extractor's last known bug
-
-A four-digit card number is also valid hex, and `xraylist.py`'s `LINE` regex
-takes it for the object word when what follows can pass as a fields split.
-X-RAY's cards 1126 and 1619 are lost this way. The regex has to anchor on the
-address and object columns rather than pattern-match them.
-
-### 5. Emulator gaps
+### 4. Emulator gaps
 
 - **Raytheon's punch and reader test, 390444B, is not run.** It is a program
   for X-RAY's I/O entries -- `JSX` through 42, 44 and 46 with a file table,
@@ -301,7 +299,7 @@ address and object columns rather than pattern-match them.
   (`tape`, `savetape`); `ray703-ptb -r` is the one way onto the high speed
   reader from the command line.
 
-### 6. More listings
+### 5. More listings
 
 Bitsavers has the Symbolic Program Editor (DN 390941E, with a full assembly
 listing in the same format and the same clean print), the I/O Monitor (DN

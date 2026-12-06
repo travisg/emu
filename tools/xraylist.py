@@ -100,6 +100,17 @@ LINE = re.compile(r"""
     $
 """, re.VERBOSE)
 
+# A line with no ADDR column whose leading decimal run the LINE regex's obj
+# branch ate: a four-digit decimal card number is also a valid word, and when
+# the source after it passes as fields -- `1126  DBFA D 0` read DBFA as an
+# unsplit field, `1619  ADD AP` read `ADD   A` -- the line arrives as a
+# continuation with no card and is dropped. These two regexes re-test such a
+# line: the run is the card number when the text after it cannot be object
+# data, i.e. carries a letter outside A-F; a run of pure hex columns is not
+# one (the loader's trailing `0545  0545` artifact stays dropped).
+CARDLINE = re.compile(r'^\s*(?P<card>\d+)(?=\s|$)(?P<rest>.*)$')
+HEXDATA = re.compile(r'^[0-9A-Fa-f\s]*$')
+
 PAGE = re.compile(r'^PAGE\s+(\d+)\s*(.*)$')
 
 # The tail of a listing is the assembler's cross reference: one row per symbol
@@ -229,6 +240,23 @@ def read_transcript(paths):
                     # further, putting the card number on the first line but
                     # the label and mnemonic on the second.
                     if not cards or not m.group('addr'):
+                        # No addr and no card the regex found: a continuation
+                        # here is only the loader's trailing artifact, so the
+                        # line may be a card whose number the obj branch ate
+                        # (CARDLINE above).
+                        m2 = CARDLINE.match(line)
+                        if m2 and not HEXDATA.match(m2.group('rest')):
+                            cards.append(Card(
+                                page=page,
+                                card=int(m2.group('card')),
+                                addr=None,
+                                obj=None,
+                                fields=None,
+                                text=m2.group('rest'),
+                                raw=line,
+                                path=path,
+                                lineno=lineno,
+                            ))
                         continue
                     if m.group('byte'):
                         cards[-1].bytes.append((byte_pos(m), int(m.group('byte'), 16)))
