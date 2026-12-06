@@ -223,9 +223,8 @@ lights, and characters read are printed".
   much further down the deck. `asm703.py` now defers an EQU it cannot evaluate
   and sweeps the leftovers to a fixpoint.
 - ~~**The tail of the listing is a cross reference.**~~ Fixed, along with the
-  `*` comment cards and the END card's asterisk field. Of the four extractor
-  bugs listed here, only the four-digit-card-number one survives: cards 1126
-  and 1619 still parse their own card number as an object word. Note the
+  `*` comment cards and the END card's asterisk field. All four extractor
+  bugs listed here are fixed; the last of them is the next bullet. Note the
   cross-reference fix was load-bearing in a way nobody noticed — X-RAY's core
   image had nine words of cross-reference data written over real code at 267,
   268, 270, 280, 354, 356, 357, 359 and 366. The program never executed them,
@@ -242,13 +241,21 @@ lights, and characters read are printed".
   `X-REF` line, or require a card number to follow an address/object field.
   Card 1862 itself prints `0 3B9 0*******930` with no source text, and the
   asterisks block the address match, so it falls out of the chain too. (Both
-  fixed; the surviving bug of the four is the next bullet.)
-- **A four-digit card number is also valid hex**, and `xraylist.py`'s `LINE`
+  fixed.)
+- ~~**A four-digit card number is also valid hex**~~ Fixed. Original note:
+  **A four-digit card number is also valid hex**, and `xraylist.py`'s `LINE`
   regex will take it for the object word when what follows can pass as a
   fields split. Card 1619, `ADD AP`, reports as missing for exactly that
   reason: `1619` becomes the object and `ADD   A` satisfies the generic
   alternative. No amount of faithful spacing avoids it — the regex has to
   anchor on the address/object columns rather than pattern-match them.
+
+  The fix is a fallback re-test rather than column anchoring: a line with no
+  ADDR column and no card number the regex found is re-read as a card when
+  its leading decimal run stands alone and the text after it carries a letter
+  outside A-F — source text, not object data; a run of pure hex columns is
+  not one. Both cards parse as the cards they are; neither generated code,
+  so the core image is unaffected.
 - ~~**`*` is a comment-card marker too**~~ Fixed. Original note:
   **`*` is a comment-card marker too**, not just `'`. The two are distinct
   glyphs on the page — `'` is a tall high tick, `*` a lobed star at mid-height

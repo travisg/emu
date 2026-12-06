@@ -222,14 +222,11 @@ file; its README says how they are made and kept.
 ## Where things stand
 
 Both listings are transcribed in full and reconcile against their own trailers.
-The extractor takes every card of both: the numbering runs unbroken (X-RAY's
-2..1862, card 1 lost with the missing PAGE 1), and a card line whose number is
-four decimal digits -- also a valid word, and so eaten by the object-column
-pattern when source text follows it that passes as fields -- is still read as
-the card it is. X-RAY boots, takes a `D 0300,0310` and prints a dump that
-matches its image byte for byte. The loader re-assembles to **596 of 596
-printed words with zero mismatches**, which is the strongest statement
-available about a transcription:
+The extractor takes every card of both: X-RAY's numbering runs 2..1862
+unbroken, card 1 lost with the missing PAGE 1. X-RAY boots, takes a `D 0300,0310`
+and prints a dump that matches its image byte for byte. The loader re-assembles
+to **596 of 596 printed words with zero mismatches**, which is the strongest
+statement available about a transcription:
 the source text and the object column are independent readings of the same
 card, and an assembler that saw neither agrees with both.
 
