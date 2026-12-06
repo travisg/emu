@@ -6,6 +6,8 @@ tags
 TAGS
 cscope.out
 local.mk
+# OpenCode's local memory (local/memory/*.md, loaded via ~/.config/opencode)
+/local/
 doit
 .vscode
 .claude/settings.local.json
