@@ -33,6 +33,8 @@ __pycache__/
 # ROM and disk images are not tracked; see tools/rom-manifest.txt
 /roms/*
 !/roms/README.md
+# the 6809 one-board computer's monitor is the owner's own, so it is tracked
+!/roms/6809obc/
 
 /disks/*
 !/disks/README.md

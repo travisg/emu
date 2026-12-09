@@ -33,14 +33,21 @@ pub fn load_binary(path: &Path) -> io::Result<Vec<u8>> {
 /// keeps its existing "write into the decoded device" logic. Extended
 /// linear/segment address records accumulate into the high bits of the
 /// address, exactly as libihex does.
-pub fn load_ihex<F>(path: &Path, mut write: F) -> io::Result<()>
+pub fn load_ihex<F>(path: &Path, write: F) -> io::Result<()>
 where
     F: FnMut(u32, &[u8]),
 {
-    let text = fs::read_to_string(path)?;
+    parse_ihex(&fs::read_to_string(path)?, write)
+}
+
+/// `load_ihex` over text already in hand.
+pub fn parse_ihex<F>(text: &str, mut write: F) -> io::Result<()>
+where
+    F: FnMut(u32, &[u8]),
+{
     let mut base: u32 = 0;
 
-    for record in ihex::Reader::new(&text) {
+    for record in ihex::Reader::new(text) {
         let record = record
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
         match record {

@@ -6,11 +6,12 @@
  * license that can be found in the LICENSE file or at
  * https://opensource.org/licenses/MIT
  */
-//! System09 (Motorola 6809).
+//! System09 (Motorola 6809): Grant Searle's Simple 6809, which the default
+//! rom, his build of Microsoft Extended BASIC, is for -- 32K of RAM, the
+//! MC6850 at `0xa000` and 16K of rom at `0xc000`, loaded from Intel HEX.
 //!
-//! Port of `system/system09.cpp`. The only system that actually loads an Intel
-//! HEX rom -- the other three have vestigial ihex scaffolding but read flat
-//! binaries.
+//! Port of `system/system09.cpp`. The 6809 one-board computer the C++ ran
+//! as this machine's `obc` layout is `obc6809.rs`.
 
 use crate::bus::{Bus, IntStatus, MemoryDevice};
 use crate::console::ConsoleEndpoint;
@@ -22,37 +23,31 @@ use std::path::Path;
 
 pub const DEFAULT_ROM: &str = "roms/6809/BASIC.HEX";
 
-/// Which peripheral layout the subsystem selects.
-#[derive(Copy, Clone, PartialEq, Eq)]
-enum MemoryLayout {
-    /// MC6850 at 0xa000
-    Standard,
-    /// uart16550 at 0x8000 -- not yet ported
-    Obc,
-}
-
 pub struct System09 {
     ram: Memory,
     rom: Memory,
     uart: Mc6850,
-    layout: MemoryLayout,
 }
 
 impl System09 {
     pub fn new(rom_path: &Path, console: ConsoleEndpoint, subsystem: &str) -> io::Result<Self> {
-        if subsystem == "obc" {
-            // the uart16550 the C++ uses for this layout is a later phase
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "the 6809-obc subsystem needs the uart16550, which is not ported yet",
-            ));
+        match subsystem {
+            "" => {}
+            "obc" => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the 6809 one-board computer is a system of its own: -s 6809obc",
+                ))
+            }
+            other => {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("unknown 6809 subsystem '{other}'")))
+            }
         }
 
         let mut sys = System09 {
             ram: Memory::new(32 * 1024),
             rom: Memory::new(16 * 1024),
             uart: Mc6850::new(console),
-            layout: MemoryLayout::Standard,
         };
 
         // The hex records are written through the address decode, exactly as
@@ -72,10 +67,7 @@ impl System09 {
     fn device_at(&mut self, addr: u16) -> Option<(&mut dyn MemoryDevice, u32)> {
         match addr {
             0x0000..=0x7fff => Some((&mut self.ram, addr as u32)),
-            0x8000..=0x87ff if self.layout == MemoryLayout::Obc => {
-                Some((&mut self.uart, (addr - 0x8000) as u32))
-            }
-            0xa000..=0xa7ff if self.layout == MemoryLayout::Standard => {
+            0xa000..=0xa7ff => {
                 Some((&mut self.uart, (addr - 0xa000) as u32))
             }
             0xc000..=0xffff => Some((&mut self.rom, (addr - 0xc000) as u32)),
@@ -124,7 +116,7 @@ impl Bus for System09 {
     /// The banks only: the ACIA's data register gives up its byte when read.
     fn save_state(&self, w: &mut crate::snapshot::Writer) -> Result<(), String> {
         use crate::snapshot::Snapshot;
-        let System09 { ram, rom, uart, layout: _fixed_by_the_subsystem } = self;
+        let System09 { ram, rom, uart } = self;
         w.section(b"RAM ", |w| ram.save(w));
         w.section(b"ROM ", |w| rom.save(w));
         w.section(b"ACIA", |w| uart.save(w));

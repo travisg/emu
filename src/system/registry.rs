@@ -17,7 +17,7 @@ use crate::bus::Bus;
 use crate::console::serial::{self, SerialSpec};
 use crate::console::{ConsoleEndpoint, Display};
 use crate::cpu::Cpu;
-use crate::system::{altair680, altair8800, kaypro, ray703, rc2014, sys09};
+use crate::system::{altair680, altair8800, kaypro, obc6809, ray703, rc2014, sys09};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -101,7 +101,7 @@ fn only_disk(opts: &MachineOpts, why: &str) -> io::Result<Option<PathBuf>> {
     }
 }
 
-/// `subsystem` is the part after the dash in e.g. `6809-obc`, or "".
+/// `subsystem` is the part after the dash in e.g. `rc2014-cpm`, or "".
 type FactoryFn = fn(&Path, ConsoleEndpoint, &str, &MachineOpts) -> io::Result<Machine>;
 
 pub struct SystemDescriptor {
@@ -347,6 +347,21 @@ fn build_sys09(rom: &Path, console: ConsoleEndpoint, sub: &str, _opts: &MachineO
     Ok(Machine {
         cpu: Box::new(crate::cpu::m6809::Cpu6809::new()),
         bus: Box::new(sys09::System09::new(rom, console, sub)?),
+        display: None,
+        throttle_hz: None,
+        control: None,
+        panel: None,
+    })
+}
+
+fn build_obc6809(rom: &Path, console: ConsoleEndpoint, sub: &str, opts: &MachineOpts) -> io::Result<Machine> {
+    let mut bus = obc6809::Obc6809::new(rom, console, sub)?;
+    if opts.fast_io {
+        bus.set_fast_io();
+    }
+    Ok(Machine {
+        cpu: Box::new(crate::cpu::m6809::Cpu6809::new()),
+        bus: Box::new(bus),
         display: None,
         throttle_hz: None,
         control: None,
@@ -603,6 +618,31 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         },
     },
     SystemDescriptor {
+        name: "6809obc",
+        title: "6809 one-board computer: its rom monitor over a 16550",
+        cpu: "6809",
+        default_rom: obc6809::DEFAULT_ROM,
+        factory: build_obc6809,
+        // the 68B09's 8 MHz oscillator divided by four
+        clock_hz: Some(obc6809::CLOCK_HZ),
+        serial_ports: &[],
+        disks: None,
+        printer: None,
+        variants: &[],
+        launch: Launch {
+            name: "6809 one-board computer",
+            modes: &[LaunchMode {
+                variant: "",
+                what: "rom",
+                media: Media::Rom(Files { dirs: &["roms/6809obc"], exts: &["ihx", "hex"], name_has: "", size: FileSize::Any }),
+                fetch: "roms/6809obc/rom.ihx is tracked in git; or copy in the board's rom/rom.ihx",
+            }],
+            needs: &[],
+            windows: &[],
+            serial_window: false,
+        },
+    },
+    SystemDescriptor {
         name: "altair680",
         title: "MITS Altair 680b: its prom monitor, and VTL-2 at FC00",
         cpu: "6800",
@@ -844,7 +884,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
 ];
 
 /// Split a system option into its system and subsystem halves, as the C++
-/// `System::Factory` does: `6809-obc` is the `6809` system, subsystem `obc`.
+/// `System::Factory` does: `rc2014-cpm` is the `rc2014` system, subsystem `cpm`.
 pub fn split_name(name: &str) -> (&str, &str) {
     match name.split_once('-') {
         Some((base, sub)) => (base, sub),
@@ -870,8 +910,8 @@ mod tests {
 
     #[test]
     fn a_subsystem_suffix_selects_the_base_system() {
-        assert!(find("altair680-obc").is_some());
-        assert_eq!(split_name("6809-obc"), ("6809", "obc"));
+        assert!(find("altair680-junk").is_some());
+        assert_eq!(split_name("rc2014-cpm"), ("rc2014", "cpm"));
         assert_eq!(split_name("6809"), ("6809", ""));
     }
 

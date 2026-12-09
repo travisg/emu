@@ -1,8 +1,8 @@
 # roms
 
-The ROM images the emulator boots. **Nothing in this directory is tracked** —
-the third-party images are dumps and builds whose licensing does not permit
-redistribution, so they are fetched rather than committed.
+The ROM images the emulator boots. **Nothing in this directory is tracked**
+but `6809obc/` — the third-party images are dumps and builds whose licensing
+does not permit redistribution, so they are fetched rather than committed.
 
 ```bash
 tools/fetch-roms.py    # third-party images, from the local archive or a URL
@@ -21,3 +21,8 @@ at all, and every guest image under `703/` is assembled out of `test/703/` by
 `703/diag/`, the diagnostics, which `make -C test ray703-diag-test` runs, and
 `703/tapes/`, the Paper Tape I/O System, Conversational FORTRAN and the math
 library, which `ray703-fortran-test` and `ray703-math-test` run.
+
+`6809obc/rom.ihx` is the one image in the tree: the monitor of the 6809
+one-board computer (github.com/travisg/6809obc), its `rom/rom.ihx` as that
+repo's ASxxxx V6 build makes it, copied in at f93167d. Copy it in again when
+the monitor changes.

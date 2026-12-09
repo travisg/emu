@@ -5,6 +5,8 @@ A terminal-driven emulator for several vintage computer systems, written in Rust
 ## Supported Systems
 
 - **System09 (Motorola 6809)**: boots the 6809 BASIC ROM to a prompt on the terminal.
+- **6809 one-board computer (Motorola 6809)**: a home-made board with a 16550 UART, running its
+  own ROM monitor on the terminal; the 16550 is modelled down to its FIFOs and interrupts.
 - **MITS Altair 680b (Motorola 6800)**: boots the MITS PROM monitor on the terminal, with VTL-2 in
   its PROM socket, and `-s altair680-basic` loads Altair 680 BASIC off its paper tape through the
   monitor — and `-s altair680-panel` draws the 680b's front panel, its lamps on the live bus.

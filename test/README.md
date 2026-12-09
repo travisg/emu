@@ -84,8 +84,10 @@ see the Test section of AGENTS.md.
 ## 6809/
 
     memtest.asm     a bootable ROM: sizes and walks every memory bank, then
-                    loops. Configures a 16550 UART at $8000, so it targets the
-                    obc variant rather than the 6809 the registry builds today.
+                    loops. Configures a 16550 UART at $8000, the 6809 one-board
+                    computer's (-s 6809obc), though it writes 0x13 to LCR where
+                    DLAB is 0x80, so its divisor goes to THR and the divisor
+                    latches are never set.
                     `make -C test` assembles it and flattens it to memtest.bin.
     t6809.asm       every 6809 instruction with the bytes it should assemble to,
                     in comments. This is ASxxxx's own test file (its as6809
