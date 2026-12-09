@@ -1,4 +1,5 @@
 # editor and tool litter
+.DS_Store
 *.swp
 *~
 tags
