@@ -127,10 +127,7 @@ something that assembles:
   has documented. The listing already says where the program went, so `--asm`
   emits `ORG X'545'` and leaves the `ORIG` as a comment.
 
-**X-RAY does not assemble yet**, and `--verify` says so rather than pretending:
-its card 741 is `TRUE ISHARF=YES`, a keypunch typo for `ISHARE` that the
-transcript reproduces, and card 325 loses the closing quote off a hex constant.
-Those repairs belong in the `--asm` path too and have not been written.
+X-RAY assembles the same way, to its own printed words: see `XRAY-STATUS.md`.
 
 ## What is known to be left
 

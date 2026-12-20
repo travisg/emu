@@ -46,7 +46,7 @@ Needs python3 only: this harness drives the emulator over its debug port (`tools
 
 ## 703 disassembler
 
-The 703's disassembler has a harness on the same port, against two references it shares no code with: `make -C test ray703-dis-test` (`test/run_ray703_dis_test.py`) boots each 1968 listing as a core image made from its printed object column and requires every instruction card's word to disassemble to the card's own mnemonic — 1,161 cards between the loader and X-RAY, Raytheon's names rather than ours — and then disassembles all 65,536 words and requires `tools/asm703.py` to assemble each text back to its word, less the fields the core ignores. It also holds the client's symbols to a listing `asm703.py` writes for the demo and to a map in aslink's format. It runs in CI; `DIS_CONTROL=rename` and `=rename-words` are its negative controls.
+The 703's disassembler has a harness on the same port, against two references it shares no code with: `make -C test ray703-dis-test` (`test/run_ray703_dis_test.py`) boots each 1968 listing as a core image made from its printed object column and requires every instruction card's word to disassemble to the card's own mnemonic — 1,162 cards between the loader and X-RAY, Raytheon's names rather than ours — and then disassembles all 65,536 words and requires `tools/asm703.py` to assemble each text back to its word, less the fields the core ignores. It also holds the client's symbols to a listing `asm703.py` writes for the demo and to a map in aslink's format. It runs in CI; `DIS_CONTROL=rename` and `=rename-words` are its negative controls.
 
 ## 703: Raytheon's diagnostics
 

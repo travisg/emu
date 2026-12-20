@@ -26,10 +26,13 @@ things have to agree before a transcription can be trusted:
 
 None of that proves the transcription matches the paper -- only that it is
 self-consistent, which a transcription with a wrong nibble in it usually is
-not. The real proof is assembling `--asm` and diffing against `--obj`.
+not. The real proof is `--verify`: it assembles the source cards and holds the
+result to the printed object word for word, and the symbols, with the address
+of every reference to each, to the cross reference at the listing's end.
 """
 
 import argparse
+import collections
 import glob
 import pathlib
 import os
@@ -136,6 +139,12 @@ TRAILER_HEAD = re.compile(r'^\s*(NO ERRORS\s*$|CARDS\s+SYMBOLS)')
 TRAILER_ROW = re.compile(r'^\s*\d+(\s+\d+){2,5}\s*$')
 # The page header the printer repeats above a cross reference.
 BANNER = re.compile(r'^\S.*\b(PASS\s+\w|PAGE\s+\d+)\s*$')
+
+
+# A row of it whole: value, name, references. A symbol named on an NTRY card has
+# DEF in front.
+XREF_ENTRY = re.compile(rf'^\s*(?:DEF\s+)?(?P<value>{FLANK}|[0-9A-Fa-f]{{4}})\s+'
+                        rf'(?P<name>[A-Za-z][A-Za-z0-9_.]*)(?P<refs>(?:\s+{FLANK})*)\s*$')
 
 
 class Card:
@@ -332,11 +341,12 @@ def recompose(fields):
     return None
 
 
-# A token is a quoted character constant, possibly with a prefix as in
-# `X'1F'`, or an ordinary run of non-space characters. Plain `text.split()`
-# tears `D '  '` -- two blanks, which the loader assembles to A0A0 -- into two
-# tokens of one quote each.
-TOKEN = re.compile(r"[^\s']*'[^']*'[^\s']*|\S+")
+# A token is a run of non-space characters in which a quoted constant may hold
+# spaces. Plain `text.split()` tears `D '  '` -- two blanks, which the loader
+# assembles to A0A0 -- into two tokens of one quote each. There may be several
+# constants in one token (`'XR','AY'`, `X'80'+TTYI,X'E0'`), and a quote that
+# nothing closes, as on X-RAY's card 325, is an ordinary character.
+TOKEN = re.compile(r"(?:[^\s']|'[^']*'|')+")
 
 
 def tokenize(text):
@@ -700,8 +710,133 @@ def emit_core(cards, out):
     return len(core)
 
 
-def verify(cards):
-    """Assemble the extracted source and compare it with the printed object.
+def word_of(flanked):
+    """The word address in a printed `0 066 0`, as addr_of has it."""
+    page, field, _ = flanked.split()
+    return int(page, 16) * 0x800 + int(field, 16)
+
+
+def read_xref(paths):
+    """The cross reference: each symbol's value, and how many times each
+    address refers to it."""
+    table, refs = {}, None
+    for path in paths:
+        with open(path, encoding='utf-8') as f:
+            for line in f:
+                if not table and not XREF_ROW.match(line):
+                    continue
+                m = XREF_ENTRY.match(line)
+                if m:
+                    value = m.group('value')
+                    refs = collections.Counter()
+                    table[m.group('name')] = (
+                        word_of(value) if ' ' in value else int(value, 16), refs)
+                    line = m.group('refs')
+                elif not XREF_CONT.match(line):
+                    continue
+                refs.update(word_of(r) for r in re.findall(FLANK, line))
+    return table
+
+
+OPERAND_NAME = re.compile(r"'[^']*'|[A-Za-z][A-Za-z0-9_.]*(?!['A-Za-z0-9_.])")
+
+
+def references(cards, symbols):
+    """Every reference the assembled cards make, as SYM II's cross reference
+    counts them: `(name -> Counter of addresses, the address of the lost card
+    1 or None)`.
+
+    A reference is at the word that holds it, so an inline argument's is at the
+    argument. One on a card that makes no word is at the next word to be made,
+    which is 0 ahead of the ORIG. An EQU refers to its own label as well as to
+    the names in its operand; NTRY refers to nothing; and a card inside an
+    untaken conditional does not count, though the guard that skips it does.
+    """
+    place, at = {}, None
+    for c in reversed(cards):
+        if c.addr is None:
+            place[c.card] = at
+        elif at is None and c.obj is None and not c.bytes:
+            # the END card, which prints an address and makes no word
+            place[c.card] = c.addr
+        else:
+            if at is None:
+                last = max([c.addr] + [addr for addr, _ in c.extra])
+                place.update({card: last + 1 for card, a in place.items() if a is None})
+            place[c.card] = at = c.addr
+    found = collections.defaultdict(collections.Counter)
+    cond, lost, origin = [], None, False
+    for c in cards:
+        label, op, operand, _ = split_card(c.text, c.has_label)
+        here = place[c.card] if origin else 0
+        if op in ('ORG', 'ORIG'):
+            origin = True
+        if op == 'ENDC':
+            if cond:
+                cond.pop()
+            else:
+                lost = at
+            continue
+        live = all(cond)
+        if op in ('TRUE', 'FALS'):
+            taken = live and asm703.condition(operand, symbols, here, c.card)
+            cond.append(live and taken == (op == 'TRUE'))
+        if not live or op in (None, 'NTRY'):
+            continue
+        if op == 'EQU':
+            found[label][here] += 1
+        for i, part in enumerate(asm703.operand_list(operand or '')):
+            for name in OPERAND_NAME.findall(part):
+                if not name.startswith("'"):
+                    found[name][here + (i if op in ('JSX', 'DATA', 'D') else 0)] += 1
+    return found, lost
+
+
+def verify_xref(cards, table, symbols):
+    """Hold the assembled symbols, and every reference to them, to the printed
+    cross reference. Returns the number of symbols that disagree.
+
+    The word diff cannot see a name misread for another of the same value, or
+    any name on a card that made no word; this sees both, and it reads the
+    table's own transcription against the cards'.
+    """
+    found, lost = references(cards, symbols)
+    bad, unseen = 0, []
+    for name in sorted(set(table) | set(symbols) | set(found)):
+        if name not in table:
+            print(f'{name}: on the cards, but not in the cross reference')
+            bad += 1
+            continue
+        value, refs = table[name]
+        if name not in symbols:
+            print(f'{name}: in the cross reference, but no card defines it')
+            bad += 1
+            continue
+        if value != symbols[name] & 0xffff:
+            print(f'{name}: the cross reference has {value:04X}, the source gives '
+                  f'{symbols[name] & 0xffff:04X}')
+            bad += 1
+            continue
+        printed, made = refs - found[name], found[name] - refs
+        if lost is not None and not made and printed == collections.Counter([lost]):
+            unseen.append(name)
+        elif printed or made:
+            def spell(c):
+                return ' '.join(f'{a:03X}' for a in sorted(c.elements())) or 'none'
+            print(f'{name}: references only in the table: {spell(printed)}; '
+                  f'only on the cards: {spell(made)}')
+            bad += 1
+    if unseen:
+        print(f'{", ".join(unseen)}: one reference each at {lost:03X} that no card here '
+              f'makes; card 1, which opens a conditional, is not in the scan')
+    print(f'{len(table)} symbols and {sum(sum(r.values()) for _, r in table.values())} '
+          f'references compared with the cross reference, {bad} symbols disagree')
+    return bad
+
+
+def verify(cards, table):
+    """Assemble the extracted source and compare it with the printed object
+    and, when the transcript has one, the cross reference.
 
     This is the check the listing cannot do for itself. Everything `--check`
     reports is internal consistency -- fields against their word, addresses
@@ -718,14 +853,8 @@ def verify(cards):
         emit_asm(cards, f)
         path = f.name
     try:
-        _, _, _, built = asm703.assemble(path)
+        _, _, symbols, built = asm703.assemble(path)
     except asm703.AsmError as err:
-        # Not every listing assembles. X-RAY's card 741 is `TRUE ISHARF=YES`,
-        # a keypunch typo for ISHARE that the transcript reproduces because the
-        # transcript's job is fidelity; card 325 loses the closing quote off a
-        # hex constant the same way. Repairs like those belong here in the
-        # --asm path, and until they exist this says so rather than pretending
-        # to have compared anything.
         print(f'could not assemble the extracted source: {err}')
         print('nothing was compared')
         return 1
@@ -755,7 +884,7 @@ def verify(cards):
         print(f'{addr:04X}: printed in the listing, but the source assembles nothing there')
     print(f'{len(shared)} of {len(printed)} printed words compared, '
           f'{len(bad)} mismatches')
-    return len(bad) + len(missing)
+    return len(bad) + len(missing) + (verify_xref(cards, table, symbols) if table else 0)
 
 
 def main():
@@ -767,7 +896,8 @@ def main():
     ap.add_argument('--check', action='store_true', help='report on consistency')
     ap.add_argument('--verify', action='store_true',
                     help='assemble the extracted source and diff it against the '
-                         'printed object, word for word')
+                         'printed object, word for word, and its symbols '
+                         'against the cross reference')
     ap.add_argument('--fix-references', action='store_true',
                     help="correct address fields that disagree with their symbol")
     args = ap.parse_args()
@@ -799,7 +929,7 @@ def main():
     if args.check or not (args.asm or args.obj or args.core or args.verify):
         check(cards, problems)
     if args.verify:
-        return 1 if verify(cards) else 0
+        return 1 if verify(cards, read_xref(paths)) else 0
     return 0
 
 

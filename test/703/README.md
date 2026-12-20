@@ -10,7 +10,7 @@ to-do list; the detail is in the documents it points at.
 |---|---|
 | `TRANSCRIBING.md` | the method, and the brief handed to each transcribing agent. **Read this first** before transcribing anything. |
 | `WRITING.md` | how to write a program for the machine with `asm703.py`: the idioms the guests here are built from, and the mistakes the machine makes easy. |
-| `XRAY-STATUS.md` | X-RAY EXEC - BASIC (DN 390779). Transcribed, runs, answers commands. |
+| `XRAY-STATUS.md` | X-RAY EXEC - BASIC (DN 390779). Transcribed, re-assembles to the printed object exactly, runs, answers commands. |
 | `LOADER-STATUS.md` | Relocating Loader - Basic (DN 390682C). Transcribed, and re-assembles to the printed object exactly. |
 
 ## The tools
@@ -224,37 +224,27 @@ file; its README says how they are made and kept.
 Both listings are transcribed in full and reconcile against their own trailers.
 The extractor takes every card of both: X-RAY's numbering runs 2..1862
 unbroken, card 1 lost with the missing PAGE 1. X-RAY boots, takes a `D 0300,0310`
-and prints a dump that matches its image byte for byte. The loader re-assembles
-to **596 of 596 printed words with zero mismatches**, which is the strongest
-statement available about a transcription:
-the source text and the object column are independent readings of the same
-card, and an assembler that saw neither agrees with both.
+and prints a dump that matches its image byte for byte.
+
+Both re-assemble with zero mismatches, X-RAY to its **890 printed words** and
+the loader to its **596** (`make -C test ray703-verify`). That is the strongest
+statement available about a transcription: the source text and the object column
+are independent readings of the same card, and an assembler that saw neither
+agrees with both. The same run holds each deck's symbols, and the address of
+every reference to them, to the cross reference at the end of the listing: 278
+symbols and 778 references in X-RAY, 175 and 579 in the loader, all agreeing.
+Two of the loader's references are on no card here, one each to `LOADER` and
+`BASIC`: its lost card 1 named both.
+
+The checks reach only the two thirds of X-RAY that was assembled. Its listing
+prints untaken conditional bodies without object code, so several hundred words
+of disk and mag-tape driver have nothing printed to check them against.
 
 ## What is still missing
 
 Roughly in the order that unblocks the most.
 
-### 1. Make X-RAY assemble, then verify it the way the loader was verified
-
-`make -C test ray703-verify` reports that X-RAY does not assemble, and says
-why. Two repairs are needed, and both belong in the `--asm` path rather than
-the transcript — the transcript's job is fidelity, `--asm`'s is producing
-something that assembles:
-
-- **card 741** is `TRUE ISHARF=YES`, a keypunch typo for `ISHARE`;
-- **card 325** is `SYR0 EQU X'80` with the closing quote missing, which the
-  card below it has.
-
-Then the same word-for-word diff X-RAY has never had. Expect it to find real
-SYM II semantics, as the loader's did — five separate rules came out of that
-exercise, none of them documented anywhere.
-
-Note the diff will only cover the two thirds of X-RAY that was assembled. Its
-listing prints untaken conditional bodies without object code, so several
-hundred words of disk and mag-tape driver have no printed object to check
-against and never will.
-
-### 2. Run the loader and X-RAY together
+### 1. Run the loader and X-RAY together
 
 They do not overlap: X-RAY occupies `018`–`3B9` and the loader `545`–`7FF`.
 And the loader's opening equates are X-RAY's system jump table — `DOIO` at
@@ -263,7 +253,7 @@ X-RAY. Loading both into one core image and starting X-RAY is the obvious next
 milestone, and it is the first thing in this project that would exercise two
 transcribed programs against each other.
 
-### 3. Drive X-RAY's other commands
+### 2. Drive X-RAY's other commands
 
 `D` works. The rest of the command set has not been tried, and a wrong word in
 a routine nothing has executed is still a wrong word. Driving each command is
@@ -276,7 +266,7 @@ gives every directive's input format. Directives are two characters, all
 arguments are hexadecimal, and every one must be preceded by a line feed and
 followed by a carriage return.
 
-### 4. Emulator gaps
+### 3. Emulator gaps
 
 - **Raytheon's punch and reader test, 390444B, is not run.** It is a program
   for X-RAY's I/O entries -- `JSX` through 42, 44 and 46 with a file table,
@@ -296,7 +286,7 @@ followed by a carriage return.
   (`tape`, `savetape`); `ray703-ptb -r` is the one way onto the high speed
   reader from the command line.
 
-### 5. More listings
+### 4. More listings
 
 Bitsavers has the Symbolic Program Editor (DN 390941E, with a full assembly
 listing in the same format and the same clean print), the I/O Monitor (DN
@@ -317,7 +307,7 @@ cross reference, by re-assembly, or by the documentation. These are not:
   reference confirms their values, which is evidence about the address and not
   about the letters.
 - **X-RAY's open readings** are listed in `XRAY-STATUS.md` under "Readings
-  still open": `SIGR` on page 30, `S.XPNU` at `39C`, `NTRY DUMP` on card 1704,
+  still open": `SIGR` on page 30
   and `S.LLIB`/`S.LLIR` on card 1565. None can affect the running image.
 
 And one caution about method, learned expensively and worth repeating here:

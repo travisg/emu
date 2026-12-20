@@ -199,10 +199,11 @@ $(LISTINGS)/loader.bin: $(LISTINGS)/390682C_RelocatingLoader_listing.txt ../tool
 # Re-assemble a transcript and diff it against the object code the 1968
 # assembler printed, word for word. This is the check the listing cannot do for
 # itself: the source text and the object column are independent readings of the
-# same card, and asm703.py saw neither. X-RAY does not assemble yet and says so.
+# same card, and asm703.py saw neither. The symbols, and every reference to
+# them, are held to the cross reference at the listing's end as well.
 ray703-verify:
 	$(XRAYLIST) $(LISTINGS)/390682C_RelocatingLoader_listing.txt --verify
-	-$(XRAYLIST) $(LISTINGS)/390779_XRAY_listing.txt --verify
+	$(XRAYLIST) $(LISTINGS)/390779_XRAY_listing.txt --verify
 
 # --- disc images ----------------------------------------------------------
 # disks/ is gitignored like roms/, so the images a machine mounts are made

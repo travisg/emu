@@ -849,7 +849,7 @@ PAGE 20     SETUP AREA FOR TTY AND HSPT DRIVERS
 0 12F 0 A800  A 1 000         738           ADD   *0            ADDRESS  <<< NOTE: handwritten "1580" over this line
 0 130 0 7805  7 1 005         739           STW   *5            STORE END BYTE ADDRESS-DONE WITH SETUP
         0131  0131            740   DRRET   EQU   $
-                              741           TRUE  ISHARF=YES
+                              741           TRUE  ISHARE=YES
                               742           LDW   WEE           LOAD STATUS WORD
                               743           SRL   4
                               744           AND   N3
@@ -906,7 +906,7 @@ PAGE 21     INTERRUPT SERVICE AREA FOR TTY AND HSPT DRIVERS
 0 149 0 115E  1 0 15E         790           JMP   M.1CHAR
 0 14A 0 11AB  1 0 1AB         791           JMP   M.TNWI
 0 14B 0 116A  1 0 16A         792           JMP   M.TDATAI
-0 14C 0 11A3  1 0 1A3         793           JMP   DNWR
+0 14C 0 11A3  1 0 1A3         793           JMP   DNWB
                               794   '
 0 14D 0 11D3  1 0 1D3         795           JMP   M.TNWO        OUTPUT JUMP TABLES
 0 14E 0 11D3  1 0 1D3         796           JMP   M.TNWO
@@ -945,7 +945,7 @@ PAGE 22     INTERRUPT SERVICE AREA FOR TTY AND HSPT DRIVERS
 0 169 0 817B  8 0 17B         825           LDW   M.TT          GET THIS ALPHA CHARACTER
                               826   '  THIS ROUTINE SERVICES RECEIVING OF DATA TO BE STORED IN USER BUFFER
                               827   '
-0 16A 0 90B3  9 0 0B3         828   M.TDATAILDX   M.TFA         LOAD MODE
+0 16A 0 90B3  9 0 0B3         828   M.TDATAI LDX  M.TFA         LOAD MODE
 0 16B 0 9801  9 1 001         829           LDX   *1            BIN OR ALPHA
 0 16C 0 0400  04 00           830           IXS   0
 0 16D 0 1177  1 0 177         831           JMP   TLWA
@@ -977,7 +977,7 @@ PAGE 22     INTERRUPT SERVICE AREA FOR TTY AND HSPT DRIVERS
 0 187 0 8802  8 1 002         857           LDW   *2            READ PREPARE TO
 0 188 0 A03D  A 0 03D         858           ADD   X200          SKIP THE REMAINING RECORD
 0 189 0 7802  7 1 002         859           STW   *2            INC JC
-0 18A 0 11A3  1 0 1A3         860           JMP   DNWR
+0 18A 0 11A3  1 0 1A3         860           JMP   DNWB
 
 ================================================================
 PAGE 23     INTERRUPT SERVICE AREA FOR TTY AND HSPT DRIVERS
@@ -1340,7 +1340,7 @@ PAGE 30     NOT ASSEMBLED FOR NON-MASS SYSTEMS
                               1188          CLR
                               1189          STW   *3            CLEAR ANY LEFT OVER STATUS
                               1190          STW   *4            AND END ADDRESS
-                              1191  CH.STAT1 NOP                STUFFED <<< CHECK: op not in the known list
+                              1191  CH.STAT1 NOP                STUFFED
                               1192          AND   XC1           C010
                               1193          ORE   SIGR          REVERSE CONTROLLER BUSY  <<< CHECK: glyph reads SIGR, but the only symbol in the assembly is SIGB (254); dead code, so the X-REF cannot settle it
                               1194          SAZ                 ANY TRUE
@@ -1388,9 +1388,9 @@ PAGE 31     NOT ASSEMBLED FOR NON-MASS SYSTEMS
                               1232          LDW   *0            GET ITS FIRST WORD
                               1233          AND   X7FF          TURN OFF ITS BUSY BIT
                               1234          STW   *0            THIS IS THE ONLY CHANCE
-                              1235  M.RATERR NOP                STUFFED WITH STOP CHAIN  <<< CHECK: op not in the known list
+                              1235  M.RATERR NOP                STUFFED WITH STOP CHAIN
                               1236          LDX   M.OPENR       SO WE WILL BE RECURSIVE
-                              1237  CH.STAT2 NOP                STUFFED, STATUS DIN  <<< CHECK: op not in the known list
+                              1237  CH.STAT2 NOP                STUFFED, STATUS DIN
                               1238          SAM                 IS CONTROLLER BUSY
                               1239          JMP   STPD          NO, IT HAS STOPPED
                               1240          LDW   CH.STAT2      SAVE THE INSTRUCTION
@@ -1426,7 +1426,7 @@ PAGE 32     NABL AND DISABL SUBROUTINES
 0 1DF 0 E039  E 0 039         1266          AND   XF            JUST IRL NEEDED
 0 1E0 0 0A12  0A1 2           1267          SLL   2             MUP BY 4
 0 1E1 0 9800  9 1 000         1268          LDX   *0            GET ARGUMENT
-0 1E2 0 0A78  0A78            1269          EXCH                <<< CHECK: op not in the known list
+0 1E2 0 0A78  0A78            1269          EXCH
 0 1E3 0 0A78  0A78
 0 1E4 0 7803  7 1 003         1270          STW   *3            SET SERVICE ADDRESS
 0 1E5 0 817B  8 0 17B         1271          LDW   TMP1
@@ -1939,7 +1939,7 @@ PAGE 43     X-RAY DUMP SUBROUTINE
 0 2E6 0 12EA  1 0 2EA         1701          JMP   DUMP+2        GO DUMP NOW
                               1702  *  DUMP SUBROUTINE                         J.R. NELSON     RAYTHEON
                               1703  *
-                              1704          NTRY  DUMP <<< CHECK: op not in the known list
+                              1704          NTRY  DUMP
 0 2E7 0 0000  0000            1705
 0 2E8 0 62E7  6 0 2E7               DUMP    SUBR
 0 2E9 0 22AF  2 0 2AF         1706          JSX   UNPK          UNPACK ARGUMENTS
@@ -1955,7 +1955,7 @@ PAGE 43     X-RAY DUMP SUBROUTINE
 0 2F3 0 732B  7 0 32B         1710          STW   S.NBR1
 0 2F4 0 9240  9 0 240         1711  S.NEXTL LDX   NM27          -27
 0 2F5 0 632C  6 0 32C         1712          STX   S.XSAVE
-0 2F6 0 8329  8 0 329         1713          LDW   S.LDW10
+0 2F6 0 8329  8 0 329         1713          LDW   S.LDWI0
 0 2F7 0 72FC  7 0 2FC         1714          STW   S.NEXTW+1
 0 2F8 0 832A  8 0 32A         1715          LDW   S.LOC1
 0 2F9 0 12FD  1 0 2FD         1716          JMP   S.PAK         GO PRINT(LOCATION)
@@ -2135,7 +2135,7 @@ PAGE 48     S.HXCORR SUBROUTINE
 PAGE 49     SUBROUTINE S.FILL
 
                               1848  '                  X-RAY SUBROUTINE S.FILL
-0 3A6 0 2065  2 0 065         1849  S.FILL  JSX   OPEN,FIOT,S.ARG,X7F,BIN,RTIP,HINT
+0 3A6 0 2065  2 0 065         1849  S.FILL  JSX   OPEN,FIOT,S.ARG,X7F,BIN,RTIP,BINT
 0 3A7 0 0321  0321
 0 3A8 0 032A  032A
 0 3A9 0 0251  0251
@@ -2184,19 +2184,19 @@ X-REF
     000D    ASYSF     0 000 0   0 228 0
     000D    ASYSI     0 000 0   0 229 0
     0000    BASIC     0 000 0   0 000 0   0 000 0   0 040 0   0 040 0   0 266 0   0 266 0
-    0 386 0 BR        0 296 0   0 390 0
+    0 386 0 BB        0 296 0   0 390 0
     0004    BIN       0 065 0   0 3AA 0
     0001    BINT      0 065 0   0 359 0   0 3AC 0
     0005    BOUT      0 065 0   0 357 0
     0 334 0 BUF       0 065 0   0 268 0   0 271 0   0 2A5 0
     0015    CDRI      0 000 0
-    0015    CDRO      0 000 0
+    0015    CDR0      0 000 0
     0000    CHAIN     0 000 0   0 000 0   0 000 0
-    0 2DE 0 COMC      0 2B1 0   0 2CF 0   0 2D0 0   0 37F 0   0 381 0
+    0 2DE 0 COMC      0 2B1 0   0 2CE 0   0 2D0 0   0 37F 0   0 381 0
     0 05C 0 CORE
     1000    CORESIZE  0 000 0   0 000 0   0 000 0   0 05A 0   0 05C 0
     0016    CPCI      0 000 0
-    0016    CPCO      0 000 0   0 000 0   0 000 0
+    0016    CPC0      0 000 0   0 000 0   0 000 0
     0 05D 0 DATE
     0 2A0 0 DATR      0 294 0
     0 1BF 0 DELC      0 173 0
@@ -2218,7 +2218,7 @@ X-REF
 ================================================================
 PAGE 51     SYMBOL TABLE
 
-    0012    DSKO      0 000 0   0 000 0
+    0012    DSK0      0 000 0   0 000 0
     0019    DSK1      0 000 0
     000C    DUM       0 000 0   0 000 0   0 000 0   0 000 0   0 000 0   0 000 0
 DEF 0 2E8 0 DUMP      0 298 0   0 2E5 0   0 2E6 0   0 317 0
@@ -2230,10 +2230,10 @@ DEF 0 2E8 0 DUMP      0 298 0   0 2E5 0   0 2E6 0   0 317 0
     0 238 0 ENDP      0 000 0   0 238 0
     0001    EXTENDED  0 000 0
     0 0B5 0 FDA       0 07F 0   0 0B0 0   0 0CB 0   0 0D8 0   0 1EA 0   0 202 0   0 25B 0
-    0 321 0 FIOT      0 267 0   0 26E 0   0 270 0   0 278 0   0 27A 0   0 27C 0   0 280 0   0 284 0
-                      0 2BA 0   0 2E8 0   0 30B 0   0 30D 0   0 354 0   0 35C 0   0 35E 0   0 366 0
+    0 321 0 FIOT      0 267 0   0 26E 0   0 270 0   0 278 0   0 27A 0   0 27C 0   0 280 0   0 2B4 0
+                      0 2BA 0   0 2EB 0   0 30B 0   0 30D 0   0 354 0   0 35C 0   0 35E 0   0 366 0
                       0 36A 0   0 36D 0   0 3A7 0   0 3AE 0   0 3B0 0   0 3B2 0   0 3B4 0   0 3B6 0
-    0 1ED 0 GOUSIR
+    0 1ED 0 GODSIR
     0 25A 0 GST       0 1FB 0   0 25E 0
     0 36F 0 HX        0 297 0
     0 375 0 HXCR      0 383 0
@@ -2243,11 +2243,11 @@ DEF 0 2E8 0 DUMP      0 298 0   0 2E5 0   0 2E6 0   0 317 0
     0 29F 0 IORE      0 29E 0
     0 21E 0 IRH0      0 239 0
     0000    ISHARE    0 000 0   0 131 0   0 139 0   0 13B 0   0 1D8 0   0 1ED 0
-    0 29C 0 LHLD
+    0 29C 0 LBLD
     0000    LBSTYP    0 000 0   0 058 0
     0003    LIST      0 065 0   0 2EE 0
     0017    LPRI      0 000 0
-    0017    LPRO      0 000 0
+    0017    LPR0      0 000 0
     0 20A 0 M.DDR     0 19C 0   0 200 0   0 21D 0
     0 20D 0 M.DDR1
     0 0B3 0 M.DF      0 065 0   0 091 0   0 098 0   0 0A1 0   0 0A7 0   0 0AF 0   0 0E2 0   0 0EF 0
@@ -2262,11 +2262,11 @@ DEF 0 2E8 0 DUMP      0 298 0   0 2E5 0   0 2E6 0   0 317 0
     0 1F7 0 M.IDDR
     0 257 0 M.OBUF    0 065 0   0 06E 0   0 076 0   0 0E6 0
     0 03F 0 M.OPENR   0 065 0   0 065 0   0 066 0   0 080 0   0 0F2 0   0 0FF 0   0 10D 0   0 131 0
-                      0 1B8 0   0 1F8 0   0 214 0   0 217 0   0 21B 0
-    0 089 0 M.OSDEV   0 0D4 0
+                      0 138 0   0 1B8 0   0 1F8 0   0 214 0   0 217 0   0 21B 0
+    0 0B9 0 M.OSDEV   0 0D4 0
     0 238 0 M.OTMNW   0 065 0   0 06C 0   0 074 0   0 0B1 0   0 0B7 0   0 0CA 0   0 0D0 0
     0 258 0 M.OUNIT   0 070 0   0 078 0   0 0CF 0   0 0D3 0
-    0 178 0 M.PA      0 065 0   0 065 0   0 0F6 0   0 1CD 0
+    0 17B 0 M.PA      0 065 0   0 065 0   0 0E6 0   0 1CD 0
     0 02C 0 M.SM1R    0 021 0
     0 02F 0 M.SP1R    0 023 0
     0 032 0 M.SP2R    0 026 0
@@ -2326,7 +2326,7 @@ PAGE 52     SYMBOL TABLE
     0000    NMAS      0 000 0   0 000 0   0 048 0   0 1D8 0
     000D    NMI       0 000 0   0 000 0   0 000 0   0 000 0
     000D    NMO       0 000 0   0 000 0   0 000 0
-    0000    NMSU      0 000 0   0 000 0   0 000 0   0 000 0   0 000 0   0 000 0
+    0000    NMSU      0 000 0   0 000 0   0 000 0   0 000 0   0 000 0   0 000 0   0 000 0
     0 23E 0 NM1       0 097 0   0 0AB 0   0 0DC 0   0 126 0   0 1C7 0
 
 ================================================================
@@ -2402,7 +2402,7 @@ XRAY            SYMBOL TABLE            02/07/68     PASS B     PAGE 54
 0 331 0   S.SAVE1    0 065 0   0 2FF 0   0 395 0
 0 332 0   S.SAVE2    0 065 0   0 301 0   0 393 0   0 396 0   0 399 0
 0 052 0   S.STUS
-0 257 0   S.SX       0 065 0   0 2B8 0   0 2B0 0
+0 257 0   S.SX       0 065 0   0 2B8 0   0 2BD 0
 0 32D 0   S.TBUFF    0 065 0
 0 32A 0   S.TEMP1    0 065 0   0 065 0   0 065 0   0 065 0
 0 333 0   S.TEMP10
@@ -2421,8 +2421,8 @@ XRAY            SYMBOL TABLE            02/07/68     PASS B     PAGE 54
 0 293 0   S.XDSUBS   0 283 0
 0 283 0   S.XFD      0 275 0
 0 39E 0   S.XPNC     0 3A5 0
-0 39C 0   S.XPNU     0 394 0   0 398 0
-0 32C 0   S.XSAVE    0 065 0   0 2F5 0   0 2FA 0   0 2FF 0
+0 39C 0   S.XPND     0 394 0   0 398 0
+0 32C 0   S.XSAVE    0 065 0   0 2F5 0   0 2FA 0   0 2FE 0
 0 273 0   S.XSSM     0 277 0
 0 2D9 0   S.XUR      0 2BC 0
 0 0D6 0   SFIOT      0 0E4 0   0 0EE 0
@@ -2432,7 +2432,7 @@ XRAY            SYMBOL TABLE            02/07/68     PASS B     PAGE 54
 0 260 0   ST         0 0E8 0   0 25D 0
 0001      STANDARD   0 000 0   0 000 0
 0 01C 0   STAT       0 02E 0   0 046 0   0 047 0   0 26F 0   0 27F 0   0 30C 0   0 36C 0   0 3AF 0   0 3B5 0
-0 058 0   'STYPE
+0 058 0   STYPE
 0000      SYL0       0 000 0   0 000 0
 0000      SYL1       0 000 0   0 000 0
 0000      SYL6       0 000 0   0 000 0

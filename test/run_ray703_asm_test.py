@@ -1176,8 +1176,28 @@ B       WORD    X'130'+X'130'-X'100'
     check('absolute tape check word', tape703.check_word(image), image[-2:].hex())
 
 
+def arguments():
+    """The words a JSX lays down behind itself: the last marked with the
+    sign bit, and one left empty in the middle a zero for the program to
+    fill in, as X-RAY's card 1780 has it."""
+    same('inline arguments', """
+START   JSX     START,CELL,,CELL+1
+        HLT
+CELL    RES     2
+        END     START
+""", """
+START   JSX     START
+        WORD    CELL,0,X'8000'+CELL+1
+        HLT
+CELL    RES     2
+        END     START
+""")
+    check('an empty last argument is refused', errors_of(build('START   JSX     START,\n')))
+
+
 def main():
     sym1()
+    arguments()
     literals()
     forward_literals()
     macros()

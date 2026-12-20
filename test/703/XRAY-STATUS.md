@@ -69,8 +69,6 @@ on page 55 reads `NO ERRORS` over `CARDS SYMBOLS LITR STACK` = `1862 278 561
 0 6`, which confirms both the card count the chain reaches and the 278 symbols
 independently.
 
-Still to do: the four `xraylist.py` fixes listed below, then the endgame check.
-
 ## How this is being verified
 
 Four independent checks, because hand transcription of 1968 microfilm is
@@ -90,22 +88,37 @@ exactly as error-prone as it sounds:
    value is corroborated by its defining card *and* a reference that already
    agrees — otherwise one misread definition would propagate outwards.
 
-The endgame check, once the symbol table is in: assemble the extracted source
-and diff it against the extracted object code, then verify all 278 symbols
-land on their printed addresses. `asm703.py --map` emits exactly the shape
-`xraylist.py --obj` does, so the first half of that is `diff` on two sorted
-files with nothing to misparse in between. In order:
+## It assembles, and every word matches
 
-1. **Conditionals first.** The listing shows which `TRUE`/`FALS` branches the
-   1968 assembly took, by printing no object for the ones it skipped. If our
-   build-config equates differ, or `asm703` evaluates a guard differently, the
-   word diff is enormous and every line of it is misleading. Check
-   taken/not-taken agreement before reading a single word mismatch.
-2. **Then the symbol table**, which is a *third* authority and the only one
-   that can catch what check 4 structurally cannot: a misread definition
-   corroborated by a misread reference. Cross-check every EQU and label value
-   against the printed table.
-3. **Then the word diff.**
+    python3 ../../tools/xraylist.py listings/390779_XRAY_listing.txt --verify
+    890 of 890 printed words compared, 0 mismatches
+    278 symbols and 778 references compared with the cross reference, 0 symbols disagree
+
+The first line is the source cards put through `asm703.py` and compared with
+the object column. The second is the cross reference, a third authority: 278 is
+the count in the listing's own trailer. It is the only check that sees a name
+misread for another of the same value (`M.DF` and `M.TFA` are both `0B3`), or
+any name on a card that makes no word, and it reads the table's transcription
+against the cards' at the same time. `xraylist.py`'s `references` says what
+SYM II counts as a reference; the rules were read off the two tables:
+
+- **An `EQU` refers to its own label**, at the location counter, as well as to
+  the names in its operand. A label on a word does not.
+- **A conditional's guard refers to what it names** even when the body is
+  skipped, at the next word to be made; a skipped card refers to nothing.
+- **An inline argument is referred to from its own word**, not from the `JSX`.
+- **`NTRY` refers to nothing.** It marks the symbol an entry, which the table
+  prints as `DEF` in front of the row: `DUMP` is the one X-RAY has.
+
+One thing about SYM II came out of the assembly itself: **an inline argument
+left empty is a zero word.** Card 1780 is `JSX DOIO,FIOT,,S.ARG+1`, the listing
+has `0000` at `367`, and card 1776 stores the buffer address there (`S.PD+2`)
+before the call is reached.
+
+Three readings that only the cross reference settles, each a stroke the
+printer dropped. Card 741 looks like `ISHARF` and is `ISHARE`, whose row lists
+`131`, where that card stands. Cards 793 and 860 look like `DNWR` and are
+`DNWB`. Card 1849's last argument looks like `HINT` and is `BINT`, at `3AC`.
 
 ## It runs
 
@@ -269,12 +282,10 @@ lights, and characters read are printed".
   ratio — and with it the legibility — stays where it is, then re-read the
   right edge of the pages already done. Nothing load-bearing is out there, but
   attributions are worth having.
-- **Print damage that will not assemble.** Card 325 prints `SYR0 EQU X'80`
-  with the closing quote missing, which the transcript reproduces faithfully
-  and no expression parser will accept. The repair belongs in `xraylist.py`'s
-  `--asm` path, not in the transcript and not in `asm703.py`: the transcript's
-  job is fidelity, `--asm`'s job is producing something assemblable. A sweep
-  of the 33 transcribed pages found this to be the only such card.
+- **Card 325 is punched without a closing quote**, `SYR0 EQU X'80`. The
+  transcript has it as printed and nothing repairs it: the card is inside an
+  untaken conditional, so no assembler, this one or Raytheon's, ever reads its
+  operand. A build with a card punch (`NCPC>0`) would have to.
 - ~~**Output-completion interrupts.**~~ Done, along with the two other
   emulator-side gaps booting it exposed. See "It answers" above.
 - **How far the executive actually goes is unmeasured.** `D` works. The rest of
@@ -312,22 +323,16 @@ neighbours; none has been read against a certified glyph.
 
 ## Readings still open
 
-None of these can affect the running image: the first three generate no object
-code, and the fourth is a comment.
+Neither can affect the running image: the first is in code that was not
+assembled, and the second is a comment.
 
 - **`SIGR`, page 30 cards 1193 and 1207.** Flagged in the file. The glyph reads
   `R` and matches a certain `R` on the same line, but the only symbol in the
   whole assembly is `SIGB`, and these sit in untaken conditional code where the
   assembler never resolved them — so no authority outside the glyph exists.
   Probably `SIGB` under the dropout described below.
-- **`S.XPNU` (`39C`).** The final glyph is the printer's broken-top form; `U`
-  and `0` are not separable there, and `S.XPN0` fits the film equally well.
-  `S.XPND` is excluded — a `D` carries a full top bar and this has none.
-- **`NTRY DUMP`, card 1704.** Flagged. Almost certainly `ENTRY` with the `E`
-  dropped by the keypunch, but it is transcribed as printed.
 - **`S.LLIB` / `S.LLIR`, card 1565.** Appears only inside a comment card, so it
   is not a symbol and the cross reference cannot settle it.
-- **`NOP`** — see above; untaken code, encoding undetermined, irrelevant here.
 
 And one caution about method, learned the expensive way: **neither the code
 pages nor the cross reference is systematically right.** `RTIK` and the `XB0`

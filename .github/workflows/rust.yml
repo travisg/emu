@@ -89,9 +89,9 @@ jobs:
     - name: Web page check
       run: make -C web check
 
-    # Re-assembles a 1968 listing transcript and diffs it against the object
-    # code printed beside it. Pure python; the X-RAY half is a known fail and
-    # the makefile ignores it.
+    # Re-assembles the 1968 listing transcripts and diffs them against the
+    # object code printed beside the source and the cross reference behind it.
+    # Pure python.
     - name: Verify the transcribed listings
       run: make -C test ray703-verify
 

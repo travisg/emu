@@ -1953,6 +1953,12 @@ def _assemble_deck(statements, origin, relocatable, errors):
                                counts, relocatable, info)
                 words, wkinds, wsegs = [w], [k], [info.get('seg')]
                 for i, part in enumerate(parts[1:], 1):
+                    # An argument left empty is a zero word, for the program
+                    # to fill in: X-RAY's `S.PD JSX DOIO,FIOT,,S.ARG+1` has
+                    # its buffer address stored into S.PD+2. The last cannot
+                    # be empty; a trailing comma is a slip.
+                    if not part.strip() and i < len(parts) - 1:
+                        part = '0'
                     w, k, g = data(part, addr + i, lineno, part.strip())
                     wsegs.append(g)
                     # The last argument carries bit 0 -- this machine's most
