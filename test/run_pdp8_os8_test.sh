@@ -18,6 +18,12 @@ set -euo pipefail
 # software; under --fast-io they are also what holds the console to a
 # keyboard that keeps its rate and a printer that takes some time.
 #
+# The pack may be one that has been played on, since writes go through to
+# it, so each boot first deletes the files it is about to make and has OS/8
+# confirm they are gone: a file left from before cannot stand in for one
+# the session failed to write, and ADVENT always asks where its files are
+# and builds its database from ADVENT.TX, as on the pack as distributed.
+#
 # The sessions are config files: the machine's settings, then the debug
 # port's commands, each wait a failure if what it waits for does not come
 # (AGENTS.md, config files). The emulator's exit status is the verdict.
@@ -80,6 +86,12 @@ settings() {
     cat <<EOF
 wait out OS/8
 wait out \\r\\n.
+key DEL EMUT.BA\\r
+wait out FILES DELETED:
+wait out \\r\\n.
+key DEL EMUT.BA\\r
+wait out NO FILES OF THE FORM: EMUT.BA
+wait out \\r\\n.
 key DIR SYS:\\r
 wait out BASIC .UF
 wait out FREE BLOCKS
@@ -126,10 +138,18 @@ EOF
 
 # FORTRAN IV: a program typed into a file through PIP, then compiled,
 # loaded and run by one command. PIP takes the file until control-Z, and
-# closes it when the next command line begins.
+# closes it when the next command line begins. EXE leaves the loaded program
+# beside the source, so both go first.
 {
     settings
     cat <<EOF
+wait out \\r\\n.
+key DEL EMUF.FT,EMUF.LD\\r
+wait out FILES DELETED:
+wait out \\r\\n.
+key DEL EMUF.FT,EMUF.LD\\r
+wait out NO FILES OF THE FORM: EMUF.FT
+wait out NO FILES OF THE FORM: EMUF.LD
 wait out \\r\\n.
 key R PIP\\r
 wait out *
@@ -159,10 +179,20 @@ EOF
 } > "$WORK/fortran.cfg"
 
 # ADVENT, under the FORTRAN IV run-time system: its four files from where
-# it looks by default, no instructions, and into the building.
+# it looks by default, no instructions, and into the building. ADVENT.IN
+# holds the answers to its questions and ATEXT.DA and AINDX.DA the database
+# it builds from ADVENT.TX, so with them gone it does both.
 {
     settings
     cat <<EOF
+wait out \\r\\n.
+key DEL ADVENT.IN,ATEXT.DA,AINDX.DA\\r
+wait out FILES DELETED:
+wait out \\r\\n.
+key DEL ADVENT.IN,ATEXT.DA,AINDX.DA\\r
+wait out NO FILES OF THE FORM: ADVENT.IN
+wait out NO FILES OF THE FORM: ATEXT.DA
+wait out NO FILES OF THE FORM: AINDX.DA
 wait out \\r\\n.
 key R FRTS\\r
 wait out *

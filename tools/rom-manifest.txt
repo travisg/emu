@@ -110,5 +110,6 @@ roms/703/tapes/PTIOS_SYM.bin    034df3b3668b8796f2f8dd4ecc319a1c0d15e682295ac8e5
 # the project's other add-ons. In simh's layout, a word to two bytes low
 # byte first, and shorter than a whole pack: it stops at the last block
 # written. Writes go through to it, so it stops matching this hash once it
-# has been written to (test/run_pdp8_os8_test.sh works on a copy).
+# has been written to (test/run_pdp8_os8_test.sh works on a copy, and
+# deletes the files it makes before making them, so a played-on pack does).
 disks/pdp8-os8.rk05             df718d488e03815d5d2f6a71a1ee340d6a290b1f7bae542072cbddd00fce9e76  https://tangentsoft.com/pidp8i/uv/v3d.rk05
