@@ -77,7 +77,8 @@ pub enum Scope {
 
 /// What an option's value is.
 pub enum Kind {
-    /// On or off; off unless set.
+    /// On or off; off unless set, or on unless set if the option says so
+    /// ([`OptionSpec::default_on`]).
     Flag,
     /// One of these; the first unless set.
     Choice(&'static [Pick]),
@@ -129,11 +130,20 @@ pub struct OptionSpec {
     /// and the boot by its PROM, `altair8800-image-disk` the controller
     /// beside an image. A config file says each setting itself.
     pub implies: &'static [(&'static str, &'static str)],
+    /// A flag that is on unless it is turned off: a device a machine comes
+    /// with, which a config file may leave out.
+    pub default_on: bool,
 }
 
 impl OptionSpec {
     const fn new(name: &'static str, help: &'static str, scope: Scope, kind: Kind, arg: Arg) -> OptionSpec {
-        OptionSpec { name, help, scope, kind, arg, implies: &[] }
+        OptionSpec { name, help, scope, kind, arg, implies: &[], default_on: false }
+    }
+
+    /// A device the machine comes with: there unless a config file says
+    /// `name = off`. No token, since there is nothing for one to turn on.
+    pub const fn device(name: &'static str, help: &'static str) -> OptionSpec {
+        OptionSpec { name, help, scope: Scope::Machine, kind: Kind::Flag, arg: Arg::None, implies: &[], default_on: true }
     }
 
     /// The file `-r` names unless a pick says otherwise: the machine's rom,
@@ -182,6 +192,7 @@ impl OptionSpec {
     pub fn summary(&self) -> String {
         match self.kind {
             Kind::File(Some(default)) => format!("{} (default {default})", self.help),
+            Kind::Flag if self.default_on => format!("{} (default on)", self.help),
             _ => self.help.to_string(),
         }
     }
@@ -276,7 +287,7 @@ impl Config {
         let values = options
             .iter()
             .map(|o| match o.kind {
-                Kind::Flag => Value::Flag(false),
+                Kind::Flag => Value::Flag(o.default_on),
                 Kind::Choice(_) => Value::Choice(0),
                 Kind::File(_) => Value::File(None),
                 Kind::Line { .. } => Value::Line(None),
@@ -450,7 +461,7 @@ impl Config {
         let mut out = format!("machine {}\n", self.system);
         for (o, v) in self.options.iter().zip(&self.values) {
             let text = match (&o.kind, v) {
-                (_, Value::Flag(true)) => "on".to_string(),
+                (_, Value::Flag(on)) if *on != o.default_on => (if *on { "on" } else { "off" }).to_string(),
                 (Kind::Choice(picks), Value::Choice(pick)) if *pick != 0 => picks[*pick].name.to_string(),
                 (_, Value::File(Some(path))) => path.display().to_string(),
                 (_, Value::Line(Some(spec))) => line_text(spec),
@@ -690,6 +701,7 @@ mod tests {
         OptionSpec::window("panel", "front panel window"),
         OptionSpec::disk("a", "drive A", Some("disks/a.img")),
         OptionSpec::disk("b", "drive B", None),
+        OptionSpec::device("punch", "the paper tape punch"),
         OptionSpec::line("tty1", "teletype 1", true),
         OptionSpec::line("aux", "the auxiliary port", false),
         FAST_IO,
@@ -713,6 +725,7 @@ mod tests {
         assert_eq!(c.given("a"), None);
         assert_eq!(c.file("b"), None);
         assert_eq!(c.line("tty1"), None);
+        assert!(c.flag("punch"), "a device is there unless it is turned off");
         assert_eq!(c.subsystem(), "");
     }
 
@@ -805,6 +818,12 @@ mod tests {
         assert_eq!(Config::parse(&written, &find).unwrap(), Parsed { config: c, commands: vec![] });
         // nothing set is the machine alone
         assert_eq!(Config::new("test", OPTIONS).to_text(), "machine test\n");
+        // a device turned off is what is written, and it has no token
+        let off = Config::parse("machine test\npunch = off\n", &find).unwrap().config;
+        assert!(!off.flag("punch"));
+        assert_eq!(off.to_text(), "machine test\npunch = off\n");
+        assert!(tokens("punch").is_err());
+        assert!(Config::describe(OPTIONS).contains("the paper tape punch (default on)"));
         // and a command line lies over a file's settings
         let mut c = Config::parse("machine test\nboot = tape\nfpu = on\n", &find).unwrap().config;
         c.apply(CommandLine { sub: "panel", disks: vec!["one.img".into()], ..Default::default() }).unwrap();

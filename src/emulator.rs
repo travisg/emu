@@ -268,6 +268,11 @@ impl Emulator {
         self.set_run_state(state);
     }
 
+    /// How the machine's memory and numbers are presented.
+    pub fn addressing(&self) -> crate::cpu::Addressing {
+        self.cpu.addressing()
+    }
+
     /// Name the machine, as `-s` did, for its snapshots.
     pub fn set_system(&mut self, system: &str) {
         self.system = system.to_string();

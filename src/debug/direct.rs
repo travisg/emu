@@ -22,9 +22,12 @@ use crate::emulator::Emulator;
 /// console; every line of the reply goes to `reply`, the `#` lines of a
 /// longer answer and then exactly one `ok ...` or `err ...`.
 pub fn execute(emu: &mut Emulator, line: &str, key: &mut dyn FnMut(u8), reply: &mut dyn FnMut(String)) {
-    match protocol::parse(line) {
+    let radix = emu.addressing().radix;
+    match protocol::parse_in(line, radix) {
         Err(e) => reply(format!("err {e}")),
-        Ok(Command::Machine(op)) => protocol::format_reply_lines(&emu.debug(op)).into_iter().for_each(reply),
+        Ok(Command::Machine(op)) => {
+            protocol::format_reply_lines_in(&emu.debug(op), radix).into_iter().for_each(reply)
+        }
         Ok(Command::Key(bytes)) => {
             bytes.into_iter().for_each(key);
             reply("ok".into());

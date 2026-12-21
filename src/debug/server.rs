@@ -94,7 +94,8 @@ where
     let _ = out_tx.send(Outbound::Line(format!("# {}", server.banner)));
 
     let shutdown = Arc::clone(&server.shutdown);
-    let writer = thread::spawn(move || write_loop(writer, out_rx, &shutdown));
+    let radix = server.radix;
+    let writer = thread::spawn(move || write_loop(writer, out_rx, &shutdown, radix));
     let reader = thread::spawn(move || {
         if read_loop(reader, &out_tx, &server) == Hangup::Client {
             // The client is gone: only this connection's attachment goes,
@@ -126,7 +127,7 @@ enum Hangup {
 /// Ends when the channel disconnects (the client went away), after
 /// delivering the exit event (the machine did), or a second after the
 /// shutdown flag if no exit event ever comes.
-fn write_loop<W: Write>(mut w: W, rx: mpsc::Receiver<Outbound>, shutdown: &AtomicBool) {
+fn write_loop<W: Write>(mut w: W, rx: mpsc::Receiver<Outbound>, shutdown: &AtomicBool, radix: crate::cpu::Radix) {
     let mut deadline = None;
     loop {
         let first = match rx.recv_timeout(POLL) {
@@ -161,7 +162,7 @@ fn write_loop<W: Write>(mut w: W, rx: mpsc::Receiver<Outbound>, shutdown: &Atomi
                 Outbound::Output(bytes) => output.extend_from_slice(&bytes),
                 Outbound::Event(ev) => {
                     flush_output(&mut text, &mut output);
-                    text.push_str(&protocol::format_event(&ev));
+                    text.push_str(&protocol::format_event_in(&ev, radix));
                     text.push('\n');
                 }
                 Outbound::Line(line) => {

@@ -16,6 +16,7 @@ pub mod altair8800;
 pub mod config;
 pub mod kaypro;
 pub mod obc6809;
+pub mod pdp8;
 pub mod ray703;
 pub mod rc2014;
 // The command line's factory: it opens ROM and disk files and serial

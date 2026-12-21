@@ -17,6 +17,10 @@ pub mod m6800;
 mod m6800_dis;
 pub mod m6809;
 mod m6809_dis;
+pub mod pdp8;
+mod pdp8_dis;
+#[cfg(test)]
+mod pdp8_maindec;
 pub mod ray703;
 mod ray703_dis;
 pub mod z80;
@@ -61,7 +65,61 @@ impl Register {
     /// The value in the width the trace uses: hex digits to cover `bits`,
     /// a bare `0`/`1` for a flag.
     pub fn hex(&self) -> String {
-        format!("{:0width$x}", self.value, width = (self.bits as usize).div_ceil(4))
+        self.text(Radix::Hex)
+    }
+
+    /// The value as a core of this radix writes it, in the digits that
+    /// cover `bits`.
+    pub fn text(&self, radix: Radix) -> String {
+        radix.format(self.value, radix.digits(self.bits))
+    }
+}
+
+/// How a machine's numbers are written: the base its addresses and values
+/// are read and shown in. Hex everywhere but on a DEC machine, whose every
+/// document, listing and front panel is octal.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Radix {
+    #[default]
+    Hex,
+    Octal,
+}
+
+impl Radix {
+    pub fn name(self) -> &'static str {
+        match self {
+            Radix::Hex => "hex",
+            Radix::Octal => "octal",
+        }
+    }
+
+    /// The digits that cover `bits` bits.
+    pub fn digits(self, bits: u8) -> usize {
+        match self {
+            Radix::Hex => (bits as usize).div_ceil(4),
+            Radix::Octal => (bits as usize).div_ceil(3),
+        }
+    }
+
+    /// `value`, zero-padded to `digits`, lower case.
+    pub fn format(self, value: u32, digits: usize) -> String {
+        match self {
+            Radix::Hex => format!("{value:0digits$x}"),
+            Radix::Octal => format!("{value:0digits$o}"),
+        }
+    }
+
+    /// A number in this radix. `0x` is hex and `0o` octal whatever the
+    /// radix, so either can be written on any machine.
+    pub fn parse(self, s: &str) -> Result<u32, String> {
+        let prefixed = |p: &str| s.strip_prefix(p).or_else(|| s.strip_prefix(&p.to_uppercase()));
+        let (digits, base) = match (prefixed("0x"), prefixed("0o")) {
+            (Some(d), _) => (d, 16),
+            (_, Some(d)) => (d, 8),
+            _ => (s, if self == Radix::Hex { 16 } else { 8 }),
+        };
+        let what = if base == 16 { "a hex" } else { "an octal" };
+        u32::from_str_radix(digits, base).map_err(|_| format!("'{s}' is not {what} number"))
     }
 }
 
@@ -76,12 +134,14 @@ pub struct Disassembly {
 }
 
 /// How the debugger presents this core's memory: the byte order of a 16-bit
-/// word, and how many bus bytes one unit of the core's own address space
-/// spans -- two on the word-addressed 703, one everywhere else.
+/// word, how many bus bytes one unit of the core's own address space spans
+/// -- two on the word-addressed 703 and PDP-8, one everywhere else -- and
+/// the radix its numbers are written in.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Addressing {
     pub endian: Endian,
     pub unit_bytes: u32,
+    pub radix: Radix,
 }
 
 /// An interpreter core.
@@ -136,7 +196,7 @@ pub trait Cpu {
     /// How the debugger should read this core's memory. The default is the
     /// byte-addressed big-endian shape of the Motorola parts.
     fn addressing(&self) -> Addressing {
-        Addressing { endian: Endian::Big, unit_bytes: 1 }
+        Addressing { endian: Endian::Big, unit_bytes: 1, radix: Radix::Hex }
     }
 
     /// The instruction at `addr`, in the core's own units, reading bus

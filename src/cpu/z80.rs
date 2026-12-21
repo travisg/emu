@@ -1899,7 +1899,7 @@ impl Cpu for CpuZ80 {
     }
 
     fn addressing(&self) -> Addressing {
-        Addressing { endian: Endian::Little, unit_bytes: 1 }
+        Addressing { endian: Endian::Little, unit_bytes: 1, radix: crate::cpu::Radix::Hex }
     }
 
     fn dump(&self) {
@@ -1958,7 +1958,7 @@ mod tests {
         cpu.sp = 0xfffe;
         assert_eq!(registers_as_trace(&cpu, 8), trace_of(&cpu));
         assert_eq!(cpu.pc(), 0x100);
-        assert_eq!(cpu.addressing(), Addressing { endian: Endian::Little, unit_bytes: 1 });
+        assert_eq!(cpu.addressing(), Addressing { endian: Endian::Little, unit_bytes: 1, radix: crate::cpu::Radix::Hex });
     }
 
     #[test]

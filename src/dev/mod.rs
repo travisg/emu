@@ -13,6 +13,7 @@ pub mod dcdd;
 pub mod disc74601;
 pub mod mc6850;
 pub mod memory;
+pub mod pdp8;
 pub mod ray703;
 pub mod uart16550;
 pub mod wd1793;

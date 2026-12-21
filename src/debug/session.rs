@@ -50,6 +50,8 @@ pub struct DebugServer {
     pub sink: DebugSink,
     pub shutdown: Arc<AtomicBool>,
     pub banner: String,
+    /// How the machine's numbers are written, for commands and replies.
+    pub radix: crate::cpu::Radix,
 }
 
 /// Put one request to the run loop and wait for its reply.
@@ -101,10 +103,11 @@ impl Session {
     /// Run one command line. Every line of its reply goes to `reply`: the
     /// `#` lines of a longer answer, then exactly one `ok ...` or `err ...`.
     pub fn execute(&mut self, line: &str, reply: &mut dyn FnMut(String)) -> Next {
-        match protocol::parse(line) {
+        let radix = self.server.radix;
+        match protocol::parse_in(line, radix) {
             Err(e) => reply(format!("err {e}")),
             Ok(Command::Machine(op)) => {
-                protocol::format_reply_lines(&ask(&self.server, op)).into_iter().for_each(reply)
+                protocol::format_reply_lines_in(&ask(&self.server, op), radix).into_iter().for_each(reply)
             }
             Ok(Command::Key(bytes)) => {
                 if bytes.iter().any(|&b| self.server.keys.send(b).is_err()) {
@@ -204,10 +207,12 @@ impl Session {
                 let before = sink.stops();
                 let status = ask(&self.server, DebugOp::Status);
                 if !matches!(status, DebugReply::Status { halted: false, .. }) {
-                    return protocol::format_reply_lines(&status).concat();
+                    return protocol::format_reply_lines_in(&status, self.server.radix).concat();
                 }
                 match sink.wait(deadline, &shutdown, |v| (v.stops() > before || v.exited()).then(|| v.exited())) {
-                    Ok(false) => protocol::format_reply_lines(&ask(&self.server, DebugOp::Status)).concat(),
+                    Ok(false) => {
+                        protocol::format_reply_lines_in(&ask(&self.server, DebugOp::Status), self.server.radix).concat()
+                    }
                     Ok(true) => "err the machine exited".to_string(),
                     Err(end) => ended(end, "the machine did not stop".to_string()),
                 }
@@ -333,6 +338,7 @@ mod tests {
             sink: DebugSink::new(),
             shutdown: Arc::new(AtomicBool::new(false)),
             banner: String::new(),
+            radix: crate::cpu::Radix::Hex,
         };
         (server, typed)
     }

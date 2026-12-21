@@ -111,6 +111,17 @@ pub trait Bus {
     }
     fn io_write16(&mut self, _port: u8, _val: u16) {}
 
+    /// The PDP-8's IOT, for a device on the bus: the whole instruction --
+    /// its device code in bits 3-8 and its three pulses in 9-11 -- with
+    /// the accumulator on the data lines. The device answers with the
+    /// accumulator as it leaves it and whether to skip the next
+    /// instruction. `6007`, CAF, comes here too after the processor has
+    /// cleared itself: it is the bus's INITIALIZE, which every device takes.
+    /// Nothing answering leaves the accumulator alone and skips nothing.
+    fn pdp8_iot(&mut self, _instruction: u16, ac: u16) -> (u16, bool) {
+        (ac, false)
+    }
+
     fn read16(&mut self, addr: u32, e: Endian) -> u16 {
         let a = self.read8(addr) as u16;
         let b = self.read8(addr.wrapping_add(1)) as u16;

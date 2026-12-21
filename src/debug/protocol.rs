@@ -12,6 +12,7 @@
 //! machine.
 
 use super::{DebugEvent, DebugOp, DebugReply, DisLine};
+use crate::cpu::Radix;
 use crate::emulator::ExitReason;
 
 /// One parsed command line.
@@ -61,14 +62,6 @@ pub fn parse_count(s: &str) -> Result<u32, String> {
     s.parse().map_err(|_| format!("'{s}' is not a count"))
 }
 
-fn parse_hex_max(s: &str, max: u32, what: &str) -> Result<u32, String> {
-    let v = parse_hex(s)?;
-    if v > max {
-        return Err(format!("'{s}' is not a {what}"));
-    }
-    Ok(v)
-}
-
 /// A drive, as CP/M names it (`a`, `B`) or by number (`0`, `1`).
 fn parse_drive(s: &str) -> Result<usize, String> {
     match s.as_bytes() {
@@ -77,8 +70,24 @@ fn parse_drive(s: &str) -> Result<usize, String> {
     }
 }
 
-/// Parse one line, its terminator already stripped.
+/// Parse one line, its terminator already stripped, for a machine whose
+/// numbers are hex.
 pub fn parse(line: &str) -> Result<Command, String> {
+    parse_in(line, Radix::Hex)
+}
+
+/// Parse one line for a machine whose addresses and values are written in
+/// `radix`: hex everywhere but on the PDP-8, where `break 200` is octal as
+/// its listings are. Counts are decimal on every machine.
+pub fn parse_in(line: &str, radix: Radix) -> Result<Command, String> {
+    let parse_hex = |s: &str| radix.parse(s);
+    let parse_hex_max = |s: &str, max: u32, what: &str| -> Result<u32, String> {
+        let v = radix.parse(s)?;
+        if v > max {
+            return Err(format!("'{s}' is not a {what}"));
+        }
+        Ok(v)
+    };
     let line = line.trim_start();
     // `key` takes the rest of the line verbatim, spaces included
     if let Some(rest) = line.strip_prefix("key ").or_else(|| line.strip_prefix("KEY ")) {
@@ -350,32 +359,64 @@ pub fn unescape(text: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn hex_list<T: std::fmt::LowerHex>(items: &[T], width: usize) -> String {
-    items.iter().map(|v| format!("{v:0width$x}")).collect::<Vec<_>>().join(" ")
+/// Numbers in `radix`, each zero-padded to cover `bits`.
+fn list<T: Copy + Into<u32>>(items: &[T], bits: u8, radix: Radix) -> String {
+    items.iter().map(|v| radix.format((*v).into(), radix.digits(bits))).collect::<Vec<_>>().join(" ")
+}
+
+/// The bits an address is shown in: four hex digits, or the five octal
+/// ones of a PDP-8's fifteen.
+fn address_bits(radix: Radix) -> u8 {
+    match radix {
+        Radix::Hex => 16,
+        Radix::Octal => 15,
+    }
+}
+
+/// An address as a listing and an event show it.
+fn address(addr: u32, radix: Radix) -> String {
+    radix.format(addr, radix.digits(address_bits(radix)))
 }
 
 /// One `dis` line, without its `# `: address, raw units, text, each pair
 /// two spaces apart at least -- the raw units are one apart, and a long
 /// run of them pushes the text out rather than meeting it.
 pub fn format_dis_line(line: &DisLine) -> String {
-    format!("{:04x}  {:<14}  {}", line.addr, hex_list(&line.raw, line.digits), line.text)
+    format_dis_line_in(line, Radix::Hex)
+}
+
+pub fn format_dis_line_in(line: &DisLine, radix: Radix) -> String {
+    // a unit's digits are given in hex; an octal machine's unit is a
+    // twelve-bit word, four digits either way
+    let raw: Vec<String> = line.raw.iter().map(|v| radix.format(*v as u32, line.digits)).collect();
+    format!("{}  {:<14}  {}", address(line.addr, radix), raw.join(" "), line.text)
 }
 
 /// A reply's lines, without their newlines: any `# ` body, then the `ok
 /// ...` or `err ...` that ends it.
 pub fn format_reply_lines(reply: &DebugReply) -> Vec<String> {
+    format_reply_lines_in(reply, Radix::Hex)
+}
+
+pub fn format_reply_lines_in(reply: &DebugReply, radix: Radix) -> Vec<String> {
     match reply {
         DebugReply::Disassembly(lines) => {
-            let mut out: Vec<String> = lines.iter().map(|l| format!("# {}", format_dis_line(l))).collect();
+            let mut out: Vec<String> = lines.iter().map(|l| format!("# {}", format_dis_line_in(l, radix))).collect();
             out.push("ok".into());
             out
         }
-        other => vec![format_reply(other)],
+        other => vec![format_reply_in(other, radix)],
     }
 }
 
 /// The line that ends a reply, without its newline: `ok ...` or `err ...`.
 pub fn format_reply(reply: &DebugReply) -> String {
+    format_reply_in(reply, Radix::Hex)
+}
+
+pub fn format_reply_in(reply: &DebugReply, radix: Radix) -> String {
+    // a word is sixteen bits, or a PDP-8's twelve
+    let word_bits = if radix == Radix::Hex { 16 } else { 12 };
     match reply {
         DebugReply::Disassembly(_) => "ok".into(),
         DebugReply::Ok => "ok".into(),
@@ -385,26 +426,26 @@ pub fn format_reply(reply: &DebugReply) -> String {
             if let Some(r) = reason {
                 s.push_str(&format!(" reason={}", r.name()));
             }
-            s.push_str(&format!(" pc={pc:04x} insns={insns}"));
+            s.push_str(&format!(" pc={} insns={insns}", address(*pc, radix)));
             s
         }
         DebugReply::Registers(regs) => {
             let mut s = String::from("ok");
             for r in regs {
-                s.push_str(&format!(" {}={}", r.name, r.hex()));
+                s.push_str(&format!(" {}={}", r.name, r.text(radix)));
             }
             s
         }
-        DebugReply::Register(r) => format!("ok {}={}", r.name, r.hex()),
+        DebugReply::Register(r) => format!("ok {}={}", r.name, r.text(radix)),
         DebugReply::Bytes(b) if b.is_empty() => "ok".into(),
-        DebugReply::Bytes(b) => format!("ok {}", hex_list(b, 2)),
+        DebugReply::Bytes(b) => format!("ok {}", list(b, 8, radix)),
         DebugReply::Words(w) if w.is_empty() => "ok".into(),
-        DebugReply::Words(w) => format!("ok {}", hex_list(w, 4)),
+        DebugReply::Words(w) => format!("ok {}", list(w, word_bits, radix)),
         DebugReply::Breaks(b) if b.is_empty() => "ok".into(),
-        DebugReply::Breaks(b) => format!("ok {}", hex_list(b, 4)),
+        DebugReply::Breaks(b) => format!("ok {}", list(b, address_bits(radix), radix)),
         DebugReply::Watches(w) if w.is_empty() => "ok".into(),
         DebugReply::Watches(w) => {
-            format!("ok {}", w.iter().map(|w| format!("{:04x}:{}", w.addr, w.len)).collect::<Vec<_>>().join(" "))
+            format!("ok {}", w.iter().map(|w| format!("{}:{}", address(w.addr, radix), w.len)).collect::<Vec<_>>().join(" "))
         }
     }
 }
@@ -421,11 +462,20 @@ fn exit_name(reason: ExitReason) -> &'static str {
 
 /// One event line, without its newline.
 pub fn format_event(ev: &DebugEvent) -> String {
+    format_event_in(ev, Radix::Hex)
+}
+
+pub fn format_event_in(ev: &DebugEvent, radix: Radix) -> String {
     match ev {
         DebugEvent::Stopped { reason, pc, insn, watch } => {
-            let mut s = format!("! stopped reason={} pc={pc:04x}", reason.name());
+            let mut s = format!("! stopped reason={} pc={}", reason.name(), address(*pc, radix));
             if let Some(w) = watch {
-                s.push_str(&format!(" by={:04x} addr={:04x} val={:02x}", w.by, w.addr, w.val));
+                s.push_str(&format!(
+                    " by={} addr={} val={}",
+                    address(w.by, radix),
+                    address(w.addr, radix),
+                    radix.format(w.val as u32, radix.digits(8))
+                ));
             }
             if let Some(insn) = insn {
                 s.push_str(&format!(" insn={insn}"));

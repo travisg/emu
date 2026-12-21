@@ -1027,7 +1027,7 @@ impl Cpu for Cpu703 {
 
     /// Word-addressed, big-endian on its byte bus (1-3.3.2).
     fn addressing(&self) -> Addressing {
-        Addressing { endian: Endian::Big, unit_bytes: 2 }
+        Addressing { endian: Endian::Big, unit_bytes: 2, radix: crate::cpu::Radix::Hex }
     }
 
     fn save_state(&self, w: &mut crate::snapshot::Writer) -> Result<(), String> {
@@ -1197,7 +1197,7 @@ mod tests {
         cpu.global = true;
         assert_eq!(registers_as_trace(&cpu, 5), trace_of(&cpu));
         assert_eq!(cpu.pc(), 0x40);
-        assert_eq!(cpu.addressing(), Addressing { endian: Endian::Big, unit_bytes: 2 });
+        assert_eq!(cpu.addressing(), Addressing { endian: Endian::Big, unit_bytes: 2, radix: crate::cpu::Radix::Hex });
     }
 
     #[test]

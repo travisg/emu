@@ -1,0 +1,991 @@
+// vim: ts=4:sw=4:expandtab:
+/*
+ * Copyright (c) 2026 Travis Geiselbrecht
+ *
+ * Use of this source code is governed by a MIT-style
+ * license that can be found in the LICENSE file or at
+ * https://opensource.org/licenses/MIT
+ */
+//! The PDP-8/E's processor: the KK8-E with the KM8-E memory extension and
+//! time-share control, without the KE8-E extended arithmetic element.
+//!
+//! Not a port. Written from DEC's description of the machine -- the *Small
+//! Computer Handbook*'s instruction set, which the comments quote by
+//! mnemonic -- and held to DEC's own MAINDEC instruction tests (see
+//! `pdp8_maindec.rs`). Bob Supnik's simh PDP-8 was a cross-check, not a
+//! base; the two places this takes something from it that no handbook
+//! states are named where they are used (the 8/E's answers to two rotates
+//! at once, and the bits `GTF` reads).
+//!
+//! Twelve-bit words. Bit 0 is the most significant in every DEC
+//! description and every comment that quotes one; the octal constants here
+//! are the instruction's own digits, so `0o7402` is `HLT` as it is written.
+//! Memory is 32K words in eight 4K fields; a word is two bus bytes, high
+//! first, at twice its fifteen-bit address, the field its top three bits.
+//! The machine decides how many fields exist: one that does not reads zero
+//! and takes no write.
+//!
+//! A step is one instruction, or one interrupt entry -- the hardware's
+//! `JMS 0` in field 0 -- taken as a step of its own, as the 703's is.
+//! Cycles are tenths of a microsecond, the unit DEC's timing tables are in:
+//! a fetch is 1.2 us, a defer 1.2 us (1.4 through an autoindex register)
+//! and an execute 1.4 us, so `TAD` is 2.6 us and `JMP I` 2.4.
+
+use super::{Addressing, Cpu, Radix, Register, StepResult};
+use crate::bus::{Bus, Endian};
+use std::io::Write;
+
+/// Cycles a second: the tenths of a microsecond instructions are timed in.
+pub const CLOCK_HZ: u64 = 10_000_000;
+
+const WORD: u16 = 0o7777;
+const FETCH: u32 = 12;
+const DEFER: u32 = 12;
+const DEFER_AUTOINDEX: u32 = 14;
+const EXECUTE: u32 = 14;
+
+/// The processor's own IOT, `6007`: clear all flags. It goes on to the bus
+/// as INITIALIZE.
+pub const CAF: u16 = 0o6007;
+
+#[derive(Clone, Default)]
+pub struct Cpu8 {
+    ac: u16,
+    link: bool,
+    mq: u16,
+    /// Twelve bits; the instruction field is `ifld`.
+    pc: u16,
+    /// The instruction field, where instructions and direct operands are.
+    ifld: u8,
+    /// The data field, where indirect operands are.
+    dfld: u8,
+    /// The instruction field buffer: what `CIF` loads, which becomes the
+    /// instruction field at the next `JMP` or `JMS`.
+    ib: u8,
+    /// User mode, and its buffer, which goes the way `ib` does.
+    uf: bool,
+    ub: bool,
+    /// The save field: user flag, instruction field and data field as an
+    /// interrupt found them.
+    sf: u8,
+    /// Interrupts enabled.
+    ion: bool,
+    /// `ION` was the last instruction: the enable waits one more.
+    ion_delay: bool,
+    /// `CIF` and its kin hold interrupts off until the `JMP` or `JMS` that
+    /// takes the new field, so a return is not interrupted half made.
+    inhibit: bool,
+    /// The time-share control's interrupt: a user-mode program tried an
+    /// IOT, a `HLT` or an `OSR`.
+    user_trap: bool,
+    /// The greater-than flag, which only the extended arithmetic element
+    /// sets; `GTF` and `RTF` carry it all the same.
+    gtf: bool,
+    /// The switch register, which `OSR` reads.
+    sr: u16,
+    cycles: u32,
+}
+
+impl Cpu8 {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the switch register, as the operator's twelve toggles do.
+    pub fn set_switches(&mut self, sr: u16) {
+        self.sr = sr & WORD;
+    }
+
+    /// Where the machine starts when it is run: the operator's ADDR LOAD
+    /// and EXTD ADDR LOAD.
+    pub fn set_start(&mut self, field: u8, pc: u16) {
+        self.ifld = field & 7;
+        self.ib = self.ifld;
+        self.pc = pc & WORD;
+    }
+
+    fn read(&self, bus: &mut dyn Bus, field: u8, addr: u16) -> u16 {
+        bus.read16((((field as u32) << 12) | addr as u32) * 2, Endian::Big) & WORD
+    }
+
+    fn write(&self, bus: &mut dyn Bus, field: u8, addr: u16, val: u16) {
+        bus.write16((((field as u32) << 12) | addr as u32) * 2, val & WORD, Endian::Big);
+    }
+
+    fn skip(&mut self) {
+        self.pc = (self.pc + 1) & WORD;
+    }
+
+    /// The `JMP` or `JMS` that completes a field change: the buffers become
+    /// the fields, and interrupts held off for it are let go.
+    fn take_fields(&mut self) {
+        self.ifld = self.ib;
+        self.uf = self.ub;
+        self.inhibit = false;
+    }
+
+    /// The interrupt, which the hardware takes as a `JMS 0` in field 0 with
+    /// the fields saved and cleared.
+    fn enter_interrupt(&mut self, bus: &mut dyn Bus) {
+        self.ion = false;
+        self.sf = ((self.uf as u8) << 6) | (self.ifld << 3) | self.dfld;
+        self.ifld = 0;
+        self.ib = 0;
+        self.dfld = 0;
+        self.uf = false;
+        self.ub = false;
+        self.write(bus, 0, 0, self.pc);
+        self.pc = 1;
+    }
+
+    /// Operate group 1, in the order the 8/E does its parts: clear,
+    /// complement, increment, rotate.
+    fn operate_1(&mut self, ir: u16, at: u16) {
+        if ir & 0o200 != 0 {
+            self.ac = 0; // CLA
+        }
+        if ir & 0o100 != 0 {
+            self.link = false; // CLL
+        }
+        if ir & 0o040 != 0 {
+            self.ac ^= WORD; // CMA
+        }
+        if ir & 0o020 != 0 {
+            self.link = !self.link; // CML
+        }
+        let mut lac = ((self.link as u32) << 12) | self.ac as u32;
+        if ir & 0o001 != 0 {
+            lac = (lac + 1) & 0o17777; // IAC
+        }
+        lac = match (ir >> 1) & 7 {
+            0 => lac,
+            // BSW: the two halves of the accumulator change places
+            1 => (lac & 0o10000) | ((lac >> 6) & 0o77) | ((lac & 0o77) << 6),
+            2 => ((lac << 1) | (lac >> 12)) & 0o17777, // RAL
+            3 => ((lac << 2) | (lac >> 11)) & 0o17777, // RTL
+            4 => ((lac >> 1) | (lac << 12)) & 0o17777, // RAR
+            5 => ((lac >> 2) | (lac << 11)) & 0o17777, // RTR
+            // Both rotates at once shift nothing: with neither path winning,
+            // the 8/E's adder input is left with the instruction on it, and
+            // the accumulator comes out ANDed with it (simh's reading of
+            // the logic; no handbook defines the combination).
+            6 => lac & (ir as u32 | 0o10000),
+            // And with the "twice" bit as well, what comes out is the
+            // address path: the instruction's page and its low seven bits.
+            _ => (lac & 0o10000) | (at & 0o7600) as u32 | (ir & 0o177) as u32,
+        };
+        self.link = lac & 0o10000 != 0;
+        self.ac = (lac & WORD as u32) as u16;
+    }
+
+    /// Operate group 2: the skips, then clear, then the switches and the
+    /// halt. True means `HLT`.
+    fn operate_2(&mut self, ir: u16) -> bool {
+        // SMA, SZA and SNL are ORed; bit 8 reverses the sense of the lot,
+        // which makes them SPA, SNA and SZL ANDed
+        let any = (ir & 0o100 != 0 && self.ac & 0o4000 != 0)
+            || (ir & 0o040 != 0 && self.ac == 0)
+            || (ir & 0o020 != 0 && self.link);
+        if any != (ir & 0o010 != 0) {
+            self.skip();
+        }
+        if ir & 0o200 != 0 {
+            self.ac = 0; // CLA
+        }
+        if ir & 0o006 != 0 && self.uf {
+            // a user-mode program may not read the switches or stop the
+            // machine: the time-share control interrupts instead
+            self.user_trap = true;
+            return false;
+        }
+        if ir & 0o004 != 0 {
+            self.ac |= self.sr; // OSR
+        }
+        ir & 0o002 != 0
+    }
+
+    /// Operate group 3 without the extended arithmetic element: the MQ
+    /// register's two transfers, which together exchange it with the
+    /// accumulator. The element's own codes do nothing.
+    fn operate_3(&mut self, ir: u16) {
+        let mq = self.mq;
+        if ir & 0o200 != 0 {
+            self.ac = 0; // CLA
+        }
+        if ir & 0o020 != 0 {
+            self.mq = self.ac; // MQL
+            self.ac = 0;
+        }
+        if ir & 0o100 != 0 {
+            self.ac |= mq; // MQA
+        }
+    }
+
+    /// The processor's own IOTs, device 0.
+    fn iot_processor(&mut self, bus: &mut dyn Bus, ir: u16, irq: bool) {
+        match ir & 7 {
+            // SKON: skip if interrupts are on, and turn them off
+            0 => {
+                if self.ion {
+                    self.skip();
+                }
+                self.ion = false;
+            }
+            // ION: on, after the next instruction
+            1 => {
+                self.ion = true;
+                self.ion_delay = true;
+            }
+            2 => self.ion = false, // IOF
+            // SRQ: skip if anything is requesting
+            3 => {
+                if irq {
+                    self.skip();
+                }
+            }
+            // GTF: link, greater-than, the request line, interrupts on, and
+            // the save field. Which bits these are is DEC's; that it is the
+            // save field and not the fields as they stand is simh's reading.
+            4 => {
+                self.ac = ((self.link as u16) << 11)
+                    | ((self.gtf as u16) << 10)
+                    | ((irq as u16) << 9)
+                    | ((self.ion as u16) << 7)
+                    | self.sf as u16;
+            }
+            // RTF: the flags back from the accumulator, the fields into
+            // their buffers, and interrupts on once the JMP that returns
+            // has been made
+            5 => {
+                self.link = self.ac & 0o4000 != 0;
+                self.gtf = self.ac & 0o2000 != 0;
+                self.ub = self.ac & 0o100 != 0;
+                self.ib = ((self.ac >> 3) & 7) as u8;
+                self.dfld = (self.ac & 7) as u8;
+                self.ion = true;
+                self.inhibit = true;
+            }
+            // SGT
+            6 => {
+                if self.gtf {
+                    self.skip();
+                }
+            }
+            // CAF: the accumulator, the link and the flags cleared,
+            // interrupts off, and every device initialized
+            _ => {
+                self.ac = 0;
+                self.link = false;
+                self.gtf = false;
+                self.ion = false;
+                self.ion_delay = false;
+                self.user_trap = false;
+                bus.pdp8_iot(CAF, 0);
+            }
+        }
+    }
+
+    /// The KM8-E's IOTs, devices 20 to 27: the device's low digit is the
+    /// field an instruction names.
+    fn iot_extension(&mut self, ir: u16) {
+        let field = ((ir >> 3) & 7) as u8;
+        match ir & 7 {
+            1 => self.dfld = field, // CDF
+            // CIF, and CDF CIF: the field waits in the buffer for a JMP or
+            // JMS, with interrupts held off until then
+            2 | 3 => {
+                if ir & 1 != 0 {
+                    self.dfld = field;
+                }
+                self.ib = field;
+                self.inhibit = true;
+            }
+            4 => match field {
+                0 => self.user_trap = false,                 // CINT
+                1 => self.ac |= (self.dfld as u16) << 3,     // RDF
+                2 => self.ac |= (self.ifld as u16) << 3,     // RIF
+                3 => self.ac |= self.sf as u16,              // RIB
+                // RMF: the save field back into the buffers
+                4 => {
+                    self.ub = self.sf & 0o100 != 0;
+                    self.ib = (self.sf >> 3) & 7;
+                    self.dfld = self.sf & 7;
+                    self.inhibit = true;
+                }
+                // SINT: skip on the time-share control's interrupt
+                5 => {
+                    if self.user_trap {
+                        self.skip();
+                    }
+                }
+                // CUF and SUF: user mode, at the next JMP or JMS
+                6 | 7 => {
+                    self.ub = field == 7;
+                    self.inhibit = true;
+                }
+                _ => unreachable!(),
+            },
+            _ => {}
+        }
+    }
+}
+
+impl Cpu for Cpu8 {
+    /// The START the operator makes: the flags cleared and the bus
+    /// initialized, as `CAF` does, with the fields, the program counter and
+    /// the registers left where they were keyed.
+    fn reset(&mut self, bus: &mut dyn Bus) {
+        self.ion = false;
+        self.ion_delay = false;
+        self.inhibit = false;
+        self.user_trap = false;
+        self.uf = false;
+        self.ub = false;
+        bus.pdp8_iot(CAF, 0);
+    }
+
+    fn step(&mut self, bus: &mut dyn Bus) -> StepResult {
+        // The request line is a level every device ORs onto; the time-share
+        // control's is the processor's own.
+        let irq = bus.poll_interrupts(self.cycles).irq || self.user_trap;
+        let enabled = self.ion && !self.ion_delay && !self.inhibit;
+        self.ion_delay = false;
+        if enabled && irq {
+            self.enter_interrupt(bus);
+            self.cycles = EXECUTE;
+            return StepResult::Ok;
+        }
+
+        // the address this instruction is at, which a page reference and a
+        // jump to itself are both relative to
+        let at = self.pc;
+        let ir = self.read(bus, self.ifld, at);
+        self.pc = (self.pc + 1) & WORD;
+        self.cycles = FETCH;
+
+        let op = ir >> 9;
+        if op < 6 {
+            // The operand's address: the instruction's low seven bits in
+            // page 0 or in the page the instruction is in, and with the
+            // indirect bit the word found there instead -- incremented
+            // first if it is one of the autoindex registers, 10 to 17.
+            let mut ea = (if ir & 0o200 != 0 { at & 0o7600 } else { 0 }) | (ir & 0o177);
+            // a direct operand is in the instruction field, an indirect
+            // one in the data field
+            let mut field = self.ifld;
+            if ir & 0o400 != 0 {
+                let mut pointer = self.read(bus, self.ifld, ea);
+                if ea & 0o7770 == 0o0010 {
+                    pointer = (pointer + 1) & WORD;
+                    self.write(bus, self.ifld, ea, pointer);
+                    self.cycles += DEFER_AUTOINDEX;
+                } else {
+                    self.cycles += DEFER;
+                }
+                ea = pointer;
+                field = self.dfld;
+            }
+            match op {
+                // AND
+                0 => {
+                    self.ac &= self.read(bus, field, ea);
+                    self.cycles += EXECUTE;
+                }
+                // TAD: a carry out of the accumulator complements the link
+                1 => {
+                    let sum = self.ac + self.read(bus, field, ea);
+                    self.link ^= sum > WORD;
+                    self.ac = sum & WORD;
+                    self.cycles += EXECUTE;
+                }
+                // ISZ
+                2 => {
+                    let v = (self.read(bus, field, ea) + 1) & WORD;
+                    self.write(bus, field, ea, v);
+                    if v == 0 {
+                        self.skip();
+                    }
+                    self.cycles += EXECUTE;
+                }
+                // DCA
+                3 => {
+                    self.write(bus, field, ea, self.ac);
+                    self.ac = 0;
+                    self.cycles += EXECUTE;
+                }
+                // JMS: the return address goes in the subroutine's first
+                // word, in the field the jump goes to
+                4 => {
+                    self.take_fields();
+                    self.write(bus, self.ifld, ea, self.pc);
+                    self.pc = (ea + 1) & WORD;
+                    self.cycles += EXECUTE;
+                }
+                // JMP
+                _ => {
+                    let here = ir & 0o400 == 0 && ea == at && self.ib == self.ifld;
+                    self.take_fields();
+                    self.pc = ea;
+                    // a jump to itself with interrupts off is all the
+                    // machine will ever do again
+                    if here && !self.ion {
+                        return StepResult::InfiniteLoop;
+                    }
+                }
+            }
+            return StepResult::Ok;
+        }
+
+        if op == 6 {
+            self.cycles += EXECUTE;
+            if self.uf {
+                // every IOT is privileged
+                self.user_trap = true;
+                return StepResult::Ok;
+            }
+            match (ir >> 3) & 0o77 {
+                0 => self.iot_processor(bus, ir, irq),
+                0o20..=0o27 => self.iot_extension(ir),
+                _ => {
+                    let (ac, skip) = bus.pdp8_iot(ir, self.ac);
+                    self.ac = ac & WORD;
+                    if skip {
+                        self.skip();
+                    }
+                }
+            }
+            return StepResult::Ok;
+        }
+
+        // operate: 1.2 us, whichever group
+        if ir & 0o400 == 0 {
+            self.operate_1(ir, at);
+        } else if ir & 0o001 == 0 {
+            if self.operate_2(ir) {
+                return StepResult::Halted;
+            }
+        } else {
+            self.operate_3(ir);
+        }
+        StepResult::Ok
+    }
+
+    fn last_step_cycles(&self) -> u32 {
+        self.cycles
+    }
+
+    /// The fifteen-bit address of the next instruction: the instruction
+    /// field over the program counter.
+    fn pc(&self) -> u32 {
+        ((self.ifld as u32) << 12) | self.pc as u32
+    }
+
+    /// The trace line's five first. PC is the fifteen-bit address, the
+    /// instruction field its top digit; IB is the field a `CIF` has asked
+    /// for, INH that interrupts wait on the jump that takes it, SF the save
+    /// field, UF user mode, UT the time-share control's interrupt and SR
+    /// the switch register.
+    fn registers(&self) -> Vec<Register> {
+        vec![
+            Register::new("PC", self.pc(), 15),
+            Register::new("L", self.link as u8, 1),
+            Register::new("AC", self.ac, 12),
+            Register::new("MQ", self.mq, 12),
+            Register::new("DF", self.dfld, 3),
+            Register::new("IB", self.ib, 3),
+            Register::new("SF", self.sf, 7),
+            Register::new("ION", self.ion as u8, 1),
+            Register::new("INH", self.inhibit as u8, 1),
+            Register::new("UF", self.uf as u8, 1),
+            Register::new("UT", self.user_trap as u8, 1),
+            Register::new("GT", self.gtf as u8, 1),
+            Register::new("SR", self.sr, 12),
+        ]
+    }
+
+    /// Setting PC is ADDR LOAD and EXTD ADDR LOAD at once: the field goes
+    /// into the buffer too, so the machine runs where it was put.
+    fn set_register(&mut self, name: &str, value: u32) -> bool {
+        let bit = value & 1 != 0;
+        match name {
+            "PC" => self.set_start(((value >> 12) & 7) as u8, (value & 0o7777) as u16),
+            "L" => self.link = bit,
+            "AC" => self.ac = value as u16 & WORD,
+            "MQ" => self.mq = value as u16 & WORD,
+            "DF" => self.dfld = (value & 7) as u8,
+            "IB" => self.ib = (value & 7) as u8,
+            "SF" => self.sf = (value & 0o177) as u8,
+            "ION" => self.ion = bit,
+            "INH" => self.inhibit = bit,
+            "UF" => {
+                self.uf = bit;
+                self.ub = bit;
+            }
+            "UT" => self.user_trap = bit,
+            "GT" => self.gtf = bit,
+            "SR" => self.sr = value as u16 & WORD,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Word-addressed, each word two bus bytes high first, and octal as
+    /// everything written about the machine is.
+    fn addressing(&self) -> Addressing {
+        Addressing { endian: Endian::Big, unit_bytes: 2, radix: Radix::Octal }
+    }
+
+    fn disassemble(&self, peek: &dyn Fn(u32) -> Option<u8>, addr: u32) -> Option<super::Disassembly> {
+        super::pdp8_dis::disassemble(peek, addr)
+    }
+
+    fn save_state(&self, w: &mut crate::snapshot::Writer) -> Result<(), String> {
+        let Cpu8 { ac, link, mq, pc, ifld, dfld, ib, uf, ub, sf, ion, ion_delay, inhibit, user_trap, gtf, sr, cycles } =
+            self;
+        for v in [ac, mq, pc, sr] {
+            w.u16(*v);
+        }
+        for v in [ifld, dfld, ib, sf] {
+            w.u8(*v);
+        }
+        for v in [link, uf, ub, ion, ion_delay, inhibit, user_trap, gtf] {
+            w.bool(*v);
+        }
+        w.u32(*cycles);
+        Ok(())
+    }
+
+    fn load_state(&mut self, r: &mut crate::snapshot::Reader) -> Result<(), String> {
+        for v in [&mut self.ac, &mut self.mq, &mut self.pc, &mut self.sr] {
+            *v = r.u16()?;
+        }
+        for v in [&mut self.ifld, &mut self.dfld, &mut self.ib, &mut self.sf] {
+            *v = r.u8()?;
+        }
+        for v in [
+            &mut self.link,
+            &mut self.uf,
+            &mut self.ub,
+            &mut self.ion,
+            &mut self.ion_delay,
+            &mut self.inhibit,
+            &mut self.user_trap,
+            &mut self.gtf,
+        ] {
+            *v = r.bool()?;
+        }
+        self.cycles = r.u32()?;
+        Ok(())
+    }
+
+    fn dump(&self) {
+        println!(
+            "PC {:o}{:04o} L {} AC {:04o} MQ {:04o} DF {:o} IB {:o} SF {:03o} ION {}",
+            self.ifld, self.pc, self.link as u8, self.ac, self.mq, self.dfld, self.ib, self.sf, self.ion as u8
+        );
+    }
+
+    /// Octal, as the machine is read; never the instruction, which would be
+    /// a memory read an untraced run does not make.
+    fn trace_line(&self, out: &mut dyn Write) -> std::io::Result<()> {
+        writeln!(
+            out,
+            "PC={:o}{:04o} L={} AC={:04o} MQ={:04o} DF={:o}",
+            self.ifld, self.pc, self.link as u8, self.ac, self.mq, self.dfld
+        )
+    }
+}
+
+/// A PDP-8 with nothing on its bus but 32K of core, for the core's own
+/// tests and the MAINDEC harness: an IOT is recorded, a `KSF`-style skip is
+/// whatever `skip_on` says, and the request line is `irq`.
+#[cfg(test)]
+pub(crate) mod testbus {
+    use crate::bus::{Bus, IntStatus};
+
+    pub struct Core8 {
+        pub words: Vec<u16>,
+        /// Every IOT that reached the bus, with the accumulator it came with.
+        pub iots: Vec<(u16, u16)>,
+        pub irq: bool,
+    }
+
+    impl Core8 {
+        pub fn new() -> Self {
+            Core8 { words: vec![0; 0o100000], iots: Vec::new(), irq: false }
+        }
+    }
+
+    impl Bus for Core8 {
+        fn read8(&mut self, addr: u32) -> u8 {
+            let w = self.words[(addr as usize / 2) & 0o77777];
+            if addr & 1 == 0 {
+                (w >> 8) as u8
+            } else {
+                w as u8
+            }
+        }
+        fn write8(&mut self, addr: u32, val: u8) {
+            let w = &mut self.words[(addr as usize / 2) & 0o77777];
+            *w = if addr & 1 == 0 { (*w & 0xff) | ((val as u16) << 8) } else { (*w & 0xff00) | val as u16 };
+        }
+        fn peek8(&self, addr: u32) -> Option<u8> {
+            let w = self.words[(addr as usize / 2) & 0o77777];
+            Some(if addr & 1 == 0 { (w >> 8) as u8 } else { w as u8 })
+        }
+        fn poll_interrupts(&mut self, _elapsed: u32) -> IntStatus {
+            IntStatus { irq: self.irq, ..IntStatus::NONE }
+        }
+        fn pdp8_iot(&mut self, instruction: u16, ac: u16) -> (u16, bool) {
+            self.iots.push((instruction, ac));
+            (ac, false)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testbus::Core8;
+    use super::*;
+
+    /// A machine with `prog` at 0200 in field 0, ready to run there.
+    fn boot(prog: &[u16]) -> (Cpu8, Core8) {
+        let mut bus = Core8::new();
+        bus.words[0o200..0o200 + prog.len()].copy_from_slice(prog);
+        let mut cpu = Cpu8::new();
+        cpu.set_start(0, 0o200);
+        (cpu, bus)
+    }
+
+    fn run(cpu: &mut Cpu8, bus: &mut Core8, steps: usize) -> StepResult {
+        let mut last = StepResult::Ok;
+        for _ in 0..steps {
+            last = cpu.step(bus);
+        }
+        last
+    }
+
+    #[test]
+    fn registers_match_the_trace_line() {
+        let (mut cpu, _) = boot(&[]);
+        cpu.set_start(3, 0o1234);
+        cpu.link = true;
+        cpu.ac = 0o7001;
+        cpu.mq = 0o0020;
+        cpu.dfld = 5;
+        let mut line = Vec::new();
+        cpu.trace_line(&mut line).unwrap();
+        assert_eq!(String::from_utf8(line).unwrap(), "PC=31234 L=1 AC=7001 MQ=0020 DF=5\n");
+        let shown: Vec<String> =
+            cpu.registers().iter().take(5).map(|r| format!("{}={}", r.name, r.text(Radix::Octal))).collect();
+        assert_eq!(shown.join(" "), "PC=31234 L=1 AC=7001 MQ=0020 DF=5");
+    }
+
+    #[test]
+    fn every_register_round_trips() {
+        let (mut cpu, _) = boot(&[]);
+        for r in cpu.registers() {
+            let all = (1u32 << r.bits) - 1;
+            assert!(cpu.set_register(r.name, all), "{}", r.name);
+            let back = cpu.registers().into_iter().find(|x| x.name == r.name).unwrap();
+            assert_eq!(back.value, all, "{}", r.name);
+        }
+        assert!(!cpu.set_register("XX", 0));
+        // PC carries the field into the buffer, so the machine runs there
+        cpu.set_register("PC", 0o20200);
+        assert_eq!((cpu.ifld, cpu.ib, cpu.pc), (2, 2, 0o200));
+    }
+
+    #[test]
+    fn and_tad_isz_dca() {
+        // 0200: TAD 0210; AND 0211; DCA 0212; ISZ 0213; ISZ 0214; HLT
+        let (mut cpu, mut bus) = boot(&[0o1210, 0o0211, 0o3212, 0o2213, 0o2214, 0o7402, 0, 0]);
+        bus.words[0o210..0o215].copy_from_slice(&[0o7654, 0o0770, 0, 0o7777, 0o0005]);
+        run(&mut cpu, &mut bus, 2);
+        assert_eq!(cpu.ac, 0o0650);
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.ac, bus.words[0o212]), (0, 0o0650));
+        // an ISZ that reaches zero skips: the next ISZ is passed over
+        assert_eq!(run(&mut cpu, &mut bus, 2), StepResult::Halted);
+        assert_eq!((bus.words[0o213], bus.words[0o214]), (0, 0o0005));
+        assert_eq!(cpu.pc, 0o206, "the PC is past the HLT");
+    }
+
+    /// A carry out of the accumulator complements the link; it does not
+    /// set it.
+    #[test]
+    fn a_carry_complements_the_link() {
+        let (mut cpu, mut bus) = boot(&[0o1205, 0o1205, 0o1206, 0o1206, 0o7402, 0o4000, 0o7777]);
+        run(&mut cpu, &mut bus, 2);
+        assert_eq!((cpu.link, cpu.ac), (true, 0));
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.link, cpu.ac), (true, 0o7777), "no carry leaves it");
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.link, cpu.ac), (false, 0o7776), "a second carry clears it");
+    }
+
+    /// An address is in page 0 or in the instruction's own page, and
+    /// indirect through 10 to 17 increments the pointer first.
+    #[test]
+    fn paging_indirection_and_autoindex() {
+        let (mut cpu, mut bus) = boot(&[0o1020, 0o1620, 0o1410, 0o1410, 0o1611, 0o7402]);
+        bus.words[0o020] = 0o0300; // page 0, direct
+        bus.words[0o220] = 0o0400; // current page: a pointer for TAD I 0220
+        bus.words[0o400] = 0o0003;
+        bus.words[0o010] = 0o0477; // an autoindex register
+        bus.words[0o500] = 0o0010;
+        bus.words[0o501] = 0o0020;
+        bus.words[0o211] = 0o0500; // 0211 is not one: no increment
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!(cpu.ac, 0o0300);
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!(cpu.ac, 0o0303);
+        run(&mut cpu, &mut bus, 2);
+        assert_eq!((cpu.ac, bus.words[0o010]), (0o0333, 0o0501), "0500 then 0501");
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.ac, bus.words[0o211]), (0o0343, 0o0500));
+    }
+
+    #[test]
+    fn jms_stores_its_return_and_jmp_i_comes_back() {
+        // 0200: JMS 0220; HLT ... 0220: 0; IAC; JMP I 0220
+        let (mut cpu, mut bus) = boot(&[0o4220, 0o7402]);
+        bus.words[0o221] = 0o7001;
+        bus.words[0o222] = 0o5620;
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((bus.words[0o220], cpu.pc), (0o0201, 0o221));
+        assert_eq!(run(&mut cpu, &mut bus, 3), StepResult::Halted);
+        assert_eq!(cpu.ac, 1);
+    }
+
+    /// Group 1 does its parts in order: clear, complement, increment,
+    /// rotate.
+    #[test]
+    fn operate_group_1_goes_in_order() {
+        // CLA CLL CMA IAC is zero with the link set; CLA CLL CML IAC RAL is 3
+        let (mut cpu, mut bus) = boot(&[0o7341, 0o7325, 0o7002, 0o7012, 0o7006, 0o7000]);
+        cpu.ac = 0o1234;
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.link, cpu.ac), (true, 0));
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.link, cpu.ac), (false, 3), "STL IAC RAL: the link rotates into bit 11");
+        cpu.ac = 0o1234;
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!(cpu.ac, 0o3412, "BSW");
+        cpu.ac = 0o0003;
+        cpu.link = false;
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.link, cpu.ac), (true, 0o4000), "RTR");
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.link, cpu.ac), (false, 0o0003), "RTL");
+    }
+
+    /// The two rotates at once shift nothing and leave the accumulator
+    /// ANDed with the instruction; with the "twice" bit, the instruction's
+    /// address.
+    #[test]
+    fn both_rotates_at_once_do_the_8es_thing() {
+        let (mut cpu, mut bus) = boot(&[0o7014, 0o7016]);
+        cpu.ac = 0o7777;
+        cpu.link = true;
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.link, cpu.ac), (true, 0o7014));
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.link, cpu.ac), (true, 0o0216), "page 0200, low bits 016");
+    }
+
+    /// Group 2's skips are ORed, and bit 8 reverses the sense of them all.
+    #[test]
+    fn operate_group_2_skips() {
+        for (ir, ac, link, skips) in [
+            (0o7500u16, 0o4000u16, false, true), // SMA
+            (0o7500, 0o3777, false, false),
+            (0o7440, 0, false, true), // SZA
+            (0o7420, 0, true, true),  // SNL
+            (0o7510, 0o3777, false, true), // SPA
+            (0o7450, 1, false, true), // SNA
+            (0o7430, 0, false, true), // SZL
+            (0o7410, 0, false, true), // SKP
+            (0o7400, 0, false, false),
+            (0o7540, 1, false, false), // SMA SZA: neither
+            (0o7550, 1, false, true),  // SPA SNA: both
+            (0o7550, 0, false, false),
+        ] {
+            let (mut cpu, mut bus) = boot(&[ir]);
+            cpu.ac = ac;
+            cpu.link = link;
+            run(&mut cpu, &mut bus, 1);
+            assert_eq!(cpu.pc == 0o202, skips, "{ir:o} with AC {ac:o} L {link}");
+        }
+        // the skip is decided before CLA clears, and OSR ORs the switches in
+        let (mut cpu, mut bus) = boot(&[0o7640, 0, 0o7604]);
+        cpu.set_switches(0o1234);
+        cpu.ac = 0;
+        run(&mut cpu, &mut bus, 2);
+        assert_eq!((cpu.pc, cpu.ac), (0o203, 0o1234), "SZA CLA skipped; LAS loaded the switches");
+    }
+
+    #[test]
+    fn the_mq_register_loads_ors_and_swaps() {
+        let (mut cpu, mut bus) = boot(&[0o7421, 0o7501, 0o7521, 0o7621, 0o7701]);
+        cpu.ac = 0o1234;
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.ac, cpu.mq), (0, 0o1234), "MQL");
+        cpu.ac = 0o4000;
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.ac, cpu.mq), (0o5234, 0o1234), "MQA");
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.ac, cpu.mq), (0o1234, 0o5234), "SWP");
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.ac, cpu.mq), (0, 0), "CAM");
+        cpu.mq = 0o0777;
+        cpu.ac = 0o7000;
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!(cpu.ac, 0o0777, "ACL: CLA MQA");
+    }
+
+    /// An interrupt is a JMS 0 in field 0 with interrupts off and the
+    /// fields saved; ION waits one instruction, so the return it is
+    /// followed by is made first.
+    #[test]
+    fn an_interrupt_waits_for_the_instruction_after_ion() {
+        // 0200: ION; NOP; NOP; HLT, with the request line up throughout
+        let (mut cpu, mut bus) = boot(&[0o6001, 0o7000, 0o7000, 0o7402]);
+        bus.words[1] = 0o7402;
+        bus.irq = true;
+        cpu.dfld = 3;
+        run(&mut cpu, &mut bus, 2);
+        assert_eq!(cpu.pc, 0o202, "the NOP after ION ran");
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.pc, bus.words[0], cpu.ion, cpu.dfld, cpu.sf), (1, 0o202, false, 0, 0o003));
+        assert_eq!(run(&mut cpu, &mut bus, 1), StepResult::Halted, "and the handler at 1 runs");
+    }
+
+    /// CIF's field waits for the next JMP or JMS, and no interrupt comes
+    /// between the two.
+    #[test]
+    fn cif_holds_interrupts_until_the_jump_takes_the_field() {
+        // 0200: ION; CIF 20; NOP; JMP 0300, to field 2
+        let (mut cpu, mut bus) = boot(&[0o6001, 0o6222, 0o7000, 0o5300]);
+        bus.words[0o20300] = 0o7000;
+        run(&mut cpu, &mut bus, 2);
+        bus.irq = true;
+        run(&mut cpu, &mut bus, 2);
+        assert_eq!((cpu.ifld, cpu.pc, cpu.ion), (2, 0o300, true), "the jump was made, uninterrupted");
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.ifld, cpu.pc, cpu.sf, bus.words[0]), (0, 1, 0o020, 0o300), "and then the interrupt");
+    }
+
+    /// CDF moves indirect operands to another field; direct ones stay in
+    /// the instruction's.
+    #[test]
+    fn the_data_field_is_where_indirect_operands_are() {
+        // 0200: CDF 30; TAD I 0210; TAD 0211; RDF; HLT
+        let (mut cpu, mut bus) = boot(&[0o6231, 0o1610, 0o1211, 0o6214, 0o7402]);
+        bus.words[0o210] = 0o0400;
+        bus.words[0o211] = 0o0001;
+        bus.words[0o30400] = 0o0100;
+        bus.words[0o00400] = 0o7777;
+        run(&mut cpu, &mut bus, 3);
+        assert_eq!(cpu.ac, 0o0101);
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!(cpu.ac, 0o0131, "RDF ORs the data field into bits 6-8");
+    }
+
+    /// GTF reads the flags and RTF puts them back, interrupts on once the
+    /// returning jump is made.
+    #[test]
+    fn gtf_and_rtf_carry_the_flags() {
+        let (mut cpu, mut bus) = boot(&[0o6004, 0o6005, 0o5203, 0o7402]);
+        cpu.link = true;
+        cpu.ion = true;
+        cpu.sf = 0o123;
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!(cpu.ac, 0o4000 | 0o200 | 0o123);
+        cpu.ac = 0o4000 | 0o052;
+        cpu.ion = false;
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.link, cpu.ib, cpu.dfld, cpu.ion, cpu.inhibit), (true, 5, 2, true, true));
+        bus.words[0o50203] = 0o7402;
+        assert_eq!(run(&mut cpu, &mut bus, 2), StepResult::Halted);
+        assert_eq!((cpu.ifld, cpu.inhibit), (5, false));
+    }
+
+    /// CAF clears the processor and goes on to the bus, and so does the
+    /// operator's START; other devices' IOTs go to the bus with the
+    /// accumulator.
+    #[test]
+    fn caf_and_device_iots_reach_the_bus() {
+        let (mut cpu, mut bus) = boot(&[0o6046, 0o6007, 0o7402]);
+        cpu.ac = 0o0301;
+        cpu.link = true;
+        run(&mut cpu, &mut bus, 2);
+        assert_eq!(bus.iots, [(0o6046, 0o0301), (CAF, 0)]);
+        assert_eq!((cpu.ac, cpu.link), (0, false));
+        cpu.reset(&mut bus);
+        assert_eq!(bus.iots.last(), Some(&(CAF, 0)));
+    }
+
+    /// In user mode an IOT, a HLT and an OSR are not done: the time-share
+    /// control asks for an interrupt instead.
+    #[test]
+    fn user_mode_traps_iots_and_halts() {
+        // 0200: SUF; JMP 0202; TLS; HLT; SINT; ...
+        let (mut cpu, mut bus) = boot(&[0o6274, 0o5202, 0o6046, 0o7402, 0o7000]);
+        run(&mut cpu, &mut bus, 2);
+        assert!(cpu.uf, "the jump took user mode");
+        run(&mut cpu, &mut bus, 1);
+        assert!(cpu.user_trap && bus.iots.is_empty(), "the IOT trapped and did not reach the bus");
+        cpu.user_trap = false;
+        assert_eq!(run(&mut cpu, &mut bus, 1), StepResult::Ok, "and the HLT did not halt");
+        assert!(cpu.user_trap);
+    }
+
+    /// A jump to itself is the end only with interrupts off.
+    #[test]
+    fn a_jump_to_itself_is_dead_only_with_interrupts_off() {
+        let (mut cpu, mut bus) = boot(&[0o5200]);
+        assert_eq!(run(&mut cpu, &mut bus, 1), StepResult::InfiniteLoop);
+        let (mut cpu, mut bus) = boot(&[0o6001, 0o5201]);
+        assert_eq!(run(&mut cpu, &mut bus, 3), StepResult::Ok);
+    }
+
+    /// DEC's times: 1.2 us for an operate or a direct jump, 2.6 for a
+    /// memory reference, 3.8 indirect and 4.0 through an autoindex register.
+    #[test]
+    fn instructions_take_decs_times() {
+        for (ir, cycles) in [
+            (0o7000u16, 12u32),
+            (0o5201, 12),
+            (0o5601, 24),
+            (0o5410, 26),
+            (0o1205, 26),
+            (0o1605, 38),
+            (0o1410, 40),
+            (0o4205, 26),
+            (0o6046, 26),
+        ] {
+            let (mut cpu, mut bus) = boot(&[ir]);
+            cpu.ion = true; // so a jump to itself is not the end
+            run(&mut cpu, &mut bus, 1);
+            assert_eq!(cpu.last_step_cycles(), cycles, "{ir:o}");
+        }
+    }
+
+    #[test]
+    fn the_state_round_trips_a_snapshot() {
+        let (mut cpu, _) = boot(&[]);
+        for r in cpu.registers() {
+            cpu.set_register(r.name, 0o5252_5252 & ((1 << r.bits) - 1));
+        }
+        cpu.ion_delay = true;
+        cpu.cycles = 26;
+        let mut w = crate::snapshot::Writer::new();
+        cpu.save_state(&mut w).unwrap();
+        let bytes = w.into_bytes();
+        let mut back = Cpu8::new();
+        back.load_state(&mut crate::snapshot::Reader::new(&bytes)).unwrap();
+        assert_eq!(back.registers(), cpu.registers());
+        assert_eq!((back.ion_delay, back.cycles, back.ub), (true, 26, cpu.ub));
+    }
+}

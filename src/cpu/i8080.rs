@@ -791,7 +791,7 @@ impl Cpu for Cpu8080 {
     }
 
     fn addressing(&self) -> Addressing {
-        Addressing { endian: Endian::Little, unit_bytes: 1 }
+        Addressing { endian: Endian::Little, unit_bytes: 1, radix: crate::cpu::Radix::Hex }
     }
 
     fn dump(&self) {

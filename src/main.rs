@@ -444,7 +444,7 @@ fn main() -> ExitCode {
     }
     // --do's commands go after a config file's, and are the debug port's
     for text in args.dos {
-        if let Err(e) = emu::debug::protocol::parse(&text) {
+        if let Err(e) = emu::debug::protocol::parse_in(&text, desc.radix) {
             eprintln!("--do {text}: {e}");
             return ExitCode::FAILURE;
         }
@@ -623,15 +623,17 @@ fn main() -> ExitCode {
         sink: sink.clone().unwrap_or_default(),
         shutdown: Arc::clone(&shutdown),
         banner: format!(
-            "emu debug port: system={} cpu={} unit={} endian={}",
+            "emu debug port: system={} cpu={} unit={} endian={} radix={}",
             desc.name,
             desc.cpu,
             addressing.unit_bytes,
             match addressing.endian {
                 emu::bus::Endian::Big => "big",
                 emu::bus::Endian::Little => "little",
-            }
+            },
+            addressing.radix.name()
         ),
+        radix: addressing.radix,
     });
     // Main's own sender goes away so that, with no debug port and no
     // commands, closing the panel window disconnects the channel and ends

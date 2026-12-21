@@ -20,7 +20,7 @@ use crate::console::serial::{self, SerialSpec};
 use crate::console::{ConsoleEndpoint, Display};
 use crate::cpu::Cpu;
 use crate::system::config::{CommandLine, Config, Kind, OptionSpec, Parsed, Pick, Scope, FAST_IO};
-use crate::system::{altair680, altair8800, kaypro, obc6809, ray703, rc2014, sys09};
+use crate::system::{altair680, altair8800, kaypro, obc6809, pdp8, ray703, rc2014, sys09};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -75,6 +75,9 @@ pub struct SystemDescriptor {
     /// One line for `-h`: what the machine is and what it boots.
     pub title: &'static str,
     pub cpu: &'static str,
+    /// How the machine's numbers are written, which a config file's
+    /// commands are read in: the core's own radix, held to it by a test.
+    pub radix: crate::cpu::Radix,
     pub factory: FactoryFn,
     /// The real machine's clock rate, used by a bare `--throttle`. `None`
     /// until the rate is verified *and* the core reports cycle counts --
@@ -395,6 +398,51 @@ fn build_obc6809(config: &Config, console: ConsoleEndpoint) -> io::Result<Machin
     })
 }
 
+/// A PDP-8/E as its settings put it together: the core it was ordered
+/// with, the console, and each device that has not been left out.
+fn build_pdp8(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> {
+    use crate::dev::pdp8::{Device8, Kl8e, Pc8e};
+    let invalid = |e: String| io::Error::new(io::ErrorKind::InvalidInput, format!("pdp8: {e}"));
+    let fields = match config.choice("memory") {
+        "4k" => 1,
+        "8k" => 2,
+        "12k" => 3,
+        "16k" => 4,
+        "20k" => 5,
+        "24k" => 6,
+        "28k" => 7,
+        _ => 8,
+    };
+    let mut bus = pdp8::Pdp8::new(fields);
+    bus.attach(Box::new(Kl8e::new(console))).map_err(invalid)?;
+    match (config.flag("pc8e"), config.given("reader")) {
+        (true, tape) => {
+            let mut pc8e = Pc8e::new();
+            if let Some(tape) = tape {
+                let frames = std::fs::read(tape)
+                    .map_err(|e| io::Error::new(e.kind(), format!("reader {}: {e}", tape.display())))?;
+                pc8e.load_tape(frames);
+                println!("pdp8: {} is in the high-speed reader.", tape.display());
+            }
+            bus.attach(Box::new(pc8e)).map_err(invalid)?;
+        }
+        (false, Some(_)) => return Err(invalid("a tape for the reader, and no reader: pc8e is off".into())),
+        (false, None) => {}
+    }
+    if config.flag("fast-io") {
+        bus.set_fast_io();
+    }
+    let mut cpu = crate::cpu::pdp8::Cpu8::new();
+    // The operator read a program in with the binary loader and started it
+    // at 0200; the factory stands in for both.
+    let tape = config.path("tape");
+    let frames = std::fs::read(&tape).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", tape.display())))?;
+    let words = bus.load_bin(&frames).map_err(|e| invalid(format!("{}: {e}", tape.display())))?;
+    println!("pdp8: {words} words loaded off {}; starting at {:04o}.", tape.display(), pdp8::START);
+    cpu.set_start(0, pdp8::START);
+    Ok(Machine { cpu: Box::new(cpu), bus: Box::new(bus), display: None, throttle_hz: None, control: None, panel: None })
+}
+
 /// The host's local time of day, in the 703 clock's tenths of a
 /// millisecond since midnight; midnight if the host cannot say.
 fn host_time_of_day() -> u32 {
@@ -627,6 +675,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         name: "6809",
         title: "System09: Microsoft BASIC on a 6809",
         cpu: "6809",
+        radix: crate::cpu::Radix::Hex,
         factory: build_sys09,
         // Grant Searle's Simple 6809, where the default rom comes from: a
         // 7.3728 MHz crystal the 6809 divides by four, so the E clock the
@@ -649,6 +698,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         name: "6809obc",
         title: "6809 one-board computer: its rom monitor over a 16550",
         cpu: "6809",
+        radix: crate::cpu::Radix::Hex,
         factory: build_obc6809,
         // the 68B09's 8 MHz oscillator divided by four
         clock_hz: Some(obc6809::CLOCK_HZ),
@@ -669,6 +719,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         name: "altair680",
         title: "MITS Altair 680b: its prom monitor, and VTL-2 at FC00",
         cpu: "6800",
+        radix: crate::cpu::Radix::Hex,
         factory: build_altair680,
         clock_hz: Some(ALTAIR680_CLOCK_HZ),
         options: &[
@@ -732,6 +783,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         name: "altair8800",
         title: "MITS Altair 8800: loads 8K BASIC off paper tape",
         cpu: "8080",
+        radix: crate::cpu::Radix::Hex,
         factory: build_altair8800,
         clock_hz: Some(altair8800::CLOCK_HZ),
         options: &[
@@ -812,6 +864,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         name: "kaypro",
         title: "Kaypro II: CP/M and the screen in an SDL window",
         cpu: "z80",
+        radix: crate::cpu::Radix::Hex,
         factory: build_kaypro,
         // The stock Kaypro II Z80 rate (the 5 MHz machines came later).
         clock_hz: Some(kaypro::CLOCK_HZ),
@@ -841,9 +894,49 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         },
     },
     SystemDescriptor {
+        name: "pdp8",
+        title: "DEC PDP-8/E: a BIN paper tape, loaded as the binary loader would and run at 0200",
+        cpu: "pdp8",
+        radix: crate::cpu::Radix::Octal,
+        factory: build_pdp8,
+        clock_hz: Some(crate::cpu::pdp8::CLOCK_HZ),
+        options: &[
+            OptionSpec::rom("tape", "the BIN paper tape that is loaded and run", pdp8::DEFAULT_TAPE),
+            OptionSpec::choice(
+                "memory",
+                "how much core is installed",
+                &[
+                    Pick { name: "32k", help: "all eight fields", rom: None },
+                    Pick { name: "4k", help: "4K of core: field 0 alone", rom: None },
+                    Pick { name: "8k", help: "8K of core", rom: None },
+                    Pick { name: "12k", help: "12K of core", rom: None },
+                    Pick { name: "16k", help: "16K of core", rom: None },
+                    Pick { name: "20k", help: "20K of core", rom: None },
+                    Pick { name: "24k", help: "24K of core", rom: None },
+                    Pick { name: "28k", help: "28K of core", rom: None },
+                ],
+            ),
+            OptionSpec::device("pc8e", "the PC8-E high-speed paper tape reader and punch, devices 01 and 02"),
+            OptionSpec::file("reader", "the paper tape in the high-speed reader", None),
+            FAST_IO,
+        ],
+        refused: &[],
+        launch: Launch {
+            name: "DEC PDP-8/E",
+            modes: &[LaunchMode {
+                variant: "",
+                what: "BIN paper tape",
+                media: Media::Rom(Files { dirs: &["roms/pdp8"], exts: &["bin", "bn"], name_has: "", size: FileSize::Any }),
+                fetch: FETCH_ROMS,
+            }],
+            needs: &[],
+        },
+    },
+    SystemDescriptor {
         name: "ray703",
         title: "Raytheon 703 (1967): -r is a core image loaded at word 0",
         cpu: "703",
+        radix: crate::cpu::Radix::Hex,
         factory: build_ray703,
         clock_hz: Some(crate::cpu::ray703::CLOCK_HZ),
         options: &[
@@ -905,6 +998,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         name: "rc2014",
         title: "RC2014 Classic: 32K BASIC on the factory rom",
         cpu: "z80",
+        radix: crate::cpu::Radix::Hex,
         factory: build_rc2014,
         // The standard RC2014 crystal, 7.3728 MHz -- chosen so the serial
         // clock divides down to 115200 baud, and the Z80 runs off the same
@@ -951,8 +1045,9 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
 /// its commands, each one the debug port would take.
 pub fn parse_config(text: &str) -> Result<Parsed, String> {
     let parsed = Config::parse(text, &|name| SYSTEMS.iter().find(|s| s.name == name).map(|s| (s.name, s.options)))?;
+    let radix = find(parsed.config.system()).map_or(crate::cpu::Radix::Hex, |s| s.radix);
     for (line, command) in &parsed.commands {
-        crate::debug::protocol::parse(command).map_err(|e| format!("line {line}: {e}"))?;
+        crate::debug::protocol::parse_in(command, radix).map_err(|e| format!("line {line}: {e}"))?;
     }
     Ok(parsed)
 }
@@ -1190,6 +1285,67 @@ mod tests {
         let missing = dir.join("no-such.img");
         let err = build(&[("disc2", missing.to_str().unwrap())]).err().unwrap().to_string();
         assert!(err.contains("disc unit 2"), "{err}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The radix an entry gives is its core's own, which is what a config
+    /// file's commands are read in before there is a core to ask.
+    #[test]
+    fn every_entrys_radix_is_its_cores() {
+        let cores: [(&str, Box<dyn Cpu>); 6] = [
+            ("6800", Box::new(crate::cpu::m6800::Cpu6800::new())),
+            ("6809", Box::new(crate::cpu::m6809::Cpu6809::new())),
+            ("8080", Box::new(crate::cpu::i8080::Cpu8080::new())),
+            ("z80", Box::new(crate::cpu::z80::CpuZ80::new())),
+            ("703", Box::new(crate::cpu::ray703::Cpu703::new())),
+            ("pdp8", Box::new(crate::cpu::pdp8::Cpu8::new())),
+        ];
+        for s in SYSTEMS {
+            let (_, core) = cores.iter().find(|(name, _)| *name == s.cpu).unwrap_or_else(|| panic!("no core {}", s.cpu));
+            assert_eq!(s.radix, core.addressing().radix, "{}", s.name);
+        }
+    }
+
+    /// A PDP-8 is what its settings put on its bus: the reader and punch
+    /// unless they are left out, the core it names, and a program off a
+    /// BIN tape that the machine then runs.
+    #[test]
+    fn a_pdp8_is_put_together_from_its_settings() {
+        use crate::cpu::StepResult;
+        let dir = std::env::temp_dir().join(format!("emu-registry-pdp8-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tape = dir.join("prog.bin");
+        // 0200: CLA; TAD 0206; TLS; RFC; HLT; 0; '8'
+        let program = [0o7200, 0o1206, 0o6046, 0o6014, 0o7402, 0, 0o0270];
+        std::fs::write(&tape, crate::dev::pdp8::punch_bin(0o200, &program)).unwrap();
+        let desc = find("pdp8").unwrap();
+        let build = |sets: &[(&str, &str)]| {
+            let mut config = desc.defaults();
+            config.set("tape", tape.to_str().unwrap()).unwrap();
+            for (name, text) in sets {
+                config.set(name, text).unwrap();
+            }
+            let (_tx, rx) = std::sync::mpsc::channel();
+            (desc.factory)(&config, ConsoleEndpoint::new(rx, Box::new(Vec::new())))
+        };
+        let mut m = build(&[("memory", "4k"), ("fast-io", "on")]).unwrap();
+        assert_eq!(m.cpu.pc(), 0o200);
+        assert_eq!(m.bus.peek8(0o200 * 2 + 1), Some(0o200), "the tape is in core: 7200's low byte");
+        assert_eq!(m.bus.peek8(0o10000 * 2), None, "4K is one field");
+        let mut steps = 0;
+        while m.cpu.step(&mut *m.bus) != StepResult::Halted {
+            steps += 1;
+            assert!(steps < 100);
+        }
+        // the reader answered its IOT: with the pair left out, nothing does
+        assert!(m.bus.load_tape(0, vec![1]).is_ok());
+        let mut bare = build(&[("pc8e", "off")]).unwrap();
+        assert!(bare.bus.load_tape(0, vec![1]).is_err());
+        let err = build(&[("pc8e", "off"), ("reader", tape.to_str().unwrap())]).err().unwrap().to_string();
+        assert!(err.contains("no reader"), "{err}");
+        // a tape that is not one is refused by name
+        std::fs::write(&tape, [0u8; 64]).unwrap();
+        assert!(build(&[]).err().unwrap().to_string().contains("nothing but leader"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
