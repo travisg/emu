@@ -24,6 +24,8 @@ set -euo pipefail
 #
 # Needs disks/pdp8-os8.rk05 (tools/fetch-roms.py), so it is not run in CI.
 #
+# PDP8_OS8_PANEL=1 runs it all with the front panel attached.
+#
 # Controls, each of which must FAIL:
 #   PDP8_OS8_CONTROL=answer    expect 6*7 to be 43
 #   PDP8_OS8_CONTROL=readonly  the pack cannot be written, so the save is
@@ -59,8 +61,16 @@ case "$CONTROL" in
     *) echo "error: unknown PDP8_OS8_CONTROL=$CONTROL" >&2; exit 1 ;;
 esac
 
+# PDP8_OS8_PANEL=1 runs the same sessions on the panel machine, the window
+# on SDL's dummy driver: every memory cycle through the lamps' tap.
+PANEL=""
+if [[ -n "${PDP8_OS8_PANEL:-}" ]]; then
+    PANEL="panel = on"
+    export SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software
+fi
+
 settings() {
-    printf 'machine pdp8\nrk0 = %s\nfast-io = on\nrun\ntimeout 30\n' "$WORK/pack.rk05"
+    printf 'machine pdp8\nrk0 = %s\nfast-io = on\n%s\nrun\ntimeout 30\n' "$WORK/pack.rk05" "$PANEL"
 }
 
 # The first boot: the system device's directory, then a program written,
@@ -165,6 +175,7 @@ wait out (ASAVE.DA) >
 key \\r
 wait out (ADVENT.TX) >
 key \\r
+timeout 300
 wait out Would you like instructions?
 wait out >
 key NO\\r

@@ -35,6 +35,7 @@ pub(crate) mod lamps;
 pub mod panel680;
 pub mod panel703;
 pub mod panel8800;
+pub mod panel8e;
 pub mod paper;
 pub mod paper_view;
 #[cfg(not(target_arch = "wasm32"))]
@@ -563,6 +564,109 @@ impl RunLamp for AltairPanel {
     fn set_halted(&self, halted: bool) {
         self.0.halted.store(halted, Ordering::Relaxed);
     }
+}
+
+/// The rows of a [`Pdp8Panel`]: the memory address with its three bits of
+/// field above it, and the six registers the 8/E's selector knob shows in
+/// the one row of twelve lamps under it.
+pub const PDP8_MA: usize = 0;
+pub const PDP8_STATE: usize = 1;
+pub const PDP8_STATUS: usize = 2;
+pub const PDP8_AC: usize = 3;
+pub const PDP8_MD: usize = 4;
+pub const PDP8_MQ: usize = 5;
+pub const PDP8_BUS: usize = 6;
+const PDP8_ROWS: usize = 7;
+
+/// The PDP-8/E front panel's lamps and switches, shared as the Altair's
+/// are: the core charges each lamp for every memory cycle its line was
+/// high, in batches, and the frontend diffs the accumulators a frame at a
+/// time. A row is sixteen indicators numbered as the Altair's are, from
+/// the left: indicator i is the bit of weight 2^(15-i), so the address row
+/// uses the last fifteen and the others the last twelve.
+#[derive(Clone, Default)]
+pub struct Pdp8Panel(Arc<Pdp8PanelInner>);
+
+#[derive(Default)]
+struct Pdp8PanelInner {
+    on: [[AtomicU64; 16]; PDP8_ROWS],
+    cycles: AtomicU64,
+    /// What each row shows with the machine halted.
+    stopped: [AtomicU16; PDP8_ROWS],
+    /// The switch register, bit n the toggle of weight 2^n.
+    switches: AtomicU16,
+    halted: AtomicBool,
+}
+
+impl Pdp8Panel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    // -- the CPU-thread side, called by the core ---------------------------
+
+    /// Add a batch of per-lamp cycle counts and the cycles they were
+    /// counted over.
+    pub fn flush(&self, counts: &[[u32; 16]; PDP8_ROWS], cycles: u32) {
+        for (row, counts) in counts.iter().enumerate() {
+            for (i, &n) in counts.iter().enumerate() {
+                if n != 0 {
+                    self.0.on[row][i].fetch_add(n as u64, Ordering::Relaxed);
+                }
+            }
+        }
+        self.0.cycles.fetch_add(cycles as u64, Ordering::Relaxed);
+    }
+
+    pub fn set_stopped(&self, row: usize, value: u16) {
+        self.0.stopped[row].store(value, Ordering::Relaxed);
+    }
+
+    /// The switch register.
+    pub fn switches(&self) -> u16 {
+        self.0.switches.load(Ordering::Relaxed)
+    }
+
+    pub fn set_switches(&self, value: u16) {
+        self.0.switches.store(value & 0o7777, Ordering::Relaxed);
+    }
+
+    // -- the frontend side -------------------------------------------------
+
+    /// Flip the switch register's toggle of weight 2^n.
+    pub fn toggle_switch(&self, n: u8) {
+        self.0.switches.fetch_xor(1 << (n % 12), Ordering::Relaxed);
+    }
+
+    pub fn snapshot(&self, row: usize) -> LampSnapshot {
+        let mut s = LampSnapshot { bits: [0; 16], cycles: self.0.cycles.load(Ordering::Relaxed) };
+        for (i, counter) in self.0.on[row].iter().enumerate() {
+            s.bits[i] = counter.load(Ordering::Relaxed);
+        }
+        s
+    }
+
+    pub fn stopped(&self, row: usize) -> u16 {
+        self.0.stopped[row].load(Ordering::Relaxed)
+    }
+
+    /// Halted: the RUN lamp is out, and the keys that act only on a halted
+    /// machine act.
+    pub fn halted(&self) -> bool {
+        self.0.halted.load(Ordering::Relaxed)
+    }
+}
+
+impl RunLamp for Pdp8Panel {
+    fn set_halted(&self, halted: bool) {
+        self.0.halted.store(halted, Ordering::Relaxed);
+    }
+}
+
+/// The PDP-8/E panel window's share of [`Display::Pdp8`].
+pub struct Pdp8PanelDisplay {
+    pub panel: Pdp8Panel,
+    pub control: PanelControl,
 }
 
 /// Units in the 74601 disc rack. `dev/disc74601.rs` pins its `DISC_UNITS`
@@ -1104,6 +1208,12 @@ pub enum PanelCommand {
     /// toggles select whenever the 6800 has given up the bus, so the core
     /// looks again.
     Switches,
+    /// The PDP-8/E's ADDR LOAD: the switch register into the program
+    /// counter. Only on a halted machine.
+    AddrLoad,
+    /// EXTD ADDR LOAD: switch register bits 6-8 into the instruction
+    /// field and 9-11 into the data field.
+    ExtdAddrLoad,
 }
 
 /// What a machine hands the frontend when it has something to show. Built
@@ -1143,6 +1253,8 @@ pub enum Display {
     Altair8800 { title: &'static str, panel: Option<AltairPanelDisplay>, vt100: Option<vt100::Screen> },
     /// The Altair 680b's, the same way.
     Altair680 { title: &'static str, panel: Option<AltairPanelDisplay>, vt100: Option<vt100::Screen> },
+    /// The PDP-8/E's front panel.
+    Pdp8 { title: &'static str, panel: Pdp8PanelDisplay },
 }
 
 /// An Altair panel window's share of [`Display::Altair8800`] or

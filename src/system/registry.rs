@@ -461,6 +461,25 @@ fn build_pdp8(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> 
         bus.set_fast_io();
     }
     let mut cpu = crate::cpu::pdp8::Cpu8::new();
+    // The programmer's console in a window: its lamps fed by the core, its
+    // keys on the run loop's channel. A live panel wants real time, as the
+    // others do.
+    let (mut display, mut control, mut run_lamp, mut throttle_hz) = (None, None, None, None);
+    if config.flag("panel") {
+        let state = crate::console::Pdp8Panel::new();
+        cpu.attach_panel(state.clone());
+        let (ctl_tx, ctl_rx) = mpsc::channel();
+        display = Some(Display::Pdp8 {
+            title: "DEC PDP-8/E",
+            panel: crate::console::Pdp8PanelDisplay {
+                panel: state.clone(),
+                control: crate::console::PanelControl(ctl_tx.clone()),
+            },
+        });
+        control = Some(ControlChannel { tx: ctl_tx, rx: ctl_rx });
+        run_lamp = Some(Box::new(state) as Box<dyn crate::console::RunLamp>);
+        throttle_hz = Some(crate::cpu::pdp8::CLOCK_HZ);
+    }
     match boot {
         // The operator read a program in with the binary loader and
         // started it at 0200; the factory stands in for both.
@@ -486,7 +505,7 @@ fn build_pdp8(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> 
             cpu.set_start(0, pdp8::RK_BOOTSTRAP[0].0 as u16);
         }
     }
-    Ok(Machine { cpu: Box::new(cpu), bus: Box::new(bus), display: None, throttle_hz: None, control: None, panel: None })
+    Ok(Machine { cpu: Box::new(cpu), bus: Box::new(bus), display, throttle_hz, control, panel: run_lamp })
 }
 
 /// The host's local time of day, in the 703 clock's tenths of a
@@ -975,6 +994,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                     Pick { name: "28k", help: "28K of core", rom: None },
                 ],
             ),
+            OptionSpec::window("panel", "the programmer's console in a window; starts halted"),
             OptionSpec::device("pc8e", "the PC8-E high-speed paper tape reader and punch, devices 01 and 02"),
             OptionSpec::file("reader", "the paper tape in the high-speed reader", None),
             OptionSpec::device("rk8e", "the RK8-E disk control and its four RK05 drives, device 74"),
@@ -1452,6 +1472,30 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// `pdp8-panel` is the programmer's console: the core's lamps, keys
+    /// that reach the run loop, and a machine that asks for real time.
+    #[test]
+    fn the_pdp8_panel_is_the_cores_lamps_and_the_run_loops_keys() {
+        use crate::console::{PanelCommand, PDP8_MA};
+        let dir = std::env::temp_dir().join(format!("emu-registry-pdp8-panel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tape = dir.join("prog.bin");
+        std::fs::write(&tape, crate::dev::pdp8::punch_bin(0o200, &[0o7402])).unwrap();
+        let m = build("pdp8", CommandLine { sub: "bin-panel", rom: Some(tape), ..Default::default() }).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(m.throttle_hz, Some(crate::cpu::pdp8::CLOCK_HZ));
+        assert!(m.panel.is_some(), "the run loop has a RUN lamp to publish to");
+        let Some(Display::Pdp8 { panel, .. }) = m.display else {
+            panic!("a panel display expected");
+        };
+        assert_eq!(panel.panel.stopped(PDP8_MA), 0o200, "the lamps are on the start address");
+        panel.control.send(PanelCommand::Run).unwrap();
+        let channel = m.control.expect("a panel machine carries the control channel");
+        assert!(matches!(channel.rx.try_recv().unwrap(), Control::Panel(PanelCommand::Run)));
+        // and without the token there is no window
+        assert!(build("pdp8", CommandLine { sub: "bin", rom: None, ..Default::default() }).is_err());
+    }
+
     /// A token the registry refuses says where to go instead.
     #[test]
     fn a_refused_token_points_elsewhere() {
@@ -1460,7 +1504,11 @@ mod tests {
     }
 
     fn build_703(sub: &str) -> io::Result<Machine> {
-        let dir = std::env::temp_dir().join(format!("emu-registry-{sub}-{}", std::process::id()));
+        // a directory to each call: tests that ask for the same tokens run
+        // side by side, and each removes its own when it is done
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("emu-registry-{sub}-{}-{call}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let rom = dir.join("image.bin");
         std::fs::write(&rom, [0x10u8, 0x40]).unwrap(); // JMP 0x40
