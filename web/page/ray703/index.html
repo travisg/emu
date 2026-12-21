@@ -35,6 +35,14 @@
         <div id="teletypes" role="tablist" aria-label="Teletypes" hidden></div>
         <canvas id="paper" tabindex="0" aria-label="The console teletype's paper"></canvas>
     </div>
+    <details class="console">
+        <summary>Console</summary>
+        <pre id="console-log" aria-live="polite" aria-label="The console's replies"></pre>
+        <form id="console-form">
+            <label for="console-line">emu&gt;</label>
+            <input id="console-line" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="A console command">
+        </form>
+    </details>
 </main>
 
 <section class="help">
@@ -46,6 +54,7 @@
         <li>Under REX, <code>HELP</code> lists the commands, <code>DIR 0:</code> the programs on the disc, and <code>RUN BASIC</code> starts Tiny BASIC.</li>
         <li>REX also serves three more teletypes on the 703's multiplexer, each behind a tab over the paper. A terminal has no shell until someone uses it: pick its tab and press Return, and it prints a banner and a prompt. A tab that has printed while another was on show is marked with a dot. Tiny BASIC uses only the console.</li>
         <li>On the panel, HALT and SINGLE COMMAND stop and step the machine. The lamps are switches too: click one to key in that bit. The knob picks the register in the lower row: click it, or with the panel focused press the left and right arrows. Keys 1 to 4 flip the SENSE switches.</li>
+        <li>The <b>Console</b> under it takes the emulator's own commands, on the machine as it stands: <code>status</code>, <code>regs</code>, <code>mem 0 10</code>, <code>dis 0 8</code>, <code>break 40</code>, <code>halt</code>, <code>step</code>, <code>run</code>. <code>help</code> lists them, and the up arrow brings back the last.</li>
     </ul>
 </section>
 

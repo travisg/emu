@@ -18,7 +18,10 @@
 //! and the connection threads; [`protocol`] is the wire format; and
 //! [`session`] is the interpreter between them, a command line in and its
 //! reply out, which a config file's commands run through as well, with no
-//! socket (`--do`, and the lines after a config file's settings).
+//! socket (`--do`, and the lines after a config file's settings), and the
+//! terminal's own console behind Ctrl-] (`crate::console::terminal`).
+//! [`direct`] is the same interpreter for a host with no threads, a web
+//! page, which does a command at once on the machine it holds.
 //!
 //! # The protocol
 //!
@@ -97,6 +100,7 @@
 //! `run`. One client at a time: a later connection takes the events and
 //! output away from an earlier one.
 
+pub mod direct;
 pub mod protocol;
 // a Unix socket: not in a wasm build
 #[cfg(not(target_arch = "wasm32"))]

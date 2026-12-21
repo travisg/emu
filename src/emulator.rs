@@ -42,6 +42,9 @@ pub enum Control {
     Drive { drive: usize, image: Option<DiskImage> },
     /// The tape window: a tape threaded or the punch torn off.
     Tape(crate::console::TapeCommand),
+    /// Someone is at a console that can start a halted machine: from here
+    /// a halt waits for them, and the history is kept.
+    Attended,
     /// Nothing is left that could start a halted machine: the startup
     /// commands are done and there is neither a front panel nor a debug
     /// port. From here a halt ends the run, as on a machine that never had
@@ -165,6 +168,13 @@ pub struct Emulator {
     stop_policy: StopPolicy,
     /// Left halted with nothing to start it again (`Control::Unattended`).
     unattended_halt: bool,
+    /// A control channel nobody is on yet, and the flag its far end raises
+    /// when somebody is: the terminal's console, which costs a run one
+    /// look at the flag per instruction until it is first opened, where
+    /// listening on the channel would cost it a receive.
+    dormant: Option<(Receiver<Control>, Arc<AtomicBool>)>,
+    /// Whether the PCs stepped through are kept for `history`.
+    record_history: bool,
     /// The panel's shared lamp state, when the machine has one. The run
     /// loop is the only place that knows whether the machine is halted
     /// (HLT and bad opcodes halt to the panel too, not just the switch),
@@ -222,6 +232,8 @@ impl Emulator {
             control: None,
             stop_policy: StopPolicy::Exit,
             unattended_halt: false,
+            dormant: None,
+            record_history: false,
             panel: None,
             run_state: RunState::Running,
             sink: None,
@@ -278,8 +290,21 @@ impl Emulator {
         Ok(())
     }
 
+    /// The sink the machine reports into, and with one the history is
+    /// kept; `set_history` says otherwise.
     pub fn set_debug_sink(&mut self, sink: Option<DebugSink>) {
+        self.record_history = sink.is_some();
         self.sink = sink;
+    }
+
+    /// Whether to keep the history, which costs a flat-out run about 6%.
+    pub fn set_history(&mut self, on: bool) {
+        self.record_history = on;
+    }
+
+    /// A control channel to start listening on once `wake` is raised.
+    pub fn set_dormant_control(&mut self, control: Receiver<Control>, wake: Arc<AtomicBool>) {
+        self.dormant = Some((control, wake));
     }
 
     /// Wire in the panel's lamp state so run-state changes reach its HALT
@@ -390,6 +415,10 @@ impl Emulator {
                     }
                 }
                 Some(Control::Tape(cmd)) => self.handle_tape(cmd),
+                Some(Control::Attended) => {
+                    self.stop_policy = StopPolicy::Halt;
+                    self.record_history = true;
+                }
                 Some(Control::Unattended) => {
                     self.stop_policy = StopPolicy::Exit;
                     if self.waiting() {
@@ -498,11 +527,20 @@ impl Emulator {
         }
     }
 
-    /// Service one debugger request and send its reply. Memory goes
-    /// through the bus's peek, never its read: nothing the debugger looks
-    /// at may change what the guest sees.
+    /// Service one debugger request and send its reply.
     fn handle_debug(&mut self, req: DebugRequest) {
-        let reply = match req.op {
+        let reply = self.debug(req.op);
+        // a client that hung up before its reply arrived is not an error
+        let _ = req.reply.send(reply);
+    }
+
+    /// Do what one debugger request asks, on the thread that owns the
+    /// machine: the run loop between instructions, or a host that calls in
+    /// between slices (`run_cycles`). Memory goes through the bus's peek,
+    /// never its read: nothing the debugger looks at may change what the
+    /// guest sees.
+    pub fn debug(&mut self, op: DebugOp) -> DebugReply {
+        match op {
             DebugOp::Status => self.status(),
             DebugOp::Halt => {
                 self.halt();
@@ -628,19 +666,14 @@ impl Emulator {
             DebugOp::ChangeDisk { drive, path } => {
                 let image = match path.map(DiskImage::open).transpose() {
                     Ok(image) => image,
-                    Err(e) => {
-                        let _ = req.reply.send(DebugReply::Err(e));
-                        return;
-                    }
+                    Err(e) => return DebugReply::Err(e),
                 };
                 match self.bus.change_disk(drive, image) {
                     Ok(()) => DebugReply::Ok,
                     Err(e) => DebugReply::Err(e),
                 }
             }
-        };
-        // a client that hung up before its reply arrived is not an error
-        let _ = req.reply.send(reply);
+        }
     }
 
     fn status(&self) -> DebugReply {
@@ -755,6 +788,12 @@ impl Emulator {
                 return Some(ExitReason::Shutdown);
             }
 
+            if let Some((_, wake)) = &self.dormant {
+                if wake.load(Ordering::Relaxed) {
+                    self.control = self.dormant.take().map(|(control, _)| control);
+                }
+            }
+
             if self.control.is_some() {
                 // every sender is gone: the frontend's shutdown store is in flight
                 if self.pump_commands(block).is_err() {
@@ -797,7 +836,7 @@ impl Emulator {
                 let _ = self.cpu.trace_line(t);
             }
 
-            if self.sink.is_some() {
+            if self.record_history {
                 self.history[self.history_count as usize & (HISTORY_LEN - 1)] = self.cpu.pc();
                 self.history_count += 1;
             }
@@ -1160,6 +1199,42 @@ mod tests {
     }
 
     // -- the debugger's side of the run loop ----------------------------------
+
+    /// A dormant channel is not listened to until its flag goes up; then
+    /// what is on it is taken, and `Attended` makes a halt wait.
+    #[test]
+    fn a_dormant_channel_wakes_on_its_flag() {
+        let cpu = ScriptedCpu {
+            steps: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            resets: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            commands: Arc::new(std::sync::Mutex::new(Vec::new())),
+            results: vec![StepResult::Ok; 4].into_iter().chain([StepResult::Halted]).collect(),
+            v: 0,
+        };
+        let steps = Arc::clone(&cpu.steps);
+        let mut emu = Emulator::new(Box::new(cpu), Box::new(PeekBus::new()), Arc::new(AtomicBool::new(false)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let wake = Arc::new(AtomicBool::new(false));
+        emu.set_dormant_control(rx, Arc::clone(&wake));
+        // asleep, the channel's halt is not seen: two cycles run
+        tx.send(Control::Attended).unwrap();
+        let status = debug(&tx, DebugOp::Halt);
+        assert_eq!(emu.run_cycles(2), None);
+        assert_eq!(steps.load(Ordering::SeqCst), 2);
+        assert!(status.try_recv().is_err());
+        // awake, it is: halted where it stood, with the reply sent
+        wake.store(true, Ordering::SeqCst);
+        assert_eq!(emu.run_cycles(2), None);
+        assert_eq!(steps.load(Ordering::SeqCst), 2);
+        assert!(matches!(status.try_recv(), Ok(DebugReply::Status { halted: true, .. })));
+        // and attended, the HLT three steps on halts rather than ending the run
+        let _ = debug(&tx, DebugOp::Run);
+        assert_eq!(emu.run_cycles(10), None);
+        assert_eq!(steps.load(Ordering::SeqCst), 5);
+        let status = debug(&tx, DebugOp::Status);
+        assert_eq!(emu.run_cycles(1), None);
+        assert!(matches!(status.try_recv(), Ok(DebugReply::Status { halted: true, reason: Some(StopReason::Hlt), .. })));
+    }
 
     /// Told that nothing is left to start it, a halted machine ends the
     /// run, and a running one runs on and ends it at its next halt.

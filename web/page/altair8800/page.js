@@ -13,6 +13,11 @@ const machine = new Machine({
     paper: document.getElementById('paper'),
     tabs: document.getElementById('teletypes'),
     status: document.getElementById('status'),
+    console: {
+        form: document.getElementById('console-form'),
+        line: document.getElementById('console-line'),
+        log: document.getElementById('console-log'),
+    },
     halted: 'Stopped. Press RUN on the panel.',
 });
 let tape = null;

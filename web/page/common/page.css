@@ -114,3 +114,44 @@ canvas:focus { outline: 2px solid var(--accent); outline-offset: 3px; }
     content: " \2022";
     color: var(--accent);
 }
+
+/* the emulator's own console, under the terminal */
+.console {
+    width: 100%;
+    max-width: 880px;
+    border-top: 1px solid var(--line);
+    padding-top: 8px;
+}
+
+.console summary { cursor: pointer; color: var(--dim); }
+.console[open] summary { color: var(--fg); }
+
+#console-log {
+    margin: 8px 0 6px;
+    padding: 8px 10px;
+    min-height: 3em;
+    max-height: 16em;
+    overflow: auto;
+    background: #141516;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#console-form { display: flex; align-items: center; gap: 8px; }
+#console-form label { color: var(--dim); font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+#console-line {
+    flex: 1;
+    min-width: 0;
+    font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--fg);
+    background: #2a2c2e;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 5px 8px;
+}
+
+#console-line:focus { outline: 2px solid var(--accent); outline-offset: 1px; }

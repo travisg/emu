@@ -6,7 +6,9 @@
 // the console's paper or screen rendered every frame, and the verdicts
 // read off the pixels as well as the terminals' output.
 //
-// The 703: Tiny BASIC from a core image, then REX off its platter, a key
+// The 703: Tiny BASIC from a core image, with the console's commands
+// (`command`) reading it, typing at it, halting and running it; then REX
+// off its platter, a key
 // at the multiplexer's first teletype bringing it a shell on its own
 // paper, then the module's own limits -- an empty core refused, the
 // platen's stops, and the kept output bounded for a page that never
@@ -76,6 +78,13 @@ async function machine(image, boot, what) {
     // the console, drawn as a page shows it
     if (e.terminal_kind(0) === 1) m.paper = m.paperOf(0);
     else m.screen = new Uint8Array(e.memory.buffer, e.screen_render(0, 0, 1) >>> 0, screenBytes).slice();
+    // one of the console's command lines, and its reply
+    m.command = line => {
+        const text = Buffer.from(line, 'latin1');
+        new Uint8Array(e.memory.buffer, e.staging(text.length) >>> 0, text.length).set(text);
+        const n = e.command();
+        return Buffer.from(new Uint8Array(e.memory.buffer, e.command_ptr() >>> 0, n)).toString('latin1');
+    };
     m.click = ([x, y]) => e.panel_click(x, y, 0);
     m.pixel = ([x, y]) => Array.from(m.panel.subarray((y * pw + x) * 4, (y * pw + x) * 4 + 3));
     // the guest's lines end CR LF
@@ -133,6 +142,10 @@ basic.frames(2);
 check(basic.e.paper_render(0, 0) === 0 && [1, 2, 3].every(n => basic.e.paper_unseen(n) === 0),
     'power-on: no paper has anything new to draw');
 check(lensLit(basic.pixel(HALT)), 'power-on: the HALT lens is lit');
+check(/^ok state=halted pc=0000 insns=0\n$/.test(basic.command('status')), 'the console says it is halted at 0');
+check(/^ok [0-9a-f]{4} [0-9a-f]{4}\n$/.test(basic.command('memw 0 2')), 'and reads its core');
+check(basic.command('frobnicate') === "err unknown command 'frobnicate'; try help\n", 'and refuses what is no command');
+check(basic.command('wait quiet').startsWith('err a wait needs the machine to run on'), 'and a wait, which the page does itself');
 check(ink(basic.paper) === 0, 'power-on: blank paper');
 if (control !== 'no-run') basic.click(RUN);
 basic.quiet();
@@ -140,6 +153,18 @@ check(basic.text().includes('TINY BASIC'), 'BASIC prints its banner');
 check(!lensLit(basic.pixel(HALT)), 'running: the HALT lens is out');
 check(ink(basic.paper) > 500, `the banner is on the paper (${ink(basic.paper)} pixels of ink)`);
 check(basic.e.paper_can_roll(0, 1) === 0 && basic.e.paper_wheel(0, 1) === 0, 'a short page has nowhere to roll');
+// the console types at the guest, halts it and runs it, the panel following
+check(basic.command('key PRINT 6*7\\r') === 'ok\n', 'the console types a line');
+basic.quiet();
+check(basic.text().includes('PRINT 6*7\n42\n'), 'which BASIC runs');
+check(basic.command('halt').startsWith('ok state=halted'), 'the console halts it');
+basic.frames(2);
+check(basic.e.halted() === 1 && lensLit(basic.pixel(HALT)), 'and the HALT lens lights');
+check(/^# [0-9a-f]{4}  [0-9a-f]{4} /.test(basic.command('dis 0')) && basic.command('history 4').split('\n').length === 6,
+    'it disassembles, and keeps the history');
+check(basic.command('run') === 'ok\n', 'the console runs it');
+basic.frames(2);
+check(basic.e.halted() === 0 && !lensLit(basic.pixel(HALT)), 'and the lens goes out');
 for (const l of ['10 FOR I=1 TO 30\r', '20 PRINT I*I\r', '30 NEXT I\r', 'RUN\r']) basic.type(l);
 check(/RUN\n1\n4\n9\n16\n25\n/.test(basic.text()) && basic.text().includes('\n900\n'), 'the program prints the squares');
 {

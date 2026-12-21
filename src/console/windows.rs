@@ -102,6 +102,9 @@ pub struct WindowsFrontend {
     beeper: Option<Beeper>,
     /// The console has a window, so the terminal is not the console.
     console_window: bool,
+    /// The emulator's own console, for the terminal: with the guest's
+    /// console in a window it is still there behind Ctrl-].
+    emu_console: Option<crate::console::terminal::Console>,
 }
 
 impl WindowsFrontend {
@@ -142,7 +145,17 @@ impl WindowsFrontend {
             // panel alone keeps it off
             video.text_input().start();
         }
-        Ok(WindowsFrontend { tx, sdl, panel, ttys, tape, vt100: vt100.map(|w| (w, 0)), beeper, console_window })
+        Ok(WindowsFrontend {
+            tx,
+            sdl,
+            panel,
+            ttys,
+            tape,
+            vt100: vt100.map(|w| (w, 0)),
+            beeper,
+            console_window,
+            emu_console: None,
+        })
     }
 
     fn event_loop(&mut self, shutdown: &Arc<AtomicBool>) {
@@ -268,6 +281,10 @@ impl WindowsFrontend {
 }
 
 impl ConsoleFrontend for WindowsFrontend {
+    fn set_console(&mut self, console: crate::console::terminal::Console) {
+        self.emu_console = Some(console);
+    }
+
     fn run(&mut self, shutdown: Arc<AtomicBool>) {
         // The terminal runs on its own thread either way: feeding the
         // keystroke channel when it is the console, or in idle mode --
@@ -279,6 +296,9 @@ impl ConsoleFrontend for WindowsFrontend {
         } else {
             TerminalFrontend::new(self.tx.clone())
         };
+        if let Some(console) = self.emu_console.take() {
+            terminal.set_console(console);
+        }
         let pump_shutdown = Arc::clone(&shutdown);
         let pump = std::thread::spawn(move || {
             terminal.run(pump_shutdown);

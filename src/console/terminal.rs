@@ -7,11 +7,141 @@
  * https://opensource.org/licenses/MIT
  */
 //! Raw-terminal console frontend.
+//!
+//! The terminal is the guest's console, and behind Ctrl-] it is the
+//! emulator's own: a prompt that takes the debug port's commands
+//! (`crate::debug`) through a [`Session`] of its own, with no socket. A
+//! line is edited with Backspace and Ctrl-U and the up and down arrows
+//! recall earlier ones; Return on an empty line, Ctrl-] or Ctrl-C goes
+//! back to the guest, which has been running all the while unless a
+//! command halted it. Only a real terminal has it -- a pipe's bytes all go
+//! to the guest, Ctrl-] included -- and until it is first opened it costs
+//! the machine nothing but a flag ([`Console::wake`]).
 
 use super::ConsoleFrontend;
+use crate::debug::session::{DebugServer, Next, Session};
+use crate::emulator::Control;
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
+
+/// The key that opens the console: Ctrl-], telnet's escape.
+pub const CONSOLE_KEY: u8 = 0x1d;
+const PROMPT: &str = "emu> ";
+
+/// What the terminal needs to be the emulator's console: the port's side
+/// of the machine, and the flag that tells the run loop somebody is on
+/// its control channel now.
+#[derive(Clone)]
+pub struct Console {
+    pub server: DebugServer,
+    pub wake: Arc<AtomicBool>,
+}
+
+/// What a key did to the line being typed at the prompt.
+#[derive(Debug, PartialEq, Eq)]
+enum Typed {
+    /// Nothing the caller acts on; `echo` is what to print.
+    Edit,
+    /// Return: the line, which may be empty.
+    Line(String),
+    /// Ctrl-] or Ctrl-C: back to the guest.
+    Leave,
+}
+
+/// The prompt's line editor: the line so far, the lines before it, and
+/// where an escape sequence has got to. Pure, so it is testable: a key in,
+/// what to print and what it came to out.
+#[derive(Default)]
+struct Editor {
+    line: String,
+    history: Vec<String>,
+    /// Which line of the history is recalled, counted back from the newest;
+    /// 0 is the line being typed.
+    recalled: usize,
+    /// 0, or how far into `ESC [ x` the keys are.
+    escape: u8,
+}
+
+impl Editor {
+    /// The text that rubs the line out on the screen.
+    fn erase(&self) -> String {
+        "\x08 \x08".repeat(self.line.chars().count())
+    }
+
+    /// Put the history's `n`th line back from the newest on the prompt.
+    fn recall(&mut self, n: usize, echo: &mut String) {
+        if n > self.history.len() {
+            return;
+        }
+        echo.push_str(&self.erase());
+        self.recalled = n;
+        self.line = if n == 0 { String::new() } else { self.history[self.history.len() - n].clone() };
+        echo.push_str(&self.line);
+    }
+
+    fn key(&mut self, key: u8, echo: &mut String) -> Typed {
+        match (self.escape, key) {
+            (1, b'[') => self.escape = 2,
+            (2, b'A') => {
+                self.escape = 0;
+                self.recall(self.recalled + 1, echo);
+            }
+            (2, b'B') => {
+                self.escape = 0;
+                self.recall(self.recalled.saturating_sub(1), echo);
+            }
+            (1 | 2, _) => self.escape = 0,
+            (_, 0x1b) => self.escape = 1,
+            (_, b'\r' | b'\n') => {
+                echo.push_str("\r\n");
+                let line = std::mem::take(&mut self.line);
+                self.recalled = 0;
+                if !line.trim().is_empty() && self.history.last() != Some(&line) {
+                    self.history.push(line.clone());
+                }
+                return Typed::Line(line);
+            }
+            (_, CONSOLE_KEY | 0x03) => {
+                echo.push_str(&self.erase());
+                self.line.clear();
+                self.recalled = 0;
+                return Typed::Leave;
+            }
+            (_, 0x7f | 0x08) => {
+                if self.line.pop().is_some() {
+                    echo.push_str("\x08 \x08");
+                }
+            }
+            (_, 0x15) => {
+                echo.push_str(&self.erase());
+                self.line.clear();
+            }
+            (_, 0x20..=0x7e) => {
+                self.line.push(key as char);
+                echo.push(key as char);
+            }
+            _ => {}
+        }
+        Typed::Edit
+    }
+}
+
+/// The console once it has been opened.
+struct Open {
+    session: Session,
+    editor: Editor,
+    /// At the prompt, as opposed to passing keys to the guest.
+    active: bool,
+}
+
+/// Print on a terminal in raw mode.
+fn say(text: &str) {
+    let mut out = std::io::stdout();
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.flush();
+}
 
 /// Saves the terminal settings and restores them on drop.
 struct RawMode {
@@ -70,12 +200,66 @@ pub struct TerminalFrontend {
     /// `None` is the idle mode: when the 703's teletype lives in its own
     /// window, the terminal stays only as an exit path.
     tx: Option<Sender<u8>>,
-    _raw: Option<RawMode>,
+    raw: Option<RawMode>,
+    console: Option<Console>,
+    open: Option<Open>,
 }
 
 impl TerminalFrontend {
     pub fn new(tx: Sender<u8>) -> Self {
-        TerminalFrontend { tx: Some(tx), _raw: RawMode::enable() }
+        TerminalFrontend { tx: Some(tx), raw: RawMode::enable(), console: None, open: None }
+    }
+
+    /// Ctrl-] was pressed: tell the run loop somebody is here, and show the
+    /// prompt.
+    fn open_console(&mut self) {
+        let Some(console) = &self.console else {
+            return;
+        };
+        console.wake.store(true, Ordering::SeqCst);
+        let _ = console.server.control.send(Control::Attended);
+        let open = self.open.get_or_insert_with(|| Open {
+            session: Session::new(console.server.clone()),
+            editor: Editor::default(),
+            active: false,
+        });
+        open.active = true;
+        say(&format!("\r\n[emu console: Return goes back to the machine, help lists the commands]\r\n{PROMPT}"));
+    }
+
+    /// A key at the prompt.
+    fn console_key(&mut self, key: u8) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let mut echo = String::new();
+        let typed = open.editor.key(key, &mut echo);
+        say(&echo);
+        let line = match typed {
+            Typed::Edit => return,
+            Typed::Leave => String::new(),
+            Typed::Line(line) => line,
+        };
+        if line.trim().is_empty() {
+            open.active = false;
+            say("\r\n[back to the machine]\r\n");
+            return;
+        }
+        // a reply as a person reads it: the listing, the answer, the refusal
+        let next = open.session.execute(&line, &mut |reply: String| {
+            if let Some(text) = reply.strip_prefix("# ").or_else(|| reply.strip_prefix("ok ")) {
+                say(&format!("{text}\r\n"));
+            } else if let Some(why) = reply.strip_prefix("err ") {
+                say(&format!("? {why}\r\n"));
+            }
+        });
+        if next == Next::Quit {
+            open.active = false;
+            say("[back to the machine]\r\n");
+        } else if !self.console.as_ref().is_some_and(|c| c.server.shutdown.load(Ordering::SeqCst)) {
+            // not after a kill, which is on its way out
+            say(PROMPT);
+        }
     }
 
     /// The exit-path-only terminal: raw mode is still engaged -- typed
@@ -83,11 +267,19 @@ impl TerminalFrontend {
     /// the window is the teletype now -- but every byte except Ctrl-D/EOF
     /// is discarded rather than forwarded.
     pub fn new_idle() -> Self {
-        TerminalFrontend { tx: None, _raw: RawMode::enable() }
+        TerminalFrontend { tx: None, raw: RawMode::enable(), console: None, open: None }
     }
 }
 
 impl ConsoleFrontend for TerminalFrontend {
+    /// Only a terminal that could be put in raw mode is a console: a
+    /// pipe's Ctrl-] is the guest's.
+    fn set_console(&mut self, console: Console) {
+        if self.raw.is_some() {
+            self.console = Some(console);
+        }
+    }
+
     fn run(&mut self, shutdown: Arc<AtomicBool>) {
         loop {
             if shutdown.load(Ordering::SeqCst) {
@@ -121,6 +313,15 @@ impl ConsoleFrontend for TerminalFrontend {
                 return;
             }
 
+            if self.open.as_ref().is_some_and(|o| o.active) {
+                self.console_key(buf[0]);
+                continue;
+            }
+            if buf[0] == CONSOLE_KEY && self.console.is_some() {
+                self.open_console();
+                continue;
+            }
+
             if let Some(tx) = &self.tx {
                 if tx.send(buf[0]).is_err() {
                     // cpu thread is gone
@@ -128,6 +329,70 @@ impl ConsoleFrontend for TerminalFrontend {
                     return;
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Type `keys` at an editor; what was echoed, and what the last key
+    /// came to.
+    fn type_at(editor: &mut Editor, keys: &[u8]) -> (String, Typed) {
+        let mut echo = String::new();
+        let mut last = Typed::Edit;
+        for &k in keys {
+            last = editor.key(k, &mut echo);
+        }
+        (echo, last)
+    }
+
+    #[test]
+    fn a_line_is_typed_rubbed_out_and_entered() {
+        let mut e = Editor::default();
+        let (echo, last) = type_at(&mut e, b"regx\x7fs\r");
+        assert_eq!(echo, "regx\x08 \x08s\r\n");
+        assert_eq!(last, Typed::Line("regs".into()));
+        // Ctrl-U takes the whole line back
+        let (echo, last) = type_at(&mut e, b"ab\x15c\r");
+        assert_eq!(echo, "ab\x08 \x08\x08 \x08c\r\n");
+        assert_eq!(last, Typed::Line("c".into()));
+        // an empty Return is an empty line, and a rubout on nothing is nothing
+        assert_eq!(type_at(&mut e, b"\x7f\r"), ("\r\n".into(), Typed::Line(String::new())));
+        // control characters the editor has no use for are dropped
+        assert_eq!(type_at(&mut e, b"\x01\x02"), (String::new(), Typed::Edit));
+    }
+
+    #[test]
+    fn the_arrows_recall_earlier_lines() {
+        let mut e = Editor::default();
+        type_at(&mut e, b"status\r");
+        type_at(&mut e, b"regs\r");
+        type_at(&mut e, b"regs\r"); // the same again is kept once
+        assert_eq!(e.history, ["status", "regs"]);
+        let (echo, _) = type_at(&mut e, b"\x1b[A");
+        assert_eq!(echo, "regs");
+        let (echo, _) = type_at(&mut e, b"\x1b[A");
+        assert_eq!(echo, "\x08 \x08".repeat(4) + "status");
+        // past the oldest stays there; down comes back to the newest, then to nothing
+        assert_eq!(type_at(&mut e, b"\x1b[A").0, "");
+        assert_eq!(type_at(&mut e, b"\x1b[B").0, "\x08 \x08".repeat(6) + "regs");
+        assert_eq!(type_at(&mut e, b"\x1b[B").0, "\x08 \x08".repeat(4));
+        assert_eq!(e.line, "");
+        // a recalled line can be edited and entered, and other escapes are dropped
+        let (_, last) = type_at(&mut e, b"\x1b[A\x1b[C\x1bO 1\r");
+        assert_eq!(last, Typed::Line("regs 1".into()));
+    }
+
+    #[test]
+    fn the_console_key_and_ctrl_c_leave_with_the_line_dropped() {
+        for key in [CONSOLE_KEY, 0x03] {
+            let mut e = Editor::default();
+            let (echo, last) = type_at(&mut e, &[b'h', b'a', key]);
+            assert_eq!(echo, "ha\x08 \x08\x08 \x08");
+            assert_eq!(last, Typed::Leave);
+            assert_eq!(e.line, "");
         }
     }
 }

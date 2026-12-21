@@ -5,8 +5,9 @@
 // machine in a fresh instance, running it a sixtieth of a second at a
 // time, the panel's pixels and clicks, and the terminals -- a teletype's
 // paper or a VT100's screen, one on show, with tabs when the machine has
-// more than one, keys and the wheel going to the one shown. The interface
-// is web/src/lib.rs's module doc.
+// more than one, keys and the wheel going to the one shown -- and the
+// console, a line of the emulator's own commands and what they answer.
+// The interface is web/src/lib.rs's module doc.
 
 const FRAME_MS = 1000 / 60;
 // a hidden tab or a stall runs no faster than this to catch up
@@ -14,6 +15,8 @@ const MAX_FRAMES_PER_TICK = 6;
 // a mouse wheel's notch in pixels: a trackpad's run of small deltas adds
 // up to notches, three lines of paper each
 const NOTCH_PX = 40;
+// the console's log keeps this many lines
+const LOG_LINES = 400;
 
 export async function fetchBytes(name) {
     const r = await fetch(name);
@@ -74,10 +77,14 @@ export function vt100Code(ev) {
 }
 
 // A page's machine: the panel canvas, the terminal canvas and the tabs
-// over it, and the status line. `halted` is what the status line says while the
-// panel's run lamp is lit.
+// over it, the status line, and the console's form, input and log if the
+// page has one. `halted` is what the status line says while the panel's
+// run lamp is lit.
 export class Machine {
-    constructor({ panel, paper, tabs, status, halted }) {
+    constructor({ panel, paper, tabs, status, halted, console }) {
+        this.console = console ?? null;
+        this.typed = [];    // the console's earlier lines
+        this.recalled = 0;
         this.panelCanvas = panel;
         this.paperCanvas = paper;
         this.panelCtx = panel.getContext('2d');
@@ -159,6 +166,56 @@ export class Machine {
             ? this.e.screen_render(this.shown, performance.now(), f)
             : this.e.paper_render(this.shown, f);
         if (ptr) this.put(this.paperCtx, ptr, this.paperCanvas.width, this.paperCanvas.height);
+    }
+
+    // -- the console ----------------------------------------------------------
+
+    // One of the emulator's command lines (lib.rs's `command`), done on the
+    // machine as it stands; the reply's lines.
+    command(line) {
+        const e = this.e;
+        const text = new TextEncoder().encode(line);
+        new Uint8Array(e.memory.buffer, e.staging(text.length) >>> 0, text.length).set(text);
+        const n = e.command();
+        const reply = new TextDecoder().decode(new Uint8Array(e.memory.buffer, e.command_ptr() >>> 0, n));
+        return reply.split('\n').filter(l => l !== '');
+    }
+
+    // A reply as a person reads it: a listing's lines, the answer, the
+    // refusal.
+    log(lines) {
+        const log = this.console.log;
+        const kept = (log.textContent + lines.join('\n') + '\n').split('\n');
+        log.textContent = kept.slice(-LOG_LINES - 1).join('\n');
+        log.scrollTop = log.scrollHeight;
+    }
+
+    listenConsole() {
+        const { form, line } = this.console;
+        form.addEventListener('submit', ev => {
+            ev.preventDefault();
+            const text = line.value.trim();
+            if (text === '') return;
+            line.value = '';
+            if (this.typed[this.typed.length - 1] !== text) this.typed.push(text);
+            this.recalled = 0;
+            if (!this.e) {
+                this.log([`emu> ${text}`, '? no machine is powered on']);
+                return;
+            }
+            const said = this.command(text).flatMap(l =>
+                l === 'ok' ? [] : [l.startsWith('err ') ? `? ${l.slice(4)}` : l.replace(/^(# |ok )/, '')]);
+            this.log([`emu> ${text}`, ...said]);
+        });
+        // up and down bring earlier lines back
+        line.addEventListener('keydown', ev => {
+            if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+            const n = this.recalled + (ev.key === 'ArrowUp' ? 1 : -1);
+            if (n < 0 || n > this.typed.length) return;
+            this.recalled = n;
+            line.value = n === 0 ? '' : this.typed[this.typed.length - n];
+            ev.preventDefault();
+        });
     }
 
     // -- the terminals' tabs ------------------------------------------------
@@ -254,6 +311,7 @@ export class Machine {
             }
         }, { passive: false });
         paper.addEventListener('mousedown', () => paper.focus());
+        if (this.console) this.listenConsole();
     }
 }
 

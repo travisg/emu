@@ -19,6 +19,11 @@ const machine = new Machine({
     paper: document.getElementById('paper'),
     tabs: document.getElementById('teletypes'),
     status: document.getElementById('status'),
+    console: {
+        form: document.getElementById('console-form'),
+        line: document.getElementById('console-line'),
+        log: document.getElementById('console-log'),
+    },
     halted: 'Halted. Press RUN on the panel.',
 });
 const images = {};

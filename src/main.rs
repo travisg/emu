@@ -133,7 +133,7 @@ fn usage(argv0: &str) -> String {
     }
     writeln!(out).unwrap();
     writeln!(out, "Devices keep real time at any --throttle rate.").unwrap();
-    writeln!(out, "Ctrl-D exits; Ctrl-C goes to the guest.").unwrap();
+    writeln!(out, "Ctrl-D exits; Ctrl-C goes to the guest; on a terminal Ctrl-] is the emulator's console.").unwrap();
     out
 }
 
@@ -486,8 +486,14 @@ fn main() -> ExitCode {
     // The debugger's tap on the serial output goes in before the factory
     // runs, so a factory that retargets the output (the teletype window)
     // cannot displace it.
-    // Startup commands go through the port's machinery and need it too.
-    let sink = (args.debug.is_some() || scripted).then(DebugSink::new);
+    // Startup commands go through the port's machinery and need it too,
+    // and so does the terminal's own console, which a real terminal has
+    // behind Ctrl-] (`console/terminal.rs`).
+    let interactive = {
+        use std::io::IsTerminal;
+        std::io::stdin().is_terminal()
+    };
+    let sink = (args.debug.is_some() || scripted || interactive).then(DebugSink::new);
     if let Some(sink) = &sink {
         endpoint.set_tap(Box::new(TapWriter(sink.clone())));
     }
@@ -562,7 +568,7 @@ fn main() -> ExitCode {
     }
 
     let has_panel = machine.panel.is_some();
-    if args.halt && !has_panel && args.debug.is_none() && !scripted {
+    if args.halt && !has_panel && args.debug.is_none() && !scripted && !interactive {
         eprintln!("--halt: nothing could start the machine again; add a front panel or --debug");
         return ExitCode::FAILURE;
     }
@@ -580,6 +586,8 @@ fn main() -> ExitCode {
     emu.set_throttle(throttle_hz);
     emu.set_panel_state(machine.panel);
     emu.set_debug_sink(sink.clone());
+    // the console alone keeps no history until it is opened
+    emu.set_history(args.debug.is_some() || scripted);
     // The run loop's control channel: the factory made one for a window
     // with controls on it -- a panel, or the Kaypro's drive doors -- and
     // the window holds a clone of the sender inside the display; the debug
@@ -589,8 +597,14 @@ fn main() -> ExitCode {
         Some(registry::ControlChannel { tx, rx }) => (tx, rx),
         None => mpsc::channel(),
     };
+    // The console's flag: raised when Ctrl-] first opens it.
+    let wake = Arc::new(AtomicBool::new(false));
     if has_window_controls || args.debug.is_some() || scripted {
         emu.set_control(Some(ctl_rx));
+    } else if interactive {
+        // nobody is on the channel until the console is opened, and until
+        // then the run loop only looks at the flag
+        emu.set_dormant_control(ctl_rx, Arc::clone(&wake));
     }
     if has_panel || args.debug.is_some() || scripted {
         // Each has a RUN switch, so a HLT halts to it instead of ending
@@ -603,7 +617,7 @@ fn main() -> ExitCode {
     // The port's side of the machine, for the socket's connections and the
     // commands alike. It holds a sender on the control channel for as long
     // as `main` runs, so the channel outlasts the commands.
-    let server = (args.debug.is_some() || scripted).then(|| DebugServer {
+    let server = (args.debug.is_some() || scripted || interactive).then(|| DebugServer {
         control: ctl_tx.clone(),
         keys: keys_tx,
         sink: sink.clone().unwrap_or_default(),
@@ -648,6 +662,9 @@ fn main() -> ExitCode {
         println!("halted; its commands start it");
     } else if args.halt {
         println!("halted; run from the debugger to start");
+    }
+    if let (Some(server), true) = (&server, interactive) {
+        frontend.set_console(emu::console::terminal::Console { server: server.clone(), wake });
     }
 
     // The listener comes up before the cpu thread, so a client that

@@ -125,6 +125,10 @@ from the command line.
 
 The ones in `configs/` are there to be run and to be copied, and the launcher lists them.
 
+On a terminal, Ctrl-] opens the emulator's own console over the running machine: `status`, `regs`,
+`mem 0 10`, `dis 0 8`, `break 40`, `halt`, `step`, `run`, and `help` for the rest. Return on an
+empty line goes back to the machine. The web pages have the same console under the terminal.
+
 The launcher has three columns: the machines; for the one under the cursor, every ROM, tape,
 core image and disk image found for it under `roms/`, `disks/` and `rex/build/`; and its options,
 which are the windows, the spare serial ports (the 703's three multiplexer teletypes, each off, a

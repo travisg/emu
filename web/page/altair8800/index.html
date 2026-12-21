@@ -29,6 +29,14 @@
         <div id="teletypes" role="tablist" aria-label="Terminals" hidden></div>
         <canvas id="paper" tabindex="0" aria-label="The console VT100's screen"></canvas>
     </div>
+    <details class="console">
+        <summary>Console</summary>
+        <pre id="console-log" aria-live="polite" aria-label="The console's replies"></pre>
+        <form id="console-form">
+            <label for="console-line">emu&gt;</label>
+            <input id="console-line" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="A console command">
+        </form>
+    </details>
 </main>
 
 <section class="help">
@@ -39,6 +47,7 @@
         <li>BASIC takes its keywords in lower case as well as capitals. Backspace is the VT100's DELETE key, which sends the RUBOUT BASIC erases with, echoing what it deletes between backslashes; <code>@</code> throws the line away.</li>
         <li>The switches are clicked above or below their pivot. STOP halts the machine, SINGLE STEP runs one instruction, EXAMINE shows the byte at the address the sixteen toggles set and EXAMINE NEXT the one after it, and DEPOSIT writes the low eight toggles there. RESET is the 8080's reset line, which sends it to address 0 and leaves STOP/RUN as it was.</li>
         <li>A15 to A8 are the sense switches too, which <code>INP(255)</code> reads.</li>
+        <li>The <b>Console</b> under it takes the emulator's own commands, on the machine as it stands: <code>status</code>, <code>regs</code>, <code>mem 0 10</code>, <code>dis 0 8</code>, <code>break 40</code>, <code>halt</code>, <code>step</code>, <code>run</code>. <code>help</code> lists them, and the up arrow brings back the last.</li>
     </ul>
 </section>
 

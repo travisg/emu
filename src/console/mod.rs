@@ -114,6 +114,11 @@ impl ConsoleEndpoint {
 /// side sets the shutdown flag.
 pub trait ConsoleFrontend {
     fn run(&mut self, shutdown: Arc<AtomicBool>);
+
+    /// Give the frontend what its terminal needs to be the emulator's own
+    /// console; one with no terminal drops it.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_console(&mut self, _console: terminal::Console) {}
 }
 
 /// A bell the machine rings and a frontend sounds: a count of rings, which

@@ -43,8 +43,14 @@
 //! a second of machine time. The panels' lamps are tuned for sixty frames a
 //! second, so the host renders the panel once for each such slice.
 //!
-//! Not here, deliberately: the debug port, `--serial`, snapshots and disc
-//! writes that outlive the page.
+//! `command` is the debug port's console with no port: the staged bytes
+//! are one command line (`emu::debug`), done at once on the machine as it
+//! stands between two `run`s, and the reply comes back as text. What needs
+//! time to pass -- the `wait`s -- is refused, the page being the one that
+//! runs the machine, and a command that names a file finds none.
+//!
+//! Not here, deliberately: the debug port's socket, `--serial`, snapshots
+//! and disc writes that outlive the page.
 
 use emu::console::panel703::PanelView;
 use emu::console::panel8800::PanelView8800;
@@ -172,6 +178,8 @@ struct Machine {
     paper_fb: Framebuffer,
     screen_fb: Framebuffer,
     drained: Vec<u8>,
+    /// The last `command`'s reply.
+    reply: Vec<u8>,
 }
 
 impl Machine {
@@ -190,6 +198,8 @@ impl Machine {
         emu.set_control(Some(control));
         emu.set_stop_policy(StopPolicy::Halt);
         emu.set_panel_state(Some(run_lamp));
+        // for the console's `history`
+        emu.set_history(true);
         emu.reset();
         emu.set_halted(true);
         let (w, h) = match panel {
@@ -205,6 +215,7 @@ impl Machine {
             paper_fb: Framebuffer::new(PaperView::WIDTH, PaperView::HEIGHT),
             screen_fb: Framebuffer::new(ScreenView::WIDTH, ScreenView::HEIGHT),
             drained: Vec::new(),
+            reply: Vec::new(),
         }
     }
 }
@@ -544,6 +555,38 @@ pub extern "C" fn screen_render(n: u32, now_ms: f64, force: u32) -> *const u8 {
         screen.render(&mut m.screen_fb);
         m.screen_fb.pixels.as_ptr()
     })
+}
+
+// -- the console -------------------------------------------------------------
+
+/// Run the staged bytes as one of the debug port's command lines, at once;
+/// the reply's length, its lines each ended by a newline, at `command_ptr`
+/// until the next call. Keys a `key` command types are the console's.
+#[no_mangle]
+pub extern "C" fn command() -> usize {
+    let line = String::from_utf8_lossy(&staged()).into_owned();
+    with(|m| {
+        let keys = m.teletypes[0].keys.clone();
+        let mut text = String::new();
+        emu::debug::direct::execute(
+            &mut m.emu,
+            &line,
+            &mut |k| {
+                let _ = keys.send(k);
+            },
+            &mut |reply| {
+                text.push_str(&reply);
+                text.push('\n');
+            },
+        );
+        m.reply = text.into_bytes();
+        m.reply.len()
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn command_ptr() -> *const u8 {
+    with(|m| m.reply.as_ptr())
 }
 
 // -- for a host checking the machine ---------------------------------------
