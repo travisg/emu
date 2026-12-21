@@ -9,15 +9,17 @@
 //! The debug port's listener and per-connection threads.
 //!
 //! Three kinds of thread: one accept loop, and for every connection a
-//! reader that turns lines into requests and a writer that owns the
-//! socket's output. Neither ever touches the machine -- a request goes
-//! over the control channel to the run loop and its reply comes back on a
-//! channel of its own -- and nothing here waits on the shutdown flag, so
-//! the port cannot deadlock with the thread it is talking to.
+//! reader that hands each line to the connection's [`Session`] and a writer
+//! that owns the socket's output. Neither ever touches the machine -- a
+//! request goes over the control channel to the run loop and its reply
+//! comes back on a channel of its own -- and nothing here waits on the
+//! shutdown flag, so the port cannot deadlock with the thread it is
+//! talking to.
 
-use super::protocol::{self, Command};
-use super::{DebugReply, DebugSink, Outbound};
-use crate::emulator::Control;
+use super::protocol;
+pub use super::session::DebugServer;
+use super::session::{Next, Session};
+use super::Outbound;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -27,28 +29,12 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-/// How long a request may wait for the run loop. The loop answers between
-/// instructions, or within one halted-wait tick; anything longer means the
-/// CPU thread is gone.
-const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often an idle connection or the accept loop looks at the shutdown
 /// flag.
 const POLL: Duration = Duration::from_millis(100);
 /// How long a writer waits for the exit event after the shutdown flag
 /// before giving up on it.
 const EXIT_GRACE: Duration = Duration::from_secs(1);
-
-/// Everything a connection needs: the run loop's channel, the guest's
-/// keyboard, the sink the machine reports into, the shutdown flag `kill`
-/// sets, and the banner a client is greeted with.
-#[derive(Clone)]
-pub struct DebugServer {
-    pub control: Sender<Control>,
-    pub keys: Sender<u8>,
-    pub sink: DebugSink,
-    pub shutdown: Arc<AtomicBool>,
-    pub banner: String,
-}
 
 /// Listen on a Unix socket at `path` until the shutdown flag is set. A
 /// stale socket file from an earlier run is removed first, and the file is
@@ -195,6 +181,7 @@ fn write_loop<W: Write>(mut w: W, rx: mpsc::Receiver<Outbound>, shutdown: &Atomi
 
 /// Read lines until EOF, `quit`, an error, or the shutdown flag.
 fn read_loop<R: Read>(reader: R, out: &Sender<Outbound>, server: &DebugServer) -> Hangup {
+    let mut session = Session::new(server.clone());
     let mut lines = BufReader::new(reader);
     let mut line = String::new();
     loop {
@@ -217,48 +204,11 @@ fn read_loop<R: Read>(reader: R, out: &Sender<Outbound>, server: &DebugServer) -
         }
         let text = line.trim_end_matches(['\n', '\r']).to_string();
         line.clear();
-        let reply = |s: String| {
+        let mut reply = |s: String| {
             let _ = out.send(Outbound::Line(s));
         };
-        match protocol::parse(&text) {
-            Err(e) => reply(format!("err {e}")),
-            Ok(Command::Machine(op)) => protocol::format_reply_lines(&ask(server, op)).into_iter().for_each(reply),
-            Ok(Command::Key(bytes)) => {
-                if bytes.iter().any(|&b| server.keys.send(b).is_err()) {
-                    reply("err the console is gone".into());
-                } else {
-                    reply("ok".into());
-                }
-            }
-            Ok(Command::Backlog) => reply(format!("ok {}", protocol::escape(&server.sink.backlog()))),
-            Ok(Command::Help) => {
-                for l in protocol::HELP {
-                    reply(format!("# {l}"));
-                }
-                reply("ok".into());
-            }
-            Ok(Command::Quit) => {
-                reply("ok".into());
-                return Hangup::Client;
-            }
-            Ok(Command::Kill) => {
-                reply("ok".into());
-                server.shutdown.store(true, Ordering::SeqCst);
-            }
+        if session.execute(&text, &mut reply) == Next::Quit {
+            return Hangup::Client;
         }
-    }
-}
-
-/// Put one request to the run loop and wait for its reply.
-fn ask(server: &DebugServer, op: super::DebugOp) -> DebugReply {
-    let (reply_tx, reply_rx) = mpsc::channel();
-    let request = super::DebugRequest { op, reply: reply_tx };
-    if server.control.send(Control::Debug(request)).is_err() {
-        return DebugReply::Err("emulator stopped".into());
-    }
-    match reply_rx.recv_timeout(REPLY_TIMEOUT) {
-        Ok(reply) => reply,
-        Err(RecvTimeoutError::Disconnected) => DebugReply::Err("emulator stopped".into()),
-        Err(RecvTimeoutError::Timeout) => DebugReply::Err("no reply from the emulator".into()),
     }
 }

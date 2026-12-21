@@ -15,7 +15,10 @@
 //! [`DebugReply`] comes back on the request's own channel. Everything the
 //! machine volunteers -- serial output, stop events, the run ending --
 //! goes the other way through a [`DebugSink`]. [`server`] is the listener
-//! and the connection threads; [`protocol`] is the wire format.
+//! and the connection threads; [`protocol`] is the wire format; and
+//! [`session`] is the interpreter between them, a command line in and its
+//! reply out, which a config file's commands run through as well, with no
+//! socket (`--do`, and the lines after a config file's settings).
 //!
 //! # The protocol
 //!
@@ -59,6 +62,11 @@
 //! | `snapshot PATH` | `ok` | the whole machine into the file at PATH (the rest of the line); see `crate::snapshot` |
 //! | `restore PATH` | `ok`, then `! stopped reason=restore` | the machine back as the snapshot at PATH has it, halted; breakpoints and watches stay, the history is emptied; `err` with the reason, and the machine as it was, if the snapshot is not of this machine or will not load |
 //! | `backlog` | `ok TEXT` | the last 16 KiB of guest output, escaped |
+//! | `wait out TEXT` | `ok` | block until the guest has printed TEXT, escaped as `key`'s is, after the last text a `wait out` found -- for a socket's client, after it connected -- so a prompt that comes round again is waited for again; looks back no further than the backlog holds |
+//! | `wait quiet [MS]` | `ok` | block until the guest has printed nothing for MS milliseconds (decimal, default 300); what it had printed by then is behind the next `wait out` |
+//! | `wait stopped` | the `status` line | block until the machine is halted; at once if it is |
+//! | `timeout SECONDS` | `ok` | the most each `wait` that follows may take before it is an `err`: 60 to begin with, 0 for no limit |
+//! | `echo TEXT` | `# TEXT`, then `ok` | |
 //! | `help` | `# ...` lines, then `ok` | |
 //! | `quit` | `ok`, then the connection closes | the machine runs on |
 //! | `kill` | `ok` | shuts the emulator down; `! exit` follows |
@@ -93,6 +101,9 @@ pub mod protocol;
 // a Unix socket: not in a wasm build
 #[cfg(not(target_arch = "wasm32"))]
 pub mod server;
+// threads and a wall clock: not in a wasm build
+#[cfg(not(target_arch = "wasm32"))]
+pub mod session;
 pub mod watch;
 
 use crate::cpu::Register;
@@ -100,8 +111,10 @@ use crate::emulator::ExitReason;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 /// One thing the debugger asks the run loop to do. Addresses in `Peek` and
 /// `Poke` are bus bytes; those in the `Words` forms and the breakpoints are
@@ -252,7 +265,66 @@ struct SinkInner {
     /// Attachments so far; the current one's number.
     attachments: u64,
     backlog: VecDeque<u8>,
+    /// Bytes of guest output ever, so the backlog's last byte is at offset
+    /// `total - 1` of everything the guest has printed.
+    total: u64,
+    /// Stop events so far.
+    stops: u64,
+    /// The run loop has returned.
+    exited: bool,
 }
+
+#[derive(Default)]
+struct SinkShared {
+    inner: Mutex<SinkInner>,
+    /// Signalled on output and on every event, for [`DebugSink::wait`].
+    changed: Condvar,
+}
+
+/// What a waiter sees of the sink while deciding whether it is done.
+pub struct SinkView<'a>(&'a SinkInner);
+
+impl SinkView<'_> {
+    /// Bytes of guest output ever.
+    pub fn total(&self) -> u64 {
+        self.0.total
+    }
+
+    /// Stop events so far.
+    pub fn stops(&self) -> u64 {
+        self.0.stops
+    }
+
+    /// Whether the run loop has returned: nothing more will come.
+    pub fn exited(&self) -> bool {
+        self.0.exited
+    }
+
+    /// The guest's output from offset `from` of everything it has printed,
+    /// or as much of that as the backlog still holds, with the offset the
+    /// bytes returned begin at.
+    pub fn output_from(&self, from: u64) -> (u64, Vec<u8>) {
+        let held = self.0.backlog.len() as u64;
+        let start = from.clamp(self.0.total - held, self.0.total);
+        let skip = (start - (self.0.total - held)) as usize;
+        (start, self.0.backlog.iter().skip(skip).copied().collect())
+    }
+}
+
+/// Why a [`DebugSink::wait`] ended without what it waited for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum WaitEnd {
+    /// The deadline passed.
+    Timeout,
+    /// The emulator is shutting down.
+    Shutdown,
+}
+
+/// How often a wait looks at the shutdown flag and its deadline.
+const WAIT_POLL: Duration = Duration::from_millis(50);
+/// How long a waiter that was woken and is not done stays away, so a burst
+/// of output is looked at once rather than a byte at a time.
+const WAIT_SETTLE: Duration = Duration::from_millis(1);
 
 /// The machine's side of the port: the run loop and the console tap write
 /// here, and whichever client is attached reads. Output is kept in a
@@ -261,7 +333,7 @@ struct SinkInner {
 /// not replayed on attach, since a client pattern-matching live output
 /// must not see stale bytes mixed into it.
 #[derive(Clone, Default)]
-pub struct DebugSink(Arc<Mutex<SinkInner>>);
+pub struct DebugSink(Arc<SinkShared>);
 
 impl DebugSink {
     pub fn new() -> Self {
@@ -270,20 +342,75 @@ impl DebugSink {
 
     /// Guest serial output, from the console tap on the CPU thread.
     pub fn output(&self, bytes: &[u8]) {
-        let mut inner = self.0.lock().unwrap();
+        let mut inner = self.0.inner.lock().unwrap();
         for &b in bytes {
             if inner.backlog.len() == BACKLOG_BYTES {
                 inner.backlog.pop_front();
             }
             inner.backlog.push_back(b);
         }
+        inner.total += bytes.len() as u64;
         Self::deliver(&mut inner, Outbound::Output(bytes.to_vec()));
+        drop(inner);
+        self.0.changed.notify_all();
     }
 
     /// A stop or exit event, from the run loop.
     pub fn event(&self, ev: DebugEvent) {
-        let mut inner = self.0.lock().unwrap();
+        let mut inner = self.0.inner.lock().unwrap();
+        match ev {
+            DebugEvent::Stopped { .. } => inner.stops += 1,
+            DebugEvent::Exit(_) => inner.exited = true,
+        }
         Self::deliver(&mut inner, Outbound::Event(ev));
+        drop(inner);
+        self.0.changed.notify_all();
+    }
+
+    /// Bytes of guest output ever: where a reader that wants only what
+    /// comes next begins.
+    pub fn total(&self) -> u64 {
+        self.0.inner.lock().unwrap().total
+    }
+
+    /// Stop events so far.
+    pub fn stops(&self) -> u64 {
+        self.0.inner.lock().unwrap().stops
+    }
+
+    /// Block until `done` answers, looking again whenever the guest prints
+    /// or an event is raised: the output the guest has printed is the
+    /// backlog, so nothing a waiter looks for is lost between two waits.
+    /// Ends early at `deadline` or when the `shutdown` flag goes up.
+    pub fn wait<T>(
+        &self,
+        deadline: Option<Instant>,
+        shutdown: &AtomicBool,
+        mut done: impl FnMut(&SinkView) -> Option<T>,
+    ) -> Result<T, WaitEnd> {
+        let mut inner = self.0.inner.lock().unwrap();
+        loop {
+            if let Some(result) = done(&SinkView(&inner)) {
+                return Ok(result);
+            }
+            if shutdown.load(Ordering::SeqCst) {
+                return Err(WaitEnd::Shutdown);
+            }
+            let now = Instant::now();
+            let left = match deadline {
+                Some(d) if now >= d => return Err(WaitEnd::Timeout),
+                Some(d) => (d - now).min(WAIT_POLL),
+                None => WAIT_POLL,
+            };
+            let (guard, timeout) = self.0.changed.wait_timeout(inner, left).unwrap();
+            inner = guard;
+            if !timeout.timed_out() {
+                // let the rest of a burst arrive before looking
+                drop(inner);
+                std::thread::sleep(WAIT_SETTLE);
+                inner = self.0.inner.lock().unwrap();
+            }
+        }
     }
 
     /// A client whose channel has gone away is simply forgotten.
@@ -300,7 +427,7 @@ impl DebugSink {
     /// number, which is what `detach` takes: a connection going away must
     /// not detach the client that replaced it.
     pub fn attach(&self, tx: Sender<Outbound>) -> u64 {
-        let mut inner = self.0.lock().unwrap();
+        let mut inner = self.0.inner.lock().unwrap();
         inner.client = Some(tx);
         inner.attachments += 1;
         inner.attachments
@@ -308,19 +435,19 @@ impl DebugSink {
 
     /// Drop the client, if `attachment` is still the current one.
     pub fn detach(&self, attachment: u64) {
-        let mut inner = self.0.lock().unwrap();
+        let mut inner = self.0.inner.lock().unwrap();
         if inner.attachments == attachment {
             inner.client = None;
         }
     }
 
     pub fn is_attached(&self) -> bool {
-        self.0.lock().unwrap().client.is_some()
+        self.0.inner.lock().unwrap().client.is_some()
     }
 
     /// The last `BACKLOG_BYTES` of guest output.
     pub fn backlog(&self) -> Vec<u8> {
-        self.0.lock().unwrap().backlog.iter().copied().collect()
+        self.0.inner.lock().unwrap().backlog.iter().copied().collect()
     }
 }
 
@@ -389,6 +516,54 @@ mod tests {
         assert!(sink.is_attached());
         sink.output(b"!");
         assert_eq!(rx2.try_recv().unwrap(), Outbound::Output(b"!".to_vec()));
+    }
+
+    /// A waiter is woken by output and by events, sees the output by its
+    /// offset in everything printed, and gives up at its deadline or on
+    /// shutdown.
+    #[test]
+    fn a_wait_sees_output_by_offset_and_ends_at_its_deadline() {
+        let sink = DebugSink::new();
+        let shutdown = AtomicBool::new(false);
+        sink.output(b"READY\r\n");
+        let found = |v: &SinkView, from: u64, needle: &[u8]| {
+            let (start, bytes) = v.output_from(from);
+            bytes.windows(needle.len()).position(|w| w == needle).map(|i| start + (i + needle.len()) as u64)
+        };
+        // already there: no blocking
+        assert_eq!(sink.wait(None, &shutdown, |v| found(v, 0, b"READY")), Ok(5));
+        // from past it, not there, and the deadline ends the wait
+        let soon = Some(Instant::now() + Duration::from_millis(30));
+        assert_eq!(sink.wait(soon, &shutdown, |v| found(v, 5, b"READY")), Err(WaitEnd::Timeout));
+        // another thread's output wakes it
+        let printer = sink.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            printer.output(b"? READY");
+        });
+        let later = Some(Instant::now() + Duration::from_secs(10));
+        assert_eq!(sink.wait(later, &shutdown, |v| found(v, 5, b"READY")), Ok(14));
+        t.join().unwrap();
+        // a stop is counted, an exit is seen, and shutdown ends a wait
+        sink.event(DebugEvent::Stopped { reason: StopReason::Break, pc: 0, insn: None, watch: None });
+        assert_eq!(sink.stops(), 1);
+        sink.event(DebugEvent::Exit(ExitReason::Halted));
+        assert_eq!(sink.wait(None, &shutdown, |v| v.exited().then_some(())), Ok(()));
+        shutdown.store(true, Ordering::SeqCst);
+        assert_eq!(sink.wait(None, &shutdown, |_| None::<()>), Err(WaitEnd::Shutdown));
+    }
+
+    /// An offset the backlog no longer holds reads from where it begins.
+    #[test]
+    fn output_older_than_the_backlog_reads_from_its_start() {
+        let sink = DebugSink::new();
+        sink.output(&vec![b'x'; BACKLOG_BYTES]);
+        sink.output(b"tail");
+        let shutdown = AtomicBool::new(false);
+        let (start, bytes) = sink.wait(None, &shutdown, |v| Some(v.output_from(0))).unwrap();
+        assert_eq!((start, bytes.len()), (4, BACKLOG_BYTES));
+        let (start, bytes) = sink.wait(None, &shutdown, |v| Some(v.output_from(u64::MAX))).unwrap();
+        assert_eq!((start, bytes.len()), (BACKLOG_BYTES as u64 + 4, 0));
     }
 
     /// A client that hung up is forgotten on the next delivery, so a dead

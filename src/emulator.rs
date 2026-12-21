@@ -42,6 +42,11 @@ pub enum Control {
     Drive { drive: usize, image: Option<DiskImage> },
     /// The tape window: a tape threaded or the punch torn off.
     Tape(crate::console::TapeCommand),
+    /// Nothing is left that could start a halted machine: the startup
+    /// commands are done and there is neither a front panel nor a debug
+    /// port. From here a halt ends the run, as on a machine that never had
+    /// any, and so does being halted already.
+    Unattended,
 }
 
 /// What a HLT, a bad opcode or a dead branch-to-self do.
@@ -158,6 +163,8 @@ pub struct Emulator {
     /// the run loop never waits.
     control: Option<Receiver<Control>>,
     stop_policy: StopPolicy,
+    /// Left halted with nothing to start it again (`Control::Unattended`).
+    unattended_halt: bool,
     /// The panel's shared lamp state, when the machine has one. The run
     /// loop is the only place that knows whether the machine is halted
     /// (HLT and bad opcodes halt to the panel too, not just the switch),
@@ -214,6 +221,7 @@ impl Emulator {
             throttle: None,
             control: None,
             stop_policy: StopPolicy::Exit,
+            unattended_halt: false,
             panel: None,
             run_state: RunState::Running,
             sink: None,
@@ -382,6 +390,13 @@ impl Emulator {
                     }
                 }
                 Some(Control::Tape(cmd)) => self.handle_tape(cmd),
+                Some(Control::Unattended) => {
+                    self.stop_policy = StopPolicy::Exit;
+                    if self.waiting() {
+                        self.unattended_halt = true;
+                        return Ok(());
+                    }
+                }
             }
             // A step budget executes before the next command is looked at:
             // two SINGLE COMMANDs queued together are two instructions.
@@ -744,6 +759,9 @@ impl Emulator {
                 // every sender is gone: the frontend's shutdown store is in flight
                 if self.pump_commands(block).is_err() {
                     return Some(ExitReason::Shutdown);
+                }
+                if self.unattended_halt {
+                    return Some(ExitReason::Halted);
                 }
                 if self.waiting() {
                     // Halted: no limit decrement, no trace line, no step.
@@ -1142,6 +1160,23 @@ mod tests {
     }
 
     // -- the debugger's side of the run loop ----------------------------------
+
+    /// Told that nothing is left to start it, a halted machine ends the
+    /// run, and a running one runs on and ends it at its next halt.
+    #[test]
+    fn unattended_a_halt_ends_the_run() {
+        let PanelRig { mut emu, tx, steps, .. } = ScriptedCpu::build(vec![]);
+        tx.send(Control::Unattended).unwrap();
+        assert_eq!(emu.run(), ExitReason::Halted);
+        assert_eq!(steps.load(Ordering::SeqCst), 0);
+
+        let PanelRig { mut emu, tx, steps, .. } =
+            ScriptedCpu::build(vec![StepResult::Ok, StepResult::Ok, StepResult::Halted]);
+        let _reply = debug(&tx, DebugOp::Run);
+        tx.send(Control::Unattended).unwrap();
+        assert_eq!(emu.run(), ExitReason::Halted);
+        assert_eq!(steps.load(Ordering::SeqCst), 3);
+    }
 
     /// The stop policy is explicit state, not inferred from the channel: a
     /// machine can carry a control channel and still exit on HLT. The sink

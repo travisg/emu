@@ -74,8 +74,9 @@ fn scan_configs(root: &Path, entries: &mut [Entry]) {
             continue;
         };
         match registry::parse_config(&text) {
-            Ok(config) => {
-                let absent: Vec<String> = config
+            Ok(parsed) => {
+                let absent: Vec<String> = parsed
+                    .config
                     .given_files()
                     .into_iter()
                     .filter(|(_, file)| !root.join(file).is_file())

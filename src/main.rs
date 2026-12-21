@@ -15,6 +15,7 @@ use emu::console::terminal::TerminalFrontend;
 use emu::console::windows::WindowsFrontend;
 use emu::console::{ConsoleEndpoint, ConsoleFrontend};
 use emu::debug::server::{spawn_unix, DebugServer};
+use emu::debug::session::{spawn_script, Script, ScriptLine};
 use emu::debug::{DebugSink, TapWriter};
 use emu::emulator::{Emulator, StopPolicy};
 use emu::system::config::{Arg, CommandLine};
@@ -51,6 +52,9 @@ struct Args {
     print_config: bool,
     /// `--options`: list the machine's options and exit.
     list_options: bool,
+    /// `--do COMMAND`, in order: commands for the built machine, after a
+    /// config file's own.
+    dos: Vec<String>,
     rom: Option<PathBuf>,
     limit: Option<i64>,
     trace: Option<PathBuf>,
@@ -115,6 +119,7 @@ fn usage(argv0: &str) -> String {
         ("--serial window", "a 703 teletype's port in a teletype window of its own"),
         ("--printer FILE", "a printer on the printer port (above), appending to FILE"),
         ("--set NAME=VALUE", "set one of the machine's options by name, as a config file does"),
+        ("--do COMMAND", "a command for the machine once it is built, as a config file's are; in order"),
         ("--print-config", "print the settings as a config file and exit"),
         ("--options", "list the machine's options, as a config file or --set names them, and exit"),
         ("--debug SOCKET", "debug port on a unix socket, for tools/emudbg.py"),
@@ -152,6 +157,7 @@ fn parse_args(argv: Vec<String>) -> Result<Args, ()> {
         sets: Vec::new(),
         print_config: false,
         list_options: false,
+        dos: Vec::new(),
         rom: None,
         limit: None,
         trace: None,
@@ -314,6 +320,10 @@ fn parse_args(argv: Vec<String>) -> Result<Args, ()> {
                 };
                 args.sets.push((name.trim().to_string(), text.trim().to_string()));
             }
+            "--do" => {
+                let v = value(&mut i).ok_or(())?;
+                args.dos.push(v);
+            }
             "--print-config" => args.print_config = true,
             "--options" => args.list_options = true,
             // a bare word is a config file
@@ -378,6 +388,7 @@ fn main() -> ExitCode {
 
     // The machine and its settings: a config file's, or `-s`'s machine as
     // it is when nothing is set -- the 6809 when neither names one.
+    let mut script = Script::default();
     let (desc, mut config, system) = match (&args.config, &args.system) {
         (Some(_), Some(_)) => {
             eprintln!("a config file and -s both name the machine: give one");
@@ -387,15 +398,18 @@ fn main() -> ExitCode {
             let parsed = std::fs::read_to_string(path)
                 .map_err(|e| e.to_string())
                 .and_then(|text| registry::parse_config(&text));
-            let config = match parsed {
-                Ok(config) => config,
+            let parsed = match parsed {
+                Ok(parsed) => parsed,
                 Err(e) => {
                     eprintln!("{}: {e}", path.display());
                     return ExitCode::FAILURE;
                 }
             };
-            let desc = registry::find(config.system()).expect("a config's machine is the registry's");
-            (desc, config, None)
+            script.lines.extend(
+                parsed.commands.into_iter().map(|(n, text)| ScriptLine { at: format!("{}: line {n}", path.display()), text }),
+            );
+            let desc = registry::find(parsed.config.system()).expect("a config's machine is the registry's");
+            (desc, parsed.config, None)
         }
         (None, system) => {
             let system = system.clone().unwrap_or_else(|| "6809".to_string());
@@ -428,6 +442,15 @@ fn main() -> ExitCode {
         eprintln!("{e}");
         return ExitCode::FAILURE;
     }
+    // --do's commands go after a config file's, and are the debug port's
+    for text in args.dos {
+        if let Err(e) = emu::debug::protocol::parse(&text) {
+            eprintln!("--do {text}: {e}");
+            return ExitCode::FAILURE;
+        }
+        script.lines.push(ScriptLine { at: "--do".to_string(), text });
+    }
+    let scripted = !script.lines.is_empty();
     if args.list_options {
         println!("{}: {}", desc.name, desc.title);
         print!("{}", emu::system::config::Config::describe(desc.options));
@@ -435,6 +458,9 @@ fn main() -> ExitCode {
     }
     if args.print_config {
         print!("{}", config.to_text());
+        for line in &script.lines {
+            println!("{}", line.text);
+        }
         return ExitCode::SUCCESS;
     }
     if let Some(path) = &args.config {
@@ -460,7 +486,8 @@ fn main() -> ExitCode {
     // The debugger's tap on the serial output goes in before the factory
     // runs, so a factory that retargets the output (the teletype window)
     // cannot displace it.
-    let sink = args.debug.as_ref().map(|_| DebugSink::new());
+    // Startup commands go through the port's machinery and need it too.
+    let sink = (args.debug.is_some() || scripted).then(DebugSink::new);
     if let Some(sink) = &sink {
         endpoint.set_tap(Box::new(TapWriter(sink.clone())));
     }
@@ -535,8 +562,15 @@ fn main() -> ExitCode {
     }
 
     let has_panel = machine.panel.is_some();
-    if args.halt && !has_panel && args.debug.is_none() {
+    if args.halt && !has_panel && args.debug.is_none() && !scripted {
         eprintln!("--halt: nothing could start the machine again; add a front panel or --debug");
+        return ExitCode::FAILURE;
+    }
+    // A machine with commands starts halted, and nothing but they, a panel
+    // or a debugger starts it.
+    let unattended = !has_panel && args.debug.is_none();
+    if scripted && unattended && !script.starts_or_ends() {
+        eprintln!("the commands never start the machine, and nothing else could: add 'run'");
         return ExitCode::FAILURE;
     }
     let addressing = machine.cpu.addressing();
@@ -555,17 +589,21 @@ fn main() -> ExitCode {
         Some(registry::ControlChannel { tx, rx }) => (tx, rx),
         None => mpsc::channel(),
     };
-    if has_window_controls || args.debug.is_some() {
+    if has_window_controls || args.debug.is_some() || scripted {
         emu.set_control(Some(ctl_rx));
     }
-    if has_panel || args.debug.is_some() {
-        // Either has a RUN switch, so a HLT halts to it instead of ending
+    if has_panel || args.debug.is_some() || scripted {
+        // Each has a RUN switch, so a HLT halts to it instead of ending
         // the process. A panel machine starts halted, as a real one did at
-        // power-on; a debug machine only on request.
+        // power-on, and so does one with commands, which begin before it
+        // has run an instruction; a debug machine only on request.
         emu.set_stop_policy(StopPolicy::Halt);
-        emu.set_halted(has_panel || args.halt);
+        emu.set_halted(has_panel || args.halt || scripted);
     }
-    let server = args.debug.as_ref().map(|_| DebugServer {
+    // The port's side of the machine, for the socket's connections and the
+    // commands alike. It holds a sender on the control channel for as long
+    // as `main` runs, so the channel outlasts the commands.
+    let server = (args.debug.is_some() || scripted).then(|| DebugServer {
         control: ctl_tx.clone(),
         keys: keys_tx,
         sink: sink.clone().unwrap_or_default(),
@@ -581,8 +619,9 @@ fn main() -> ExitCode {
             }
         ),
     });
-    // Main's own sender goes away so that, with no debug port, closing the
-    // panel window disconnects the channel and ends the run.
+    // Main's own sender goes away so that, with no debug port and no
+    // commands, closing the panel window disconnects the channel and ends
+    // the run.
     drop(ctl_tx);
     if let Some(path) = args.trace {
         match std::fs::File::create(&path) {
@@ -605,6 +644,8 @@ fn main() -> ExitCode {
     if has_panel {
         // the machine starts halted, as a real one did at power-on
         println!("halted at the front panel; press RUN to start");
+    } else if scripted {
+        println!("halted; its commands start it");
     } else if args.halt {
         println!("halted; run from the debugger to start");
     }
@@ -612,8 +653,8 @@ fn main() -> ExitCode {
     // The listener comes up before the cpu thread, so a client that
     // connects as soon as the socket exists finds the machine still halted
     // if --halt asked for that.
-    let server_thread = match (server, &args.debug) {
-        (Some(server), Some(path)) => match spawn_unix(path.clone(), server) {
+    let server_thread = match (&server, &args.debug) {
+        (Some(server), Some(path)) => match spawn_unix(path.clone(), server.clone()) {
             Ok(handle) => {
                 println!("debug port on {}", path.display());
                 Some(handle)
@@ -635,16 +676,29 @@ fn main() -> ExitCode {
         reason
     });
 
+    // The commands, beside the machine and the frontend: they begin with
+    // the machine halted, so nothing it prints is ahead of them.
+    let script_thread = match (&server, scripted) {
+        (Some(server), true) => Some(spawn_script(server.clone(), script, unattended)),
+        _ => None,
+    };
+
     frontend.run(Arc::clone(&shutdown));
 
     println!("exiting run");
     shutdown.store(true, Ordering::SeqCst);
     let _ = cpu_thread.join();
     println!("main system thread stopped");
+    // a command that was refused has said so; the status says it too
+    let commands_ok = script_thread.is_none_or(|t| t.join().unwrap_or(false));
     if let Some(server) = server_thread {
         // it sees the flag within a poll and removes the socket file
         let _ = server.join();
     }
 
-    ExitCode::SUCCESS
+    if commands_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

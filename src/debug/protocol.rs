@@ -23,12 +23,32 @@ pub enum Command {
     Key(Vec<u8>),
     /// The sink's backlog of guest output.
     Backlog,
+    /// Block until something has happened.
+    Wait(Wait),
+    /// The most seconds a `wait` that follows may take; 0 for no limit.
+    Timeout(u32),
+    /// Say a line back.
+    Echo(String),
     Help,
     /// Close this connection; the machine keeps running.
     Quit,
     /// Shut the emulator down.
     Kill,
 }
+
+/// What a `wait` waits for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wait {
+    /// These bytes in the guest's output, after the last ones waited for.
+    Out(Vec<u8>),
+    /// No output for this many milliseconds.
+    Quiet(u32),
+    /// The machine halted.
+    Stopped,
+}
+
+/// How long `wait quiet` takes the output to have stopped after.
+pub const QUIET_MS: u32 = 300;
 
 /// Hex, with or without a `0x`.
 pub fn parse_hex(s: &str) -> Result<u32, String> {
@@ -63,6 +83,17 @@ pub fn parse(line: &str) -> Result<Command, String> {
     // `key` takes the rest of the line verbatim, spaces included
     if let Some(rest) = line.strip_prefix("key ").or_else(|| line.strip_prefix("KEY ")) {
         return Ok(Command::Key(unescape(rest)?));
+    }
+    // and `wait out` its text, and `echo`
+    if let Some(rest) = line.strip_prefix("wait out ") {
+        let text = unescape(rest)?;
+        if text.is_empty() {
+            return Err("wait out takes the text to wait for".into());
+        }
+        return Ok(Command::Wait(Wait::Out(text)));
+    }
+    if let Some(rest) = line.strip_prefix("echo ") {
+        return Ok(Command::Echo(rest.to_string()));
     }
     // so do `snapshot` and `restore`, whose argument is a path
     for (verb, op) in [("snapshot", DebugOp::Snapshot as fn(_) -> _), ("restore", DebugOp::Restore)] {
@@ -244,6 +275,18 @@ pub fn parse(line: &str) -> Result<Command, String> {
             arity(0)?;
             Command::Backlog
         }
+        "wait" => match args.as_slice() {
+            ["quiet"] => Command::Wait(Wait::Quiet(QUIET_MS)),
+            ["quiet", ms] => Command::Wait(Wait::Quiet(parse_count(ms)?)),
+            ["stopped"] => Command::Wait(Wait::Stopped),
+            ["out"] => return Err("wait out takes the text to wait for".into()),
+            _ => return Err("wait takes 'out TEXT', 'quiet [MS]' or 'stopped'".into()),
+        },
+        "timeout" => {
+            arity(1)?;
+            Command::Timeout(parse_count(args[0])?)
+        }
+        "echo" => Command::Echo(String::new()),
         "help" | "?" => Command::Help,
         "quit" => {
             arity(0)?;
@@ -422,6 +465,11 @@ pub const HELP: &[&str] = &[
     "snapshot PATH          the whole machine into a file",
     "restore PATH           the machine back from a snapshot, halted",
     "backlog                the last 16 KiB of guest output",
+    "wait out TEXT          block until the guest has printed TEXT, after what was last waited for",
+    "wait quiet [MS]        block until the guest has printed nothing for MS ms (default 300)",
+    "wait stopped           block until the machine is halted; replies as status does",
+    "timeout SECONDS        the most a wait that follows may take (default 60; 0 for no limit)",
+    "echo TEXT              say TEXT back",
     "quit                   close this connection; the machine runs on",
     "kill                   shut the emulator down",
     "hex addresses and values, decimal counts; events: ! stopped, ! out, ! exit",
@@ -480,6 +528,14 @@ mod tests {
             ("snapshot /tmp/a b.snap", Command::Machine(DebugOp::Snapshot("/tmp/a b.snap".into()))),
             ("restore x.snap ", Command::Machine(DebugOp::Restore("x.snap".into()))),
             ("backlog", Command::Backlog),
+            ("wait out READY\\r", Command::Wait(Wait::Out(b"READY\r".to_vec()))),
+            ("wait out  two  spaces", Command::Wait(Wait::Out(b" two  spaces".to_vec()))),
+            ("wait quiet", Command::Wait(Wait::Quiet(QUIET_MS))),
+            ("wait quiet 50", Command::Wait(Wait::Quiet(50))),
+            ("wait stopped", Command::Wait(Wait::Stopped)),
+            ("timeout 5", Command::Timeout(5)),
+            ("echo  loading BASIC", Command::Echo(" loading BASIC".into())),
+            ("echo", Command::Echo(String::new())),
             ("help", Command::Help),
             ("quit", Command::Quit),
             ("kill", Command::Kill),

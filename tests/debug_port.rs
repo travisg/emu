@@ -161,6 +161,13 @@ fn a_client_drives_a_703_over_the_socket() {
     assert_eq!(c.ask("mem 0 300"), "err at most 256 bytes per request");
     assert_eq!(c.ask("bogus"), "err unknown command 'bogus'; try help");
     assert_eq!(c.ask("eject a"), "err this machine has no removable drive");
+    // the waits, on a halted machine that prints nothing
+    assert!(c.ask("wait stopped").starts_with("ok state=halted reason=watch pc=0041 "));
+    assert_eq!(c.ask("wait quiet 20"), "ok");
+    assert_eq!(c.ask("timeout 1"), "ok");
+    assert_eq!(c.ask("wait out READY"), "err the guest did not print 'READY' within 1 s");
+    assert_eq!(c.ask("echo two  words"), "# two  words");
+    assert_eq!(c.line(), "ok");
     assert_eq!(c.ask("disk a"), "err disk takes a drive and a path");
     assert_eq!(c.ask("kill"), "ok");
     assert_eq!(c.event(), "! exit reason=shutdown");

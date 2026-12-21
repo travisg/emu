@@ -38,6 +38,20 @@
 //! machine has it when nothing is set. Paths are relative to the directory
 //! the emulator runs from, as the default roms are, not to the file.
 //!
+//! After the settings come commands, if any: every line that is not a
+//! single word and an `=` is one, in the debug port's language
+//! (`crate::debug`), and they run in order once the machine is built
+//! (`crate::debug::session`). A setting cannot follow a command -- the
+//! machine is built before the first one runs.
+//!
+//! ```text
+//! machine rc2014
+//! board = cpm
+//! run
+//! wait out Press [SPACE]
+//! key \x20
+//! ```
+//!
 //! # The command line
 //!
 //! Its spellings are aliases for settings, applied over a config file's or
@@ -217,6 +231,20 @@ fn line_text(spec: &SerialSpec) -> String {
 /// The registry as [`Config::parse`] asks it: a machine's name and options,
 /// by the name a config file gives.
 pub type Machines<'a> = dyn Fn(&str) -> Option<(&'static str, &'static [OptionSpec])> + 'a;
+
+/// What a config file holds: the settings, and the commands after them,
+/// each with the number of the line it is on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Parsed {
+    pub config: Config,
+    pub commands: Vec<(usize, String)>,
+}
+
+/// Whether `text` is the kind of word an option's name is, which is what
+/// makes a line with an `=` in it a setting and not a command.
+fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
 
 /// One machine's settings: a value for each of its options.
 #[derive(Clone)]
@@ -433,14 +461,13 @@ impl Config {
         out
     }
 
-    /// The settings a config file's text stands for. `find` is the
-    /// registry: a machine's name and options, by name. An error names the
-    /// line it is on.
-    pub fn parse(
-        text: &str,
-        find: &Machines,
-    ) -> Result<Config, String> {
+    /// What a config file's text stands for: the settings, and the lines
+    /// after them that are commands, as written. `find` is the registry: a
+    /// machine's name and options, by name. An error names the line it is
+    /// on.
+    pub fn parse(text: &str, find: &Machines) -> Result<Parsed, String> {
         let mut config: Option<Config> = None;
+        let mut commands = Vec::new();
         for (n, line) in text.lines().enumerate() {
             let at = |e: String| format!("line {}: {e}", n + 1);
             let line = line.trim();
@@ -456,12 +483,19 @@ impl Config {
                 config = Some(Config::new(system, options));
                 continue;
             };
-            let Some((name, value)) = line.split_once('=') else {
-                return Err(at(format!("'{line}' is not 'name = value'")));
-            };
-            config.set(name.trim(), value.trim()).map_err(at)?;
+            match line.split_once('=').filter(|(name, _)| is_name(name.trim())) {
+                Some((name, value)) if commands.is_empty() => config.set(name.trim(), value.trim()).map_err(at)?,
+                Some((name, _)) => {
+                    return Err(at(format!(
+                        "'{}' is set after a command: the machine is built before its commands run",
+                        name.trim()
+                    )))
+                }
+                None => commands.push((n + 1, line.to_string())),
+            }
         }
-        config.ok_or_else(|| "no machine is named: 'machine NAME' goes first".to_string())
+        let config = config.ok_or_else(|| "no machine is named: 'machine NAME' goes first".to_string())?;
+        Ok(Parsed { config, commands })
     }
 
     /// The options the command line spells `arg`, in the order listed.
@@ -758,7 +792,7 @@ mod tests {
     fn a_config_file_reads_and_writes_back() {
         let text = "# a comment\n\nmachine test\nboot = tape\n  reel = tapes/my tape.bin  \nfpu=on\n\
                     tty1 = window\naux = tcp:2000\nfast-io = on\n";
-        let c = Config::parse(text, &find).unwrap();
+        let c = Config::parse(text, &find).unwrap().config;
         assert_eq!(c.choice("boot"), "tape");
         assert_eq!(c.given("reel"), Some(Path::new("tapes/my tape.bin")));
         assert!(c.flag("fpu") && c.flag("fast-io") && !c.flag("panel"));
@@ -768,11 +802,11 @@ mod tests {
             written,
             "machine test\nboot = tape\nreel = tapes/my tape.bin\nfpu = on\ntty1 = window\naux = tcp:2000\nfast-io = on\n"
         );
-        assert_eq!(Config::parse(&written, &find).unwrap(), c);
+        assert_eq!(Config::parse(&written, &find).unwrap(), Parsed { config: c, commands: vec![] });
         // nothing set is the machine alone
         assert_eq!(Config::new("test", OPTIONS).to_text(), "machine test\n");
         // and a command line lies over a file's settings
-        let mut c = Config::parse("machine test\nboot = tape\nfpu = on\n", &find).unwrap();
+        let mut c = Config::parse("machine test\nboot = tape\nfpu = on\n", &find).unwrap().config;
         c.apply(CommandLine { sub: "panel", disks: vec!["one.img".into()], ..Default::default() }).unwrap();
         assert_eq!(c.to_text(), "machine test\nboot = tape\nfpu = on\npanel = on\na = one.img\n");
     }
@@ -793,13 +827,24 @@ mod tests {
         }
     }
 
+    /// The lines after the settings that are not `word = value` are
+    /// commands, kept as written with their line numbers.
+    #[test]
+    fn the_lines_after_the_settings_are_commands() {
+        let text = "machine test\nfpu = on\n\n# start it\nbreak 40\n  key A=B \nwait out x = 1\nrun\n";
+        let parsed = Config::parse(text, &find).unwrap();
+        assert!(parsed.config.flag("fpu"));
+        let want = [(5, "break 40"), (6, "key A=B"), (7, "wait out x = 1"), (8, "run")];
+        assert_eq!(parsed.commands, want.map(|(n, text)| (n, text.to_string())));
+    }
+
     #[test]
     fn a_config_files_mistakes_name_their_line() {
         for (text, want) in [
             ("boot = tape\n", "line 1: 'boot = tape' comes before the machine"),
             ("machine pdp11\n", "line 1: unknown machine 'pdp11'"),
             ("machine test\n\nboot = drum\n", "line 3: boot: 'drum' is not one of"),
-            ("machine test\nrun\n", "line 2: 'run' is not 'name = value'"),
+            ("machine test\nrun\nfpu = on\n", "line 3: 'fpu' is set after a command"),
             ("machine test\ndrum = on\n", "line 2: test has no option 'drum'"),
             ("# nothing\n", "no machine is named"),
         ] {

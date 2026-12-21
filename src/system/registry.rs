@@ -19,7 +19,7 @@ use crate::bus::Bus;
 use crate::console::serial::{self, SerialSpec};
 use crate::console::{ConsoleEndpoint, Display};
 use crate::cpu::Cpu;
-use crate::system::config::{CommandLine, Config, Kind, OptionSpec, Pick, Scope, FAST_IO};
+use crate::system::config::{CommandLine, Config, Kind, OptionSpec, Parsed, Pick, Scope, FAST_IO};
 use crate::system::{altair680, altair8800, kaypro, obc6809, ray703, rc2014, sys09};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -946,10 +946,15 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
     },
 ];
 
-/// The settings a config file's text stands for (`config.rs` has the
-/// format); a machine is named as the registry names it, without tokens.
-pub fn parse_config(text: &str) -> Result<Config, String> {
-    Config::parse(text, &|name| SYSTEMS.iter().find(|s| s.name == name).map(|s| (s.name, s.options)))
+/// What a config file's text stands for (`config.rs` has the format): its
+/// settings, a machine named as the registry names it, without tokens, and
+/// its commands, each one the debug port would take.
+pub fn parse_config(text: &str) -> Result<Parsed, String> {
+    let parsed = Config::parse(text, &|name| SYSTEMS.iter().find(|s| s.name == name).map(|s| (s.name, s.options)))?;
+    for (line, command) in &parsed.commands {
+        crate::debug::protocol::parse(command).map_err(|e| format!("line {line}: {e}"))?;
+    }
+    Ok(parsed)
 }
 
 /// Split a system option into its system and subsystem halves, as the C++
@@ -1091,14 +1096,18 @@ mod tests {
     fn every_tokens_settings_survive_a_config_file() {
         for s in SYSTEMS {
             let line = |sub| CommandLine { sub, rom: Some("some/file.bin".into()), ..Default::default() };
-            assert_eq!(parse_config(&s.defaults().to_text()).unwrap(), s.defaults(), "{}", s.name);
+            assert_eq!(parse_config(&s.defaults().to_text()).unwrap().config, s.defaults(), "{}", s.name);
             for (token, _) in s.tokens() {
                 let config = s.config(line(token)).unwrap();
-                assert_eq!(parse_config(&config.to_text()).unwrap(), config, "{}-{token}", s.name);
+                assert_eq!(parse_config(&config.to_text()).unwrap().config, config, "{}-{token}", s.name);
             }
         }
         // a machine is named without tokens
         assert!(parse_config("machine ray703-panel\n").unwrap_err().contains("unknown machine"));
+        // and a command is one the debug port takes
+        let parsed = parse_config("machine ray703\nboot = ptb\nbreak 40\nrun\n").unwrap();
+        assert_eq!(parsed.commands, [(3, "break 40".to_string()), (4, "run".to_string())]);
+        assert_eq!(parse_config("machine ray703\nfrobnicate\n").unwrap_err(), "line 2: unknown command 'frobnicate'; try help");
     }
 
     /// The config files in the tree name machines and options there are.
@@ -1110,8 +1119,8 @@ mod tests {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|x| x == "cfg") {
                 let text = std::fs::read_to_string(&path).unwrap();
-                let config = parse_config(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-                assert_eq!(parse_config(&config.to_text()).unwrap(), config, "{}", path.display());
+                let config = parse_config(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display())).config;
+                assert_eq!(parse_config(&config.to_text()).unwrap().config, config, "{}", path.display());
                 seen += 1;
             }
         }

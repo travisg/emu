@@ -105,6 +105,24 @@ disc0 = rex/build/rex.img
 fast-io = on
 ```
 
+After the settings a config file can have commands, which run once the machine is built. They are
+the debug port's commands, with `wait` to block on what the machine prints:
+
+```
+machine rc2014
+board = cpm
+
+run
+wait out Press [SPACE] to activate console
+key \x20
+wait out Boot CP/M?
+key Y
+```
+
+A machine with commands starts halted, so `run` is one of them. A command that fails ends the
+emulator with a failing exit status, which makes a config file a test. `--do COMMAND` adds a command
+from the command line.
+
 The ones in `configs/` are there to be run and to be copied, and the launcher lists them.
 
 The launcher has three columns: the machines; for the one under the cursor, every ROM, tape,
