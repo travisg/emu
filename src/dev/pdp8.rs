@@ -21,6 +21,8 @@
 //!   keyboard at device 03 and the teleprinter at 04.
 //! - [`Pc8e`], the high-speed paper tape reader and punch, devices 01 and
 //!   02.
+//! - the RK8-E disk control and its RK05 drives, device 74, in
+//!   `dev::rk8e`.
 //!
 //! Time is the machine's cycles, tenths of a microsecond: a teletype's
 //! tenth of a second is a million of them at the machine's own rate, and
@@ -71,12 +73,34 @@ pub trait Device8: Send {
     /// Tear the punched tape off.
     fn tear_off(&mut self) {}
 
+    /// Put a disk in one of its drives, or take it out; `None` if it has
+    /// no drives.
+    fn change_disk(&mut self, _drive: usize, _image: Option<crate::console::DiskImage>) -> Option<Result<(), String>> {
+        None
+    }
+
+    /// Write the disk in one of its drives out to a new file; `None` if it
+    /// has no drives.
+    fn save_disk(&self, _drive: usize, _path: &std::path::Path) -> Option<Result<(), String>> {
+        None
+    }
+
+    /// Put in the drives the disks the last `load` read: the snapshot they
+    /// came in has been read to its end.
+    fn commit_loaded(&mut self) {}
+
     fn save(&self, w: &mut Writer);
     fn load(&mut self, r: &mut Reader) -> Result<(), String>;
 }
 
 /// A teletype's ten characters a second.
 const TTY_CHARS_PER_SEC: u64 = 10;
+/// The printer's rate under `--fast-io`: 9,600 baud, the fastest a KL8
+/// was strapped for. Not no time at all: software that prints by interrupt
+/// was written for a flag that rises some while after the character, and
+/// FORTRAN IV's run-time system loses its keyboard to one that rises on
+/// the next instruction.
+const FAST_CHARS_PER_SEC: u64 = 960;
 /// The reader's 300 frames a second and the punch's 50.
 const READER_FRAMES_PER_SEC: u64 = 300;
 const PUNCH_FRAMES_PER_SEC: u64 = 50;
@@ -102,9 +126,13 @@ const PUNCH_FRAMES_PER_SEC: u64 = 50;
 /// The keyboard sends as a Model 33 does: capitals only, with the eighth
 /// bit set, which is what DEC's software looks for. A key waits in the
 /// host's queue while the last one has not been read, so a paste is not
-/// lost, and comes no faster than ten a second. The printer has the
-/// character on the paper at once and raises its flag a character time
-/// later; a null or a rubout, which software sends as fill, prints nothing.
+/// lost, and comes no faster than ten a second -- under `--fast-io` too:
+/// software that takes its keys by interrupt into a buffer of one, as
+/// FORTRAN IV's run-time system does, loses all but the last of a line
+/// that arrives faster than it reads, and nothing ever typed faster. The
+/// printer has the character on the paper at once and raises its flag a
+/// character time later, a 9,600 baud one under `--fast-io`; a null or a
+/// rubout, which software sends as fill, prints nothing.
 pub struct Kl8e {
     console: ConsoleEndpoint,
     code: u8,
@@ -116,7 +144,11 @@ pub struct Kl8e {
     printing: u32,
     /// Cycles until the keyboard may hand over another character.
     keyboard_wait: u32,
-    char_cycles: u32,
+    /// A character time at the keyboard, and at the printer, which
+    /// `--fast-io` shortens.
+    key_cycles: u32,
+    print_cycles: u32,
+    hz: u64,
     fast_io: bool,
 }
 
@@ -137,7 +169,9 @@ impl Kl8e {
             interrupt_enable: true,
             printing: 0,
             keyboard_wait: 0,
-            char_cycles: (crate::cpu::pdp8::CLOCK_HZ / TTY_CHARS_PER_SEC) as u32,
+            key_cycles: (crate::cpu::pdp8::CLOCK_HZ / TTY_CHARS_PER_SEC) as u32,
+            print_cycles: (crate::cpu::pdp8::CLOCK_HZ / TTY_CHARS_PER_SEC) as u32,
+            hz: crate::cpu::pdp8::CLOCK_HZ,
             fast_io: false,
         }
     }
@@ -148,7 +182,7 @@ impl Kl8e {
             self.console.put_char(c);
         }
         // at least a cycle, so the flag is seen to rise after the print
-        self.printing = self.char_cycles.max(1);
+        self.printing = self.print_cycles.max(1);
     }
 }
 
@@ -207,7 +241,7 @@ impl Device8 for Kl8e {
             if let Some(key) = self.console.try_next_char() {
                 self.keyboard = key.to_ascii_uppercase() | 0o200;
                 self.keyboard_flag = true;
-                self.keyboard_wait = self.char_cycles;
+                self.keyboard_wait = self.key_cycles;
             }
         }
         self.interrupt_enable && (self.keyboard_flag || self.printer_flag)
@@ -221,14 +255,14 @@ impl Device8 for Kl8e {
     }
 
     fn set_pacing_hz(&mut self, hz: u64) {
-        if !self.fast_io {
-            self.char_cycles = (hz / TTY_CHARS_PER_SEC) as u32;
-        }
+        self.hz = hz;
+        self.key_cycles = (hz / TTY_CHARS_PER_SEC) as u32;
+        self.print_cycles = (hz / if self.fast_io { FAST_CHARS_PER_SEC } else { TTY_CHARS_PER_SEC }) as u32;
     }
 
     fn set_fast_io(&mut self) {
         self.fast_io = true;
-        self.char_cycles = 0;
+        self.set_pacing_hz(self.hz);
     }
 
     fn save(&self, w: &mut Writer) {
@@ -241,7 +275,9 @@ impl Device8 for Kl8e {
             interrupt_enable,
             printing,
             keyboard_wait,
-            char_cycles: _session_pacing,
+            key_cycles: _session_pacing,
+            print_cycles: _session_print_pacing,
+            hz: _session_rate,
             fast_io: _session_flag,
         } = self;
         w.u8(*keyboard);
@@ -661,18 +697,24 @@ mod tests {
         assert!(tty.poll(1));
     }
 
+    /// `--fast-io` prints at 9,600 baud, not in no time, and leaves the
+    /// keyboard its ten a second: a line must not arrive faster than
+    /// software that buffers one key can take it.
     #[test]
-    fn fast_io_prints_and_types_at_once() {
+    fn fast_io_prints_at_9600_baud_and_types_at_the_keyboards_rate() {
         let (mut tty, keys, _) = console();
         tty.set_fast_io();
         tty.set_pacing_hz(1_000_000);
         iot(&mut tty, 0o6046, 0o0301);
-        assert!(tty.poll(12) && iot(&mut tty, 0o6041, 0).1);
+        assert!(!tty.poll(1_000) && !iot(&mut tty, 0o6041, 0).1, "a millisecond: not yet");
+        assert!(tty.poll(41) && iot(&mut tty, 0o6041, 0).1, "1/960 s: done");
         keys.send(b'x').unwrap();
         keys.send(b'y').unwrap();
         tty.poll(12);
         assert_eq!(iot(&mut tty, 0o6036, 0).0, 0o330);
-        tty.poll(12);
+        tty.poll(99_000);
+        assert!(!iot(&mut tty, 0o6031, 0).1, "the second key is a tenth of a second behind the first");
+        tty.poll(1_000);
         assert_eq!(iot(&mut tty, 0o6036, 0).0, 0o331);
     }
 

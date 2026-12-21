@@ -203,11 +203,13 @@ pub struct TerminalFrontend {
     raw: Option<RawMode>,
     console: Option<Console>,
     open: Option<Open>,
+    /// Whether the end of input ends the run.
+    end_of_input_exits: bool,
 }
 
 impl TerminalFrontend {
     pub fn new(tx: Sender<u8>) -> Self {
-        TerminalFrontend { tx: Some(tx), raw: RawMode::enable(), console: None, open: None }
+        TerminalFrontend { tx: Some(tx), raw: RawMode::enable(), console: None, open: None, end_of_input_exits: true }
     }
 
     /// Ctrl-] was pressed: tell the run loop somebody is here, and show the
@@ -267,7 +269,7 @@ impl TerminalFrontend {
     /// the window is the teletype now -- but every byte except Ctrl-D/EOF
     /// is discarded rather than forwarded.
     pub fn new_idle() -> Self {
-        TerminalFrontend { tx: None, raw: RawMode::enable(), console: None, open: None }
+        TerminalFrontend { tx: None, raw: RawMode::enable(), console: None, open: None, end_of_input_exits: true }
     }
 }
 
@@ -280,11 +282,21 @@ impl ConsoleFrontend for TerminalFrontend {
         }
     }
 
+    fn set_end_of_input_exits(&mut self, exits: bool) {
+        self.end_of_input_exits = exits;
+    }
+
     fn run(&mut self, shutdown: Arc<AtomicBool>) {
+        let mut input_ended = false;
         loop {
             if shutdown.load(Ordering::SeqCst) {
                 println!("console stop requested, exiting");
                 return;
+            }
+            if input_ended {
+                // nothing more will be typed; wait for the run to end
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
             }
 
             // Wait for stdin with a timeout rather than blocking in a read, so
@@ -302,6 +314,10 @@ impl ConsoleFrontend for TerminalFrontend {
             // SAFETY: reading one byte into a stack buffer we own
             let n = unsafe { libc::read(0, buf.as_mut_ptr() as *mut libc::c_void, 1) };
             if n <= 0 {
+                if !self.end_of_input_exits {
+                    input_ended = true;
+                    continue;
+                }
                 println!("EOF on console, exiting");
                 shutdown.store(true, Ordering::SeqCst);
                 return;

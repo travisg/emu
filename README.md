@@ -25,6 +25,11 @@ A terminal-driven emulator for several vintage computer systems, written in Rust
 - **Kaypro II (Zilog Z80)**: boots CP/M 2.2 from a floppy image into an SDL2 window, with a
   keyboard and its bell, two floppy drives that keep what CP/M saves and format new disks, and a
   printer port.
+- **DEC PDP-8/E (12-bit)**: boots OS/8 off an RK05 pack on the terminal, with BASIC, FORTRAN IV
+  and Adventure on it, or loads a paper tape as the binary loader did (`-s pdp8-bin`). It is put
+  together from a list of devices, each at its own device codes, and everything about it is
+  octal, the emulator's console included. Written from DEC's description of the machine and
+  held to DEC's own instruction diagnostics.
 - **Raytheon 703 (1967, 16-bit)**: a machine with no ROM at all, running sixteen levels of real
   interrupts, an interrupt-driven teletype, a fixed-head disc and a working front panel. Not a
   port of anything — it is written from the manufacturer's manuals. See below.

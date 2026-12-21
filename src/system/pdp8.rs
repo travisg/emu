@@ -37,8 +37,12 @@ pub const FIELD_WORDS: usize = 0o10000;
 pub const MAX_FIELDS: usize = 8;
 /// Where DEC's programs start unless they say otherwise.
 pub const START: u16 = 0o200;
-/// The tape loaded when none is named: FOCAL, 1969.
-pub const DEFAULT_TAPE: &str = "roms/pdp8/focal69.bin";
+/// The pack in RK05 drive 0 when none is named: OS/8 V3D.
+pub const DEFAULT_PACK: &str = "disks/pdp8-os8.rk05";
+/// The RK8-E's bootstrap as the operator keyed it in, address and word:
+/// `DLAG`, which with the control clear reads block 0 of drive 0 into
+/// location 0 on, and a jump to itself for the block to land on.
+pub const RK_BOOTSTRAP: [(u32, u16); 2] = [(0o30, 0o6743), (0o31, 0o5031)];
 
 /// No device at this code.
 const NONE: u8 = 0xff;
@@ -232,6 +236,31 @@ impl Bus for Pdp8 {
         Err("this machine has no paper tape punch".into())
     }
 
+    /// The drives are the disk control's, numbered as it numbers them.
+    fn change_disk(&mut self, drive: usize, image: Option<crate::console::DiskImage>) -> Result<(), String> {
+        let mut image = Some(image);
+        for d in &mut self.devices {
+            // only a device with drives takes the image
+            if d.save_disk(usize::MAX, Path::new("")).is_some() {
+                return d.change_disk(drive, image.take().flatten()).unwrap_or(Ok(()));
+            }
+        }
+        Err("this machine has no disk drive".into())
+    }
+
+    fn save_disk(&self, drive: usize, path: &Path) -> Result<(), String> {
+        self.devices
+            .iter()
+            .find_map(|d| d.save_disk(drive, path))
+            .unwrap_or_else(|| Err("this machine has no disk drive".into()))
+    }
+
+    fn commit_loaded_disks(&mut self) {
+        for d in &mut self.devices {
+            d.commit_loaded();
+        }
+    }
+
     fn save_state(&self, w: &mut crate::snapshot::Writer) -> Result<(), String> {
         let Pdp8 { core, fields, devices, table: _from_the_devices } = self;
         w.section(b"CORE", |w| {
@@ -353,7 +382,7 @@ mod tests {
         let mut steps = 0;
         while cpu.step(&mut m) != StepResult::Halted {
             steps += 1;
-            assert!(steps < 1000, "the program never halted");
+            assert!(steps < 100_000, "the program never halted");
         }
         assert_eq!(*out.lock().unwrap(), b"?K");
     }

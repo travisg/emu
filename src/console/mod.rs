@@ -119,6 +119,12 @@ pub trait ConsoleFrontend {
     /// console; one with no terminal drops it.
     #[cfg(not(target_arch = "wasm32"))]
     fn set_console(&mut self, _console: terminal::Console) {}
+
+    /// Whether the end of the terminal's input ends the run, as Ctrl-D
+    /// does. It does unless the machine is being driven by commands, which
+    /// say themselves when it ends: then a closed stdin is only a keyboard
+    /// nobody is at.
+    fn set_end_of_input_exits(&mut self, _exits: bool) {}
 }
 
 /// A bell the machine rings and a frontend sounds: a count of rings, which
@@ -978,6 +984,23 @@ impl DiskImage {
                 .file()
                 .and_then(|f| f.seek(SeekFrom::Start(offset)).and_then(|_| f.write_all(buf)).and_then(|_| f.flush())),
         }
+    }
+}
+
+impl DiskImage {
+    /// Write `buf` at `offset`, lengthening the disk with zeros to reach
+    /// it if it stops short: for an image that may hold less than the
+    /// whole of its medium, as a pack's does when only what was used was
+    /// ever written.
+    pub fn write_at_extending(&mut self, offset: u64, buf: &[u8]) -> io::Result<()> {
+        let end = offset + buf.len() as u64;
+        if end > self.size()? {
+            match &mut self.copy {
+                Some(c) => c.resize(end as usize, 0),
+                None => self.file()?.set_len(end)?,
+            }
+        }
+        self.write_at(offset, buf)
     }
 }
 

@@ -103,3 +103,12 @@ roms/703/tapes/394002B.bin      27f694d68db6ccb21d045f97f7715c30a3181d380984cc78
 roms/703/tapes/392325.bin       4c45d4ff62a0eb602412e95076fbb6976236463754e342850bb4795b999b50db  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/392325.bin
 roms/703/tapes/390470.BIN       cc0df9070e4463359b14100161a05fef1264a11e24cc57248fe134adc736486b  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390470.BIN
 roms/703/tapes/PTIOS_SYM.bin    034df3b3668b8796f2f8dd4ecc319a1c0d15e682295ac8e508beff2b6bedbf1a  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/PTIOS_SYM.bin
+
+# DEC PDP-8/E: OS/8 V3D on an RK05 pack, as the PiDP-8/I software project
+# builds it from DEC's distribution tapes -- its `boot` image: the system
+# patched, with BASIC, FORTRAN IV, U/W FOCAL, PAL8, TECO, a C compiler and
+# the project's other add-ons. In simh's layout, a word to two bytes low
+# byte first, and shorter than a whole pack: it stops at the last block
+# written. Writes go through to it, so it stops matching this hash once it
+# has been written to (test/run_pdp8_os8_test.sh works on a copy).
+disks/pdp8-os8.rk05             df718d488e03815d5d2f6a71a1ee340d6a290b1f7bae542072cbddd00fce9e76  https://tangentsoft.com/pidp8i/uv/v3d.rk05

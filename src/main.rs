@@ -665,6 +665,9 @@ fn main() -> ExitCode {
     } else if args.halt {
         println!("halted; run from the debugger to start");
     }
+    // commands say when the run ends; with them a closed stdin is only a
+    // keyboard nobody is at
+    frontend.set_end_of_input_exits(!scripted);
     if let (Some(server), true) = (&server, interactive) {
         frontend.set_console(emu::console::terminal::Console { server: server.clone(), wake });
     }

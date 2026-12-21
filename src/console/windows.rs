@@ -105,6 +105,7 @@ pub struct WindowsFrontend {
     /// The emulator's own console, for the terminal: with the guest's
     /// console in a window it is still there behind Ctrl-].
     emu_console: Option<crate::console::terminal::Console>,
+    end_of_input_exits: bool,
 }
 
 impl WindowsFrontend {
@@ -155,6 +156,7 @@ impl WindowsFrontend {
             beeper,
             console_window,
             emu_console: None,
+            end_of_input_exits: true,
         })
     }
 
@@ -285,6 +287,10 @@ impl ConsoleFrontend for WindowsFrontend {
         self.emu_console = Some(console);
     }
 
+    fn set_end_of_input_exits(&mut self, exits: bool) {
+        self.end_of_input_exits = exits;
+    }
+
     fn run(&mut self, shutdown: Arc<AtomicBool>) {
         // The terminal runs on its own thread either way: feeding the
         // keystroke channel when it is the console, or in idle mode --
@@ -299,6 +305,7 @@ impl ConsoleFrontend for WindowsFrontend {
         if let Some(console) = self.emu_console.take() {
             terminal.set_console(console);
         }
+        terminal.set_end_of_input_exits(self.end_of_input_exits);
         let pump_shutdown = Arc::clone(&shutdown);
         let pump = std::thread::spawn(move || {
             terminal.run(pump_shutdown);

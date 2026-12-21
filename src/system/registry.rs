@@ -429,17 +429,63 @@ fn build_pdp8(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> 
         (false, Some(_)) => return Err(invalid("a tape for the reader, and no reader: pc8e is off".into())),
         (false, None) => {}
     }
+    // The disk control and a pack in each drive that names one. A pack
+    // that was named has to be there; drive 0's default is looked for, and
+    // a drive it is not in stays empty unless the machine is to boot off it.
+    let boot = config.choice("boot");
+    let named: Vec<(usize, Option<PathBuf>, bool)> = ["rk0", "rk1", "rk2", "rk3"]
+        .iter()
+        .enumerate()
+        .map(|(drive, name)| (drive, config.file(name), config.given(name).is_some() || (drive == 0 && boot == "rk")))
+        .collect();
+    if config.flag("rk8e") {
+        let mut rk8e = crate::dev::rk8e::Rk8e::new();
+        for (drive, path, wanted) in named {
+            let Some(path) = path else {
+                continue;
+            };
+            if !wanted && !path.is_file() {
+                continue;
+            }
+            let image = crate::console::DiskImage::open(path.clone()).map_err(|e| {
+                io::Error::new(io::ErrorKind::NotFound, format!("pdp8: RK05 drive {drive}: {e} (tools/fetch-roms.py)"))
+            })?;
+            rk8e.mount(drive, Some(image)).map_err(invalid)?;
+            println!("pdp8: RK05 drive {drive} has {}.", path.display());
+        }
+        bus.attach(Box::new(rk8e)).map_err(invalid)?;
+    } else if boot == "rk" || named.iter().any(|(drive, _, wanted)| *wanted && *drive != 0) {
+        return Err(invalid("a pack, and no disk control: rk8e is off".into()));
+    }
     if config.flag("fast-io") {
         bus.set_fast_io();
     }
     let mut cpu = crate::cpu::pdp8::Cpu8::new();
-    // The operator read a program in with the binary loader and started it
-    // at 0200; the factory stands in for both.
-    let tape = config.path("tape");
-    let frames = std::fs::read(&tape).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", tape.display())))?;
-    let words = bus.load_bin(&frames).map_err(|e| invalid(format!("{}: {e}", tape.display())))?;
-    println!("pdp8: {words} words loaded off {}; starting at {:04o}.", tape.display(), pdp8::START);
-    cpu.set_start(0, pdp8::START);
+    match boot {
+        // The operator read a program in with the binary loader and
+        // started it at 0200; the factory stands in for both.
+        "bin" => {
+            let Some(tape) = config.given("tape") else {
+                return Err(invalid("pdp8-bin needs the tape to load: -r FILE".into()));
+            };
+            let frames =
+                std::fs::read(tape).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", tape.display())))?;
+            let words = bus.load_bin(&frames).map_err(|e| invalid(format!("{}: {e}", tape.display())))?;
+            println!("pdp8: {words} words loaded off {}; starting at {:04o}.", tape.display(), pdp8::START);
+            cpu.set_start(0, pdp8::START);
+        }
+        // The RK8-E's bootstrap, the two words an operator keyed in at 30:
+        // with everything clear, DLAG reads block 0 of drive 0 into
+        // location 0 on, and the jump to itself waits for the block to
+        // land on it.
+        _ => {
+            for (at, word) in pdp8::RK_BOOTSTRAP {
+                bus.set_word(at, word);
+            }
+            println!("pdp8: the RK8-E bootstrap is keyed in; starting at {:04o}.", pdp8::RK_BOOTSTRAP[0].0);
+            cpu.set_start(0, pdp8::RK_BOOTSTRAP[0].0 as u16);
+        }
+    }
     Ok(Machine { cpu: Box::new(cpu), bus: Box::new(bus), display: None, throttle_hz: None, control: None, panel: None })
 }
 
@@ -895,13 +941,26 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
     },
     SystemDescriptor {
         name: "pdp8",
-        title: "DEC PDP-8/E: a BIN paper tape, loaded as the binary loader would and run at 0200",
+        title: "DEC PDP-8/E: OS/8 off an RK05 pack",
         cpu: "pdp8",
         radix: crate::cpu::Radix::Octal,
         factory: build_pdp8,
         clock_hz: Some(crate::cpu::pdp8::CLOCK_HZ),
         options: &[
-            OptionSpec::rom("tape", "the BIN paper tape that is loaded and run", pdp8::DEFAULT_TAPE),
+            OptionSpec::rom("rk0", "the RK05 pack in drive 0, which the machine boots off", pdp8::DEFAULT_PACK),
+            OptionSpec::choice(
+                "boot",
+                "how the machine is started",
+                &[
+                    Pick { name: "rk", help: "the RK8-E bootstrap, off the pack in drive 0: -r is the pack", rom: None },
+                    Pick {
+                        name: "bin",
+                        help: "-r is a BIN paper tape, loaded as the binary loader would and run at 0200",
+                        rom: Some("tape"),
+                    },
+                ],
+            ),
+            OptionSpec::file("tape", "the BIN paper tape boot=bin loads and runs", None),
             OptionSpec::choice(
                 "memory",
                 "how much core is installed",
@@ -918,17 +977,29 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             ),
             OptionSpec::device("pc8e", "the PC8-E high-speed paper tape reader and punch, devices 01 and 02"),
             OptionSpec::file("reader", "the paper tape in the high-speed reader", None),
+            OptionSpec::device("rk8e", "the RK8-E disk control and its four RK05 drives, device 74"),
+            OptionSpec::disk("rk1", "the pack in RK05 drive 1", None),
+            OptionSpec::disk("rk2", "the pack in RK05 drive 2", None),
+            OptionSpec::disk("rk3", "the pack in RK05 drive 3", None),
             FAST_IO,
         ],
         refused: &[],
         launch: Launch {
             name: "DEC PDP-8/E",
-            modes: &[LaunchMode {
-                variant: "",
-                what: "BIN paper tape",
-                media: Media::Rom(Files { dirs: &["roms/pdp8"], exts: &["bin", "bn"], name_has: "", size: FileSize::Any }),
-                fetch: FETCH_ROMS,
-            }],
+            modes: &[
+                LaunchMode {
+                    variant: "",
+                    what: "RK05 pack to boot",
+                    media: Media::Rom(Files { dirs: &["disks"], exts: &["rk05"], name_has: "", size: FileSize::Any }),
+                    fetch: FETCH_ROMS,
+                },
+                LaunchMode {
+                    variant: "bin",
+                    what: "BIN paper tape",
+                    media: Media::Rom(Files { dirs: &["roms/pdp8"], exts: &["bin", "bn"], name_has: "", size: FileSize::Any }),
+                    fetch: "a tape of your own, in roms/pdp8",
+                },
+            ],
             needs: &[],
         },
     },
@@ -1321,6 +1392,7 @@ mod tests {
         let desc = find("pdp8").unwrap();
         let build = |sets: &[(&str, &str)]| {
             let mut config = desc.defaults();
+            config.set("boot", "bin").unwrap();
             config.set("tape", tape.to_str().unwrap()).unwrap();
             for (name, text) in sets {
                 config.set(name, text).unwrap();
@@ -1346,6 +1418,37 @@ mod tests {
         // a tape that is not one is refused by name
         std::fs::write(&tape, [0u8; 64]).unwrap();
         assert!(build(&[]).err().unwrap().to_string().contains("nothing but leader"));
+
+        // Booting off a pack: the bootstrap at 30 reads block 0 over
+        // itself, and what was the jump to itself is the pack's word.
+        let pack = dir.join("pack.rk05");
+        let mut block: Vec<u8> = Vec::new();
+        for word in 0..256u16 {
+            // block 0 is HLTs but for its word 31, a CLA
+            block.extend((if word == 0o31 { 0o7200u16 } else { 0o7402 }).to_le_bytes());
+        }
+        std::fs::write(&pack, &block).unwrap();
+        let boot = |sets: &[(&str, &str)]| {
+            let mut config = desc.defaults();
+            config.set("rk0", pack.to_str().unwrap()).unwrap();
+            config.set("fast-io", "on").unwrap();
+            for (name, text) in sets {
+                config.set(name, text).unwrap();
+            }
+            let (_tx, rx) = std::sync::mpsc::channel();
+            (desc.factory)(&config, ConsoleEndpoint::new(rx, Box::new(Vec::new())))
+        };
+        let mut m = boot(&[]).unwrap();
+        assert_eq!(m.cpu.pc(), 0o30);
+        assert_eq!(m.cpu.step(&mut *m.bus), StepResult::Ok, "DLAG");
+        assert_eq!(m.cpu.step(&mut *m.bus), StepResult::Ok, "the pack's CLA, where the jump was");
+        assert_eq!(m.cpu.step(&mut *m.bus), StepResult::Halted, "and its HLT at 32");
+        assert_eq!(m.cpu.pc(), 0o33);
+        // a pack with no control to put it in, and a pack that is not there
+        assert!(boot(&[("rk8e", "off")]).err().unwrap().to_string().contains("no disk control"));
+        let missing = dir.join("none.rk05");
+        let err = boot(&[("rk1", missing.to_str().unwrap())]).err().unwrap().to_string();
+        assert!(err.contains("RK05 drive 1"), "{err}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

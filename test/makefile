@@ -9,7 +9,7 @@ LINKFLAGS := -ni
 # C++ tree; objcopy does the same job for a contiguous image.
 OBJCOPY   := objcopy
 
-.PHONY: all clean launcher-test altair680-basic-test altair680-irq-test altair8800-basic-test altair8800-cpm-test altair8800-irq-test basic6809-test kaypro-zex-test rc2014-basic-test rc2014-cpm-test rc2014-ctc-test rc2014-zex-test snapshot-test
+.PHONY: all clean pdp8-os8-test launcher-test altair680-basic-test altair680-irq-test altair8800-basic-test altair8800-cpm-test altair8800-irq-test basic6809-test kaypro-zex-test rc2014-basic-test rc2014-cpm-test rc2014-ctc-test rc2014-zex-test snapshot-test
 
 # The 6809 sources, all built in place under 6809/. memtest is the only one
 # meant to run; the other two exist to be assembled. README.md says which is
@@ -46,6 +46,10 @@ basic6809-test:
 
 # The launcher on a pty: bare emu opens the menu, the choice runs, the
 # terminal comes back as it was. Its only guest is the 703 demo.
+# The PDP-8/E under OS/8, off a scratch copy of its pack.
+pdp8-os8-test:
+	./run_pdp8_os8_test.sh
+
 launcher-test: ray703-demo
 	./run_launcher_test.py
 
