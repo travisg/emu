@@ -10,7 +10,8 @@
 //!
 //! The machines and what each can be given come from the registry's
 //! `launch` entries (`catalog`), resolved against the files under the
-//! directory the emulator runs from; the picker (`picker`) turns the
+//! directory the emulator runs from, with the config files in its
+//! `configs` directory beside them; the picker (`picker`) turns the
 //! choice into an ordinary command line, which `main` then parses as if it
 //! had been typed. So the launcher can start nothing the command line
 //! cannot, and the line it prints is the way to start the same thing again.

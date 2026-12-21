@@ -105,7 +105,7 @@ pub struct Launch {
 impl SystemDescriptor {
     /// The rom the machine runs when `-r` names none.
     pub fn default_rom(&self) -> &'static str {
-        match self.options.iter().find(|o| o.name == "rom").map(|o| &o.kind) {
+        match self.spelled(crate::system::config::Arg::Rom).next().map(|o| &o.kind) {
             Some(Kind::File(Some(rom))) => rom,
             _ => panic!("{}: no rom option with a default", self.name),
         }
@@ -143,15 +143,22 @@ impl SystemDescriptor {
         Config::new(self.name, self.options)
     }
 
-    /// The settings a command line stands for; `line.sub` is what followed
-    /// the name in `-s`.
+    /// The settings a command line stands for, over the defaults;
+    /// `line.sub` is what followed the name in `-s`.
     pub fn config(&self, line: CommandLine) -> Result<Config, String> {
+        let mut config = self.defaults();
+        self.apply(&mut config, line)?;
+        Ok(config)
+    }
+
+    /// Lay a command line over this machine's settings.
+    pub fn apply(&self, config: &mut Config, line: CommandLine) -> Result<(), String> {
         for token in line.sub.split('-') {
             if let Some((_, why)) = self.refused.iter().find(|(t, _)| *t == token) {
                 return Err(why.to_string());
             }
         }
-        Config::from_command_line(self.name, self.options, line)
+        config.apply(line)
     }
 }
 
@@ -235,7 +242,16 @@ fn altair_panel(state: &crate::console::AltairPanel) -> (crate::console::AltairP
 fn build_altair680(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machine> {
     let panel = config.flag("panel");
     let vt100 = config.flag("vt100").then(|| altair_vt100(&mut console));
-    let bus = altair680::Altair680::new(&config.rom(), console, &config.subsystem())?;
+    let straps = if config.flag("noterm") { altair680::STRAP_NO_TERMINAL } else { 0 };
+    // the operator loads the tape through the monitor's L, at a terminal
+    let tape = (config.choice("boot") == "basic").then(|| config.path("tape"));
+    if tape.is_some() && straps != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "altair680: BASIC's tape loads through the monitor, which noterm straps out",
+        ));
+    }
+    let bus = altair680::Altair680::open(&config.path("rom"), tape.as_deref(), straps, console)?;
     let mut cpu = crate::cpu::m6800::Cpu6800::new();
     let (mut panel_display, mut control, mut run_lamp, mut throttle_hz) = (None, None, None, None);
     if panel {
@@ -285,16 +301,28 @@ fn mount_altair8800_disks(bus: &mut altair8800::Altair8800, config: &Config) -> 
 fn build_altair8800(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machine> {
     let panel = config.flag("panel");
     let vt100 = config.flag("vt100").then(|| altair_vt100(&mut console));
-    let sub = config.subsystem();
-    let rom = config.rom();
-    // the disk machine's -r is its boot PROM, not BASIC's tape
-    let rom = if altair8800::Altair8800::boots_from_prom(&sub) && rom == Path::new(altair8800::DEFAULT_ROM) {
-        println!("boot prom is {}", altair8800::DBL_ROM);
-        Path::new(altair8800::DBL_ROM)
-    } else {
-        rom.as_path()
+    // What the machine is built around, as its constructor names it: a
+    // BASIC tape for the bootstrap keyed for it, a memory image with or
+    // without the disk controller, or the controller and its boot PROM.
+    let refuse = |why: &str| Err(io::Error::new(io::ErrorKind::InvalidInput, format!("altair8800: {why}")));
+    let (sub, rom) = match (config.choice("boot"), config.flag("disk")) {
+        ("image", disk) => match config.given("image") {
+            Some(image) => (if disk { "image-disk" } else { "image" }, image.to_path_buf()),
+            None => return refuse("boot=image needs the image: -r FILE"),
+        },
+        ("prom", true) => {
+            if config.given("prom").is_none() {
+                println!("boot prom is {}", altair8800::DBL_ROM);
+            }
+            ("disk", config.path("prom"))
+        }
+        ("prom", false) => return refuse("the boot PROM is the disk machine's: altair8800-disk"),
+        (basic, false) => (basic, config.path("tape")),
+        (_, true) => {
+            return refuse("a BASIC tape beside the disk controller is not built: altair8800-disk or altair8800-image-disk")
+        }
     };
-    let mut bus = altair8800::Altair8800::new(rom, console, &sub)?;
+    let mut bus = altair8800::Altair8800::new(&rom, console, sub)?;
     mount_altair8800_disks(&mut bus, config)?;
     if let Some(line) = open_serial(config)? {
         bus.attach_serial(line);
@@ -316,7 +344,7 @@ fn build_altair8800(config: &Config, mut console: ConsoleEndpoint) -> io::Result
 }
 
 fn build_rc2014(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> {
-    let mut bus = rc2014::Rc2014::new(&config.rom(), console, &config.subsystem())?;
+    let mut bus = rc2014::Rc2014::new(&config.path("rom"), console, &config.subsystem())?;
     if config.flag("fast-io") {
         bus.set_fast_io();
     }
@@ -344,7 +372,7 @@ fn build_rc2014(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine
 fn build_sys09(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> {
     Ok(Machine {
         cpu: Box::new(crate::cpu::m6809::Cpu6809::new()),
-        bus: Box::new(sys09::System09::new(&config.rom(), console, &config.subsystem())?),
+        bus: Box::new(sys09::System09::new(&config.path("rom"), console, &config.subsystem())?),
         display: None,
         throttle_hz: None,
         control: None,
@@ -353,7 +381,7 @@ fn build_sys09(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine>
 }
 
 fn build_obc6809(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> {
-    let mut bus = obc6809::Obc6809::new(&config.rom(), console, &config.subsystem())?;
+    let mut bus = obc6809::Obc6809::new(&config.path("rom"), console, &config.subsystem())?;
     if config.flag("fast-io") {
         bus.set_fast_io();
     }
@@ -383,10 +411,14 @@ fn host_time_of_day() -> u32 {
 
 fn build_ray703(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machine> {
     // The windows are the factory's: the machine knows nothing about
-    // displays, and takes the boot mode alone.
+    // displays, and takes the boot mode and the file it starts from.
     let (panel, tty, tape) = (config.flag("panel"), config.flag("tty"), config.flag("tape"));
-    let sub = config.subsystem();
-    let sub = sub.as_str();
+    let boot = config.choice("boot");
+    let (sub, start) = match boot {
+        "ptb" => ("ptb", config.path("reader")),
+        "load" => ("load", config.path("disc0")),
+        _ => ("", config.path("image")),
+    };
 
     let mut cpu = crate::cpu::ray703::Cpu703::new();
 
@@ -429,7 +461,15 @@ fn build_ray703(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Mac
         tty_display = Some(crate::console::TtyDisplay { paper, line: None });
     }
 
-    let mut bus = ray703::Ray703::new(&config.rom(), console, sub)?;
+    let mut bus = ray703::Ray703::new(&start, console, sub)?;
+    // A tape named for a machine PTB is not loading waits in the high speed
+    // reader for whatever the machine runs to read it.
+    if let (false, Some(tape)) = (boot == "ptb", config.given("reader")) {
+        let frames =
+            std::fs::read(tape).map_err(|e| io::Error::new(e.kind(), format!("tape {}: {e}", tape.display())))?;
+        bus.load_tape(0, frames).map_err(io::Error::other)?;
+        println!("703: {} is in the high speed reader.", tape.display());
+    }
     // The one thing the 703 needs that the other machines don't: an operator
     // at the front panel. PTB is keyed in with the index register preset to
     // the load origin, and a booted tape's start address keyed into the PC,
@@ -493,16 +533,32 @@ fn build_ray703(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Mac
     if let Some(rack) = &rack {
         bus.attach_disc_rack(rack.clone());
     }
-    // The disc images mount like the Kaypro's floppy: fixed names under
-    // disks/, non-fatal, gitignored. A file that simply is not there is a
-    // drive that was never installed, and stays silent. The load subsystem
-    // has already put `-r` in unit 0, and the boot disc the user named
-    // outranks whatever the working directory holds.
+    // The disc images mount like the Kaypro's floppy: by default fixed
+    // names under disks/, gitignored, and one that simply is not there is
+    // a drive that was never installed and stays silent. A disc that was
+    // named has to mount. The load boot has already put its disc in unit 0.
     for unit in 0..crate::dev::disc74601::DISC_UNITS {
         if sub == "load" && unit == 0 {
             continue;
         }
-        bus.mount_disc(unit, Path::new(&format!("disks/ray703-disc{unit}.img")));
+        let name = format!("disc{unit}");
+        match config.given(&name) {
+            Some(path) => {
+                if !bus.mount_disc(unit, path) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "could not mount '{}' on disc unit {unit} (missing, unreadable, \
+                             or not exactly 770,048 bytes)",
+                            path.display()
+                        ),
+                    ));
+                }
+            }
+            None => {
+                bus.mount_disc(unit, &config.path(&name));
+            }
+        }
     }
 
     Ok(Machine {
@@ -526,7 +582,7 @@ fn build_kaypro(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine
         control: crate::console::DriveControl(ctl_tx.clone()),
     };
     let (mut bus, display) = kaypro::Kaypro::new(
-        &config.rom(),
+        &config.path("rom"),
         Path::new(kaypro::VIDEO_ROM),
         &floppy,
         Path::new(kaypro::DEFAULT_FLOPPY),
@@ -576,7 +632,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         // 7.3728 MHz crystal the 6809 divides by four, so the E clock the
         // datasheet's cycle counts tick at is 1.8432 MHz.
         clock_hz: Some(1_843_200),
-        options: &[OptionSpec::rom(sys09::DEFAULT_ROM), FAST_IO],
+        options: &[OptionSpec::rom("rom", "the rom, as Intel HEX", sys09::DEFAULT_ROM), FAST_IO],
         refused: &[("obc", "the 6809 one-board computer is a system of its own: -s 6809obc")],
         launch: Launch {
             name: "System09",
@@ -596,7 +652,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         factory: build_obc6809,
         // the 68B09's 8 MHz oscillator divided by four
         clock_hz: Some(obc6809::CLOCK_HZ),
-        options: &[OptionSpec::rom(obc6809::DEFAULT_ROM), FAST_IO],
+        options: &[OptionSpec::rom("rom", "the rom, as Intel HEX", obc6809::DEFAULT_ROM), FAST_IO],
         refused: &[],
         launch: Launch {
             name: "6809 one-board computer",
@@ -616,15 +672,20 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         factory: build_altair680,
         clock_hz: Some(ALTAIR680_CLOCK_HZ),
         options: &[
-            OptionSpec::rom(altair680::DEFAULT_ROM),
+            OptionSpec::rom("rom", "the prom monitor's rom", altair680::DEFAULT_ROM),
             OptionSpec::choice(
                 "boot",
                 "what the machine comes up in",
                 &[
-                    Pick { name: "monitor", help: "the prom monitor; -r is its rom" },
-                    Pick { name: "basic", help: "loads 680 BASIC off its paper tape: -r roms/mits680b/basic680.s19" },
+                    Pick { name: "monitor", help: "the prom monitor; -r is its rom", rom: None },
+                    Pick {
+                        name: "basic",
+                        help: "loads 680 BASIC off its paper tape: -r roms/mits680b/basic680.s19",
+                        rom: Some("tape"),
+                    },
                 ],
             ),
+            OptionSpec::file("tape", "the BASIC tape boot=basic loads through the monitor", Some(altair680::BASIC_TAPE)),
             OptionSpec::flag("noterm", "strapped for no terminal: reset jumps to 0"),
             OptionSpec::window("panel", "the front panel in a window; starts halted"),
             OptionSpec::window("vt100", "the console's VT100 terminal in a window"),
@@ -674,21 +735,25 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         factory: build_altair8800,
         clock_hz: Some(altair8800::CLOCK_HZ),
         options: &[
-            OptionSpec::rom(altair8800::DEFAULT_ROM),
+            OptionSpec::rom("tape", "the BASIC tape the bootstrap loads", altair8800::DEFAULT_ROM),
             OptionSpec::choice(
                 "boot",
-                "what the bootstrap is keyed for",
+                "what the machine is started by",
                 &[
-                    Pick { name: "8k", help: "for 8K BASIC 4.x, its tape given with -r" },
-                    Pick { name: "4k", help: "for 4K BASIC: -r roms/altair8800/basic4k40.tap" },
-                    Pick { name: "ext", help: "for Extended BASIC 4.x, its tape given with -r" },
-                    Pick { name: "image", help: "-r is a memory image, run from address 0" },
+                    Pick { name: "8k", help: "the bootstrap keyed for 8K BASIC 4.x, its tape given with -r", rom: None },
+                    Pick { name: "4k", help: "for 4K BASIC: -r roms/altair8800/basic4k40.tap", rom: None },
+                    Pick { name: "ext", help: "for Extended BASIC 4.x, its tape given with -r", rom: None },
+                    Pick { name: "image", help: "-r is a memory image, run from address 0", rom: Some("image") },
+                    Pick { name: "prom", help: "the DBL PROM boots drive 0, as altair8800-disk does", rom: Some("prom") },
                 ],
             ),
-            OptionSpec::flag("disk", "88-DCDD floppies; boots drive 0 by the DBL PROM, -r roms/altair8800/dbl.hex"),
+            OptionSpec::file("image", "the memory image boot=image runs", None),
+            OptionSpec::file("prom", "the disk boot loader's PROM, as Intel HEX", Some(altair8800::DBL_ROM)),
+            OptionSpec::flag("disk", "88-DCDD floppies; boots drive 0 by the DBL PROM, -r roms/altair8800/dbl.hex")
+                .implying(&[("boot", "prom")]),
             OptionSpec::window("panel", "the front panel in a window; starts stopped"),
             OptionSpec::window("vt100", "the console's VT100 terminal in a window"),
-            OptionSpec::disk("drive0", "floppy drive 0 of altair8800-disk, default disks/altair8800-cpm.dsk", Some(altair8800::DEFAULT_DISK)),
+            OptionSpec::disk("drive0", "floppy drive 0 of altair8800-disk", Some(altair8800::DEFAULT_DISK)),
             OptionSpec::disk("drive1", "floppy drive 1", None),
             OptionSpec::disk("drive2", "floppy drive 2", None),
             OptionSpec::disk("drive3", "floppy drive 3", None),
@@ -751,8 +816,8 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         // The stock Kaypro II Z80 rate (the 5 MHz machines came later).
         clock_hz: Some(kaypro::CLOCK_HZ),
         options: &[
-            OptionSpec::rom(kaypro::DEFAULT_ROM),
-            OptionSpec::disk("a", "drive A, default disks/mbasic-games.img", Some(kaypro::DEFAULT_FLOPPY)),
+            OptionSpec::rom("rom", "the boot rom", kaypro::DEFAULT_ROM),
+            OptionSpec::disk("a", "drive A", Some(kaypro::DEFAULT_FLOPPY)),
             OptionSpec::disk("b", "drive B, empty unless given", None),
             OptionSpec::line("serial", kaypro::SERIAL_PORT, false),
             OptionSpec::printer(kaypro::PRINTER_PORT),
@@ -781,22 +846,25 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         cpu: "703",
         factory: build_ray703,
         clock_hz: Some(crate::cpu::ray703::CLOCK_HZ),
-        // The four disc units mount disks/ray703-disc0..3.img by name and
-        // are not options.
         options: &[
-            OptionSpec::rom(ray703::DEFAULT_ROM),
+            OptionSpec::rom("image", "the core image at word 0, or the absolute tape, boot=image starts", ray703::DEFAULT_ROM),
             OptionSpec::choice(
                 "boot",
                 "how the machine is started",
                 &[
-                    Pick { name: "image", help: "-r is a core image at word 0, or an absolute tape" },
-                    Pick { name: "ptb", help: "key in PTB; -r is the paper tape it reads" },
-                    Pick { name: "load", help: "press LOAD; -r is the boot disc for unit 0" },
+                    Pick { name: "image", help: "-r is a core image at word 0, or an absolute tape", rom: None },
+                    Pick { name: "ptb", help: "key in PTB; -r is the paper tape it reads", rom: Some("reader") },
+                    Pick { name: "load", help: "press LOAD; -r is the boot disc for unit 0", rom: Some("disc0") },
                 ],
             ),
+            OptionSpec::file("reader", "the paper tape in the high speed reader", Some(ray703::DEFAULT_TAPE)),
             OptionSpec::window("panel", "front panel and disc rack window; starts halted"),
             OptionSpec::window("tty", "the teletype in a window"),
             OptionSpec::window("tape", "the paper tape reader and punch in a window"),
+            OptionSpec::disk("disc0", "disc unit 0; a default that is not there is no drive", Some("disks/ray703-disc0.img")),
+            OptionSpec::disk("disc1", "disc unit 1", Some("disks/ray703-disc1.img")),
+            OptionSpec::disk("disc2", "disc unit 2", Some("disks/ray703-disc2.img")),
+            OptionSpec::disk("disc3", "disc unit 3", Some("disks/ray703-disc3.img")),
             OptionSpec::line("tty1", ray703::SERIAL_PORTS[0], true),
             OptionSpec::line("tty2", ray703::SERIAL_PORTS[1], true),
             OptionSpec::line("tty3", ray703::SERIAL_PORTS[2], true),
@@ -843,16 +911,16 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         // can.
         clock_hz: Some(rc2014::CLOCK_HZ),
         options: &[
-            OptionSpec::rom(rc2014::DEFAULT_ROM),
+            OptionSpec::rom("rom", "the rom module's image", rc2014::DEFAULT_ROM),
             OptionSpec::choice(
                 "board",
                 "which RC2014",
                 &[
-                    Pick { name: "classic", help: "32K BASIC over a 32K RAM module" },
-                    Pick { name: "cpm", help: "RC2014 Pro: CP/M on a compact flash card" },
+                    Pick { name: "classic", help: "32K BASIC over a 32K RAM module", rom: None },
+                    Pick { name: "cpm", help: "RC2014 Pro: CP/M on a compact flash card", rom: None },
                 ],
             ),
-            OptionSpec::disk("card", "the cpm card, default disks/rc2014-cf.img", Some(rc2014::DEFAULT_CF)),
+            OptionSpec::disk("card", "the cpm card", Some(rc2014::DEFAULT_CF)),
             OptionSpec::line("serial", rc2014::SERIAL_PORT, false),
             FAST_IO,
         ],
@@ -877,6 +945,12 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         },
     },
 ];
+
+/// The settings a config file's text stands for (`config.rs` has the
+/// format); a machine is named as the registry names it, without tokens.
+pub fn parse_config(text: &str) -> Result<Config, String> {
+    Config::parse(text, &|name| SYSTEMS.iter().find(|s| s.name == name).map(|s| (s.name, s.options)))
+}
 
 /// Split a system option into its system and subsystem halves, as the C++
 /// `System::Factory` does: `rc2014-cpm` is the `rc2014` system, subsystem `cpm`.
@@ -1009,6 +1083,104 @@ mod tests {
                 }
             }
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// What a token sets, written as a config file, reads back the same.
+    #[test]
+    fn every_tokens_settings_survive_a_config_file() {
+        for s in SYSTEMS {
+            let line = |sub| CommandLine { sub, rom: Some("some/file.bin".into()), ..Default::default() };
+            assert_eq!(parse_config(&s.defaults().to_text()).unwrap(), s.defaults(), "{}", s.name);
+            for (token, _) in s.tokens() {
+                let config = s.config(line(token)).unwrap();
+                assert_eq!(parse_config(&config.to_text()).unwrap(), config, "{}-{token}", s.name);
+            }
+        }
+        // a machine is named without tokens
+        assert!(parse_config("machine ray703-panel\n").unwrap_err().contains("unknown machine"));
+    }
+
+    /// The config files in the tree name machines and options there are.
+    #[test]
+    fn the_configs_in_the_tree_parse() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(crate::launcher::catalog::CONFIG_DIR);
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|x| x == "cfg") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let config = parse_config(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                assert_eq!(parse_config(&config.to_text()).unwrap(), config, "{}", path.display());
+                seen += 1;
+            }
+        }
+        assert!(seen > 0, "no config files in {}", dir.display());
+    }
+
+    /// `-r` is the file the boot mode starts from, each under its own name.
+    #[test]
+    fn r_names_the_file_each_boot_mode_starts_from() {
+        let given = |name: &str, sub: &'static str| {
+            let config = find(name).unwrap().config(CommandLine { sub, rom: Some("x".into()), ..Default::default() }).unwrap();
+            let files: Vec<&str> = config.given_files().into_iter().map(|(option, _)| option).collect();
+            files.join(",")
+        };
+        assert_eq!(given("ray703", ""), "image");
+        assert_eq!(given("ray703", "ptb"), "reader");
+        assert_eq!(given("ray703", "load-panel"), "disc0");
+        assert_eq!(given("altair680", ""), "rom");
+        assert_eq!(given("altair680", "basic"), "tape");
+        assert_eq!(given("altair8800", "4k"), "tape");
+        assert_eq!(given("altair8800", "image"), "image");
+        // the disk token brings the boot by the PROM, unless an image is run
+        assert_eq!(given("altair8800", "disk"), "prom");
+        assert_eq!(given("altair8800", "disk-image"), "image");
+        assert_eq!(given("rc2014", "cpm"), "rom");
+    }
+
+    /// What no constructor builds is refused by name, not as an unknown
+    /// subsystem: the tokens are known, their combination is not built.
+    #[test]
+    fn settings_no_machine_is_built_from_are_refused() {
+        let refusal = |name: &str, sub: &'static str| {
+            let err = build(name, CommandLine { sub, ..Default::default() }).err().map(|e| e.to_string());
+            err.unwrap_or_else(|| panic!("{name}-{sub} was built"))
+        };
+        assert!(refusal("altair8800", "4k-disk").contains("beside the disk controller"));
+        assert!(refusal("altair8800", "prom").contains("the disk machine's"));
+        assert!(refusal("altair8800", "image").contains("needs the image"));
+        assert!(refusal("altair680", "basic-noterm").contains("noterm straps out"));
+    }
+
+    /// A 703 tape named for a machine PTB is not loading is threaded
+    /// through the high speed reader, and a disc that was named has to
+    /// mount where the default names are only looked for.
+    #[test]
+    fn a_703_takes_a_tape_and_discs_by_name() {
+        let dir = std::env::temp_dir().join(format!("emu-registry-named-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (image, tape) = (dir.join("image.bin"), dir.join("a.tape"));
+        std::fs::write(&image, [0x10u8, 0x40]).unwrap(); // JMP 0x40
+        std::fs::write(&tape, [1u8, 2, 3]).unwrap();
+        let desc = find("ray703").unwrap();
+        let build = |sets: &[(&str, &str)]| {
+            let mut config = desc.defaults();
+            config.set("image", image.to_str().unwrap()).unwrap();
+            for (name, text) in sets {
+                config.set(name, text).unwrap();
+            }
+            let (_tx, rx) = std::sync::mpsc::channel();
+            (desc.factory)(&config, ConsoleEndpoint::new(rx, Box::new(Vec::new())))
+        };
+        let mut m = build(&[("reader", tape.to_str().unwrap()), ("tape", "on")]).unwrap();
+        let Some(Display::Ray703 { tape: Some(window), .. }) = m.display.take() else {
+            panic!("tape display expected");
+        };
+        assert_eq!(&window.deck.snapshot().reader_tape[..], &[1, 2, 3]);
+        let missing = dir.join("no-such.img");
+        let err = build(&[("disc2", missing.to_str().unwrap())]).err().unwrap().to_string();
+        assert!(err.contains("disc unit 2"), "{err}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

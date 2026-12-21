@@ -7,13 +7,19 @@
  * https://opensource.org/licenses/MIT
  */
 //! What there is to run: each machine's launch modes from the registry,
-//! resolved against the files actually present under a root directory.
+//! resolved against the files actually present under a root directory, and
+//! the config files in its `configs` directory.
 //!
 //! Pure apart from reading directories, so any front end -- the terminal
 //! picker today -- can be built over it.
 
-use crate::system::registry::{Files, Media, SystemDescriptor, SYSTEMS};
+use crate::system::registry::{self, Files, Media, SystemDescriptor, SYSTEMS};
 use std::path::{Path, PathBuf};
+
+/// Where config files are looked for, relative to the root.
+pub const CONFIG_DIR: &str = "configs";
+/// What the items column heads them with.
+const CONFIGURATION: &str = "configuration";
 
 /// One thing the launcher can start: a mode and the file it was given.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +31,9 @@ pub struct Item {
     pub rom: Option<PathBuf>,
     /// For `--disk`, relative to the root.
     pub disk: Option<PathBuf>,
+    /// A config file, relative to the root, in place of a mode: it names
+    /// the machine and everything it is given.
+    pub config: Option<PathBuf>,
     /// The file this machine runs when nothing is given.
     pub is_default: bool,
 }
@@ -40,7 +49,54 @@ pub struct Entry {
 
 /// Every machine in the registry, against what is under `root`.
 pub fn scan(root: &Path) -> Vec<Entry> {
-    SYSTEMS.iter().map(|desc| scan_one(root, desc)).collect()
+    let mut entries: Vec<Entry> = SYSTEMS.iter().map(|desc| scan_one(root, desc)).collect();
+    scan_configs(root, &mut entries);
+    entries
+}
+
+/// The config files under `root`, each an item of the machine it names,
+/// after that machine's modes. One that names a file that is not there, or
+/// that does not parse, is a line in `missing` instead; one whose machine
+/// cannot be told is left out.
+fn scan_configs(root: &Path, entries: &mut [Entry]) {
+    let files = Files { dirs: &[CONFIG_DIR], exts: &["cfg"], name_has: "", size: registry::FileSize::Any };
+    for path in find(root, &files) {
+        let Ok(text) = std::fs::read_to_string(root.join(&path)) else {
+            continue;
+        };
+        // the machine by a look at the text, so a mistake further down still
+        // has an entry to be reported under
+        let named = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'));
+        let Some(name) = named.and_then(|l| l.strip_prefix("machine")).map(str::trim) else {
+            continue;
+        };
+        let Some(entry) = entries.iter_mut().find(|e| e.desc.name == name) else {
+            continue;
+        };
+        match registry::parse_config(&text) {
+            Ok(config) => {
+                let absent: Vec<String> = config
+                    .given_files()
+                    .into_iter()
+                    .filter(|(_, file)| !root.join(file).is_file())
+                    .map(|(_, file)| file.display().to_string())
+                    .collect();
+                if absent.is_empty() {
+                    entry.items.push(Item {
+                        variant: "",
+                        what: CONFIGURATION,
+                        rom: None,
+                        disk: None,
+                        config: Some(path),
+                        is_default: false,
+                    });
+                } else {
+                    entry.missing.push(format!("{}: needs {}", path.display(), absent.join(", ")));
+                }
+            }
+            Err(e) => entry.missing.push(format!("{}: {e}", path.display())),
+        }
+    }
 }
 
 fn scan_one(root: &Path, desc: &'static SystemDescriptor) -> Entry {
@@ -63,7 +119,7 @@ fn scan_one(root: &Path, desc: &'static SystemDescriptor) -> Entry {
             missing.push(format!("{}: needs {} ({})", mode.what, wants.join(", "), mode.fetch));
             continue;
         }
-        let item = |rom, disk, is_default| Item { variant: mode.variant, what: mode.what, rom, disk, is_default };
+        let item = |rom, disk, is_default| Item { variant: mode.variant, what: mode.what, rom, disk, config: None, is_default };
         match &mode.media {
             Media::Fixed => items.push(item(None, None, mode.variant.is_empty())),
             Media::Rom(files) | Media::Disk(files, _) => {
@@ -142,6 +198,11 @@ mod tests {
             let p = self.0.join(path);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, vec![0u8; len]).unwrap();
+        }
+        fn put_text(&self, path: &str, text: &str) {
+            let p = self.0.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
         }
     }
     impl Drop for TempRoot {
@@ -231,6 +292,30 @@ mod tests {
             disks,
             [(None, PathBuf::from("disks/mbasic-games.img")), (None, PathBuf::from("disks/other.img"))]
         );
+    }
+
+    #[test]
+    fn config_files_are_items_of_the_machine_they_name() {
+        let root = TempRoot::new("configs");
+        root.put("roms/703/basic.bin", 100);
+        root.put_text("configs/basic.cfg", "# Tiny BASIC\nmachine ray703\nimage = roms/703/basic.bin\ntty = on\n");
+        // its platter has not been built
+        root.put_text("configs/rex.cfg", "machine ray703\nboot = load\ndisc0 = rex/build/rex.img\n");
+        root.put_text("configs/broken.cfg", "machine ray703\nboot = drum\n");
+        root.put_text("configs/elsewhere.cfg", "machine pdp11\n");
+        root.put_text("configs/notes.txt", "machine ray703\n");
+        let e = scan(&root.0);
+        let ray = entry(&e, "ray703");
+        // after the machine's modes
+        let got: Vec<_> = ray.items.iter().map(|i| (i.what, i.rom.is_some(), i.config.clone())).collect();
+        assert_eq!(
+            got,
+            [("core image", true, None), ("configuration", false, Some(PathBuf::from("configs/basic.cfg")))]
+        );
+        assert!(ray.missing.iter().any(|m| m == "configs/rex.cfg: needs rex/build/rex.img"), "{:?}", ray.missing);
+        assert!(ray.missing.iter().any(|m| m.starts_with("configs/broken.cfg: line 2: boot: 'drum'")), "{:?}", ray.missing);
+        // and no other machine has taken one
+        assert!(e.iter().all(|x| x.desc.name == "ray703" || x.items.iter().all(|i| i.config.is_none())));
     }
 
     #[test]

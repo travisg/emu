@@ -86,6 +86,27 @@ Or let it show you what there is to run:
 ./target/debug/emu -L --fast-io # the launcher, with options to go after its choice (also --launch)
 ```
 
+A machine and everything it is given can be written down in a config file and run by naming it:
+
+```bash
+./target/debug/emu configs/rex.cfg              # REX on the 703, booted off its platter
+./target/debug/emu configs/rex.cfg --set panel=on --fast-io   # the same, with more laid over it
+./target/debug/emu -s ray703 --options          # what a 703's config file can set
+./target/debug/emu -s altair8800-disk --print-config > my.cfg  # any command line as a config file
+```
+
+A config file names the machine and then sets its options, one `name = value` to a line:
+
+```
+# REX, booted off its platter
+machine ray703
+boot = load
+disc0 = rex/build/rex.img
+fast-io = on
+```
+
+The ones in `configs/` are there to be run and to be copied, and the launcher lists them.
+
 The launcher has three columns: the machines; for the one under the cursor, every ROM, tape,
 core image and disk image found for it under `roms/`, `disks/` and `rex/build/`; and its options,
 which are the windows, the spare serial ports (the 703's three multiplexer teletypes, each off, a

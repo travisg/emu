@@ -52,6 +52,8 @@ use std::io;
 use std::path::Path;
 
 pub const DEFAULT_ROM: &str = "roms/703/demo.bin";
+/// The tape PTB reads when none is named: `make -C test ray703` builds it.
+pub const DEFAULT_TAPE: &str = "roms/703/tape.tape";
 
 /// 32,768 words, the largest core the 703 could be ordered with, as a flat
 /// byte space. Word N is bytes 2N and 2N+1, big-endian.

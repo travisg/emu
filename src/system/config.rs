@@ -9,20 +9,44 @@
 //! A machine's options, and one machine's settings of them.
 //!
 //! A registry entry lists what can be chosen about its machine as
-//! [`OptionSpec`]s: the rom, how it boots, which windows it opens, what is
+//! [`OptionSpec`]s: its rom, how it boots, which windows it opens, what is
 //! in its drives and on its serial lines. A [`Config`] is one setting of
 //! that list, and it is what a factory builds its machine from. `-h`, the
-//! launcher's menu and the command line all read the one list.
+//! launcher's menu, the command line and a config file all read the one
+//! list.
 //!
 //! Every option has a name and takes its value as text ([`Config::set`]):
 //! `on`/`off` for a flag, a pick's name for a choice, a path for a file,
 //! `pty`, `tcp:PORT` or `window` for a line.
 //!
-//! The command line's own spellings are aliases for settings, resolved in
-//! one place ([`Config::from_command_line`]): each token of `-s
+//! # Config files
+//!
+//! A config file is those settings written down ([`Config::parse`],
+//! [`Config::to_text`]):
+//!
+//! ```text
+//! # REX, booted off its platter
+//! machine ray703
+//! boot = load
+//! disc0 = rex/build/rex.img
+//! fast-io = on
+//! ```
+//!
+//! The first line that is not blank or a `#` comment names the machine;
+//! each line after it is `name = value`, the value running to the end of
+//! the line, so a path may have spaces in it. An option not named is as the
+//! machine has it when nothing is set. Paths are relative to the directory
+//! the emulator runs from, as the default roms are, not to the file.
+//!
+//! # The command line
+//!
+//! Its spellings are aliases for settings, applied over a config file's or
+//! over the defaults ([`Config::apply`]): each token of `-s
 //! name-token-token` turns on the flag or takes the pick it names, in any
-//! order; `-r` is the `rom`; each `--disk` is the next drive and each
-//! `--serial` the next line, in the order the options are listed.
+//! order; `-r` is the file the boot mode starts from ([`Pick::rom`]); each
+//! `--disk` is the next drive and each `--serial` the next line, in the
+//! order the options are listed. A flag's token may bring a setting with
+//! it ([`OptionSpec::implies`]) that a token of its own outranks.
 
 use crate::console::serial::SerialSpec;
 use std::path::{Path, PathBuf};
@@ -54,14 +78,20 @@ pub enum Kind {
 pub struct Pick {
     pub name: &'static str,
     pub help: &'static str,
+    /// The file option `-r` names while the choice stands here; `None`
+    /// leaves it to the machine's [`Arg::Rom`] option.
+    pub rom: Option<&'static str>,
 }
 
 /// The command line's spelling of an option.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arg {
+    /// None of its own: a config file's `name = value`, or `--set`. A
+    /// file may still be what `-r` names under some pick.
+    None,
     /// A token of `-s name-token`: the flag's name, or a pick's.
     Token,
-    /// `-r`.
+    /// `-r`, unless the pick a choice stands at names another file.
     Rom,
     /// The next `--disk`.
     Disk,
@@ -80,61 +110,79 @@ pub struct OptionSpec {
     pub scope: Scope,
     pub kind: Kind,
     pub arg: Arg,
+    /// Settings a flag's `-s` token brings with it, each unless a token of
+    /// its own set that option: `altair8800-disk` is the disk controller
+    /// and the boot by its PROM, `altair8800-image-disk` the controller
+    /// beside an image. A config file says each setting itself.
+    pub implies: &'static [(&'static str, &'static str)],
 }
 
 impl OptionSpec {
-    /// The file `-r` names: a rom, or the tape or image a boot mode takes
-    /// in its place.
-    pub const fn rom(default: &'static str) -> OptionSpec {
-        OptionSpec {
-            name: "rom",
-            help: "the rom, or the tape or image the boot mode takes",
-            scope: Scope::Machine,
-            kind: Kind::File(Some(default)),
-            arg: Arg::Rom,
-        }
+    const fn new(name: &'static str, help: &'static str, scope: Scope, kind: Kind, arg: Arg) -> OptionSpec {
+        OptionSpec { name, help, scope, kind, arg, implies: &[] }
+    }
+
+    /// The file `-r` names unless a pick says otherwise: the machine's rom,
+    /// or the tape or image it starts from.
+    pub const fn rom(name: &'static str, help: &'static str, default: &'static str) -> OptionSpec {
+        OptionSpec::new(name, help, Scope::Machine, Kind::File(Some(default)), Arg::Rom)
+    }
+
+    /// A file of the machine's with no flag of its own.
+    pub const fn file(name: &'static str, help: &'static str, default: Option<&'static str>) -> OptionSpec {
+        OptionSpec::new(name, help, Scope::Machine, Kind::File(default), Arg::None)
     }
 
     /// One of several ways the machine is built or started.
     pub const fn choice(name: &'static str, help: &'static str, picks: &'static [Pick]) -> OptionSpec {
-        OptionSpec { name, help, scope: Scope::Machine, kind: Kind::Choice(picks), arg: Arg::Token }
+        OptionSpec::new(name, help, Scope::Machine, Kind::Choice(picks), Arg::Token)
     }
 
     /// Something the machine has or has not.
     pub const fn flag(name: &'static str, help: &'static str) -> OptionSpec {
-        OptionSpec { name, help, scope: Scope::Machine, kind: Kind::Flag, arg: Arg::Token }
+        OptionSpec::new(name, help, Scope::Machine, Kind::Flag, Arg::Token)
     }
 
     /// A window of the machine's, opened or not.
     pub const fn window(name: &'static str, help: &'static str) -> OptionSpec {
-        OptionSpec { name, help, scope: Scope::Host, kind: Kind::Flag, arg: Arg::Token }
+        OptionSpec::new(name, help, Scope::Host, Kind::Flag, Arg::Token)
     }
 
     /// A disk drive and the image in it when none is named.
     pub const fn disk(name: &'static str, help: &'static str, default: Option<&'static str>) -> OptionSpec {
-        OptionSpec { name, help, scope: Scope::Machine, kind: Kind::File(default), arg: Arg::Disk }
+        OptionSpec::new(name, help, Scope::Machine, Kind::File(default), Arg::Disk)
     }
 
     /// A spare serial port.
     pub const fn line(name: &'static str, help: &'static str, window: bool) -> OptionSpec {
-        OptionSpec { name, help, scope: Scope::Host, kind: Kind::Line { window }, arg: Arg::Serial }
+        OptionSpec::new(name, help, Scope::Host, Kind::Line { window }, Arg::Serial)
     }
 
     /// A printer port, printing into the file named.
     pub const fn printer(help: &'static str) -> OptionSpec {
-        OptionSpec { name: "printer", help, scope: Scope::Host, kind: Kind::File(None), arg: Arg::Printer }
+        OptionSpec::new("printer", help, Scope::Host, Kind::File(None), Arg::Printer)
+    }
+
+    /// The help with a file's default after it, as `-h` and the listing
+    /// show it.
+    pub fn summary(&self) -> String {
+        match self.kind {
+            Kind::File(Some(default)) => format!("{} (default {default})", self.help),
+            _ => self.help.to_string(),
+        }
+    }
+
+    /// The settings the flag's token brings with it.
+    pub const fn implying(mut self, implies: &'static [(&'static str, &'static str)]) -> OptionSpec {
+        self.implies = implies;
+        self
     }
 }
 
 /// `--fast-io`, which every machine lists: one with no device timing to
 /// turn off takes it and does nothing with it.
-pub const FAST_IO: OptionSpec = OptionSpec {
-    name: "fast-io",
-    help: "devices finish i/o at once, not at real speed",
-    scope: Scope::Host,
-    kind: Kind::Flag,
-    arg: Arg::FastIo,
-};
+pub const FAST_IO: OptionSpec =
+    OptionSpec::new("fast-io", "devices finish i/o at once, not at real speed", Scope::Host, Kind::Flag, Arg::FastIo);
 
 #[derive(Clone, Debug, PartialEq)]
 enum Value {
@@ -157,12 +205,31 @@ pub struct CommandLine<'a> {
     pub fast_io: bool,
 }
 
+/// A line's host end as a config file writes it.
+fn line_text(spec: &SerialSpec) -> String {
+    match spec {
+        SerialSpec::Pty => "pty".to_string(),
+        SerialSpec::Tcp(port) => format!("tcp:{port}"),
+        SerialSpec::Window => "window".to_string(),
+    }
+}
+
+/// The registry as [`Config::parse`] asks it: a machine's name and options,
+/// by the name a config file gives.
+pub type Machines<'a> = dyn Fn(&str) -> Option<(&'static str, &'static [OptionSpec])> + 'a;
+
 /// One machine's settings: a value for each of its options.
 #[derive(Clone)]
 pub struct Config {
     system: &'static str,
     options: &'static [OptionSpec],
     values: Vec<Value>,
+}
+
+impl PartialEq for Config {
+    fn eq(&self, other: &Config) -> bool {
+        self.system == other.system && self.values == other.values
+    }
 }
 
 impl std::fmt::Debug for Config {
@@ -268,6 +335,11 @@ impl Config {
         }
     }
 
+    /// The path of a file option that has a default.
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.file(name).unwrap_or_else(|| panic!("{}: '{name}' has no default", self.system))
+    }
+
     /// A file option's path only if one was named.
     pub fn given(&self, name: &str) -> Option<&Path> {
         match self.value(name) {
@@ -276,9 +348,35 @@ impl Config {
         }
     }
 
-    /// The `rom` every machine has.
-    pub fn rom(&self) -> PathBuf {
-        self.file("rom").unwrap_or_else(|| panic!("{}: the rom has no default", self.system))
+    /// The file option `-r` names as the settings stand: the one the
+    /// pick of a choice names, or the machine's [`Arg::Rom`] option.
+    fn rom_option(&self) -> usize {
+        for (o, v) in self.options.iter().zip(&self.values) {
+            if let (Kind::Choice(picks), Value::Choice(pick)) = (&o.kind, v) {
+                if let Some(name) = picks[*pick].rom {
+                    return self.index(name).unwrap_or_else(|| panic!("{}: no option '{name}'", self.system));
+                }
+            }
+        }
+        self.spelled(Arg::Rom).next().unwrap_or_else(|| panic!("{}: no rom option", self.system))
+    }
+
+    /// The file the machine starts from, which `-r` names: the one given,
+    /// or its default.
+    pub fn rom(&self) -> Option<PathBuf> {
+        self.file(self.options[self.rom_option()].name)
+    }
+
+    /// Every file that was named, with its option's name.
+    pub fn given_files(&self) -> Vec<(&'static str, &Path)> {
+        self.options
+            .iter()
+            .zip(&self.values)
+            .filter_map(|(o, v)| match v {
+                Value::File(Some(path)) => Some((o.name, path.as_path())),
+                _ => None,
+            })
+            .collect()
     }
 
     /// What a serial line is plugged into, if anything.
@@ -287,6 +385,83 @@ impl Config {
             (_, Value::Line(spec)) => spec.as_ref(),
             _ => panic!("{}: '{name}' is not a line", self.system),
         }
+    }
+
+    /// A machine's options as a listing: each as a config file would set
+    /// it, with the values it takes, what it is, and its default.
+    pub fn describe(options: &'static [OptionSpec]) -> String {
+        let rows: Vec<(String, String)> = options
+            .iter()
+            .map(|o| {
+                let values = match o.kind {
+                    Kind::Flag => "on|off".to_string(),
+                    Kind::Choice(picks) => picks.iter().map(|p| p.name).collect::<Vec<_>>().join("|"),
+                    Kind::File(_) => "FILE".to_string(),
+                    Kind::Line { window: true } => "pty|tcp:PORT|window".to_string(),
+                    Kind::Line { window: false } => "pty|tcp:PORT".to_string(),
+                };
+                (format!("{} = {values}", o.name), o.summary())
+            })
+            .collect();
+        let width = rows.iter().map(|(setting, _)| setting.len()).max().unwrap_or(0);
+        let mut out = String::new();
+        for (o, (setting, what)) in options.iter().zip(&rows) {
+            out.push_str(&format!("  {setting:<width$}  {what}\n"));
+            if let Kind::Choice(picks) = o.kind {
+                for pick in picks {
+                    out.push_str(&format!("  {:<width$}    {}: {}\n", "", pick.name, pick.help));
+                }
+            }
+        }
+        out
+    }
+
+    /// The settings as a config file: the machine, then every option that
+    /// is not as [`Config::new`] leaves it, in the order listed.
+    pub fn to_text(&self) -> String {
+        let mut out = format!("machine {}\n", self.system);
+        for (o, v) in self.options.iter().zip(&self.values) {
+            let text = match (&o.kind, v) {
+                (_, Value::Flag(true)) => "on".to_string(),
+                (Kind::Choice(picks), Value::Choice(pick)) if *pick != 0 => picks[*pick].name.to_string(),
+                (_, Value::File(Some(path))) => path.display().to_string(),
+                (_, Value::Line(Some(spec))) => line_text(spec),
+                _ => continue,
+            };
+            out.push_str(&format!("{} = {text}\n", o.name));
+        }
+        out
+    }
+
+    /// The settings a config file's text stands for. `find` is the
+    /// registry: a machine's name and options, by name. An error names the
+    /// line it is on.
+    pub fn parse(
+        text: &str,
+        find: &Machines,
+    ) -> Result<Config, String> {
+        let mut config: Option<Config> = None;
+        for (n, line) in text.lines().enumerate() {
+            let at = |e: String| format!("line {}: {e}", n + 1);
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some(config) = config.as_mut() else {
+                let name = match line.split_once(char::is_whitespace) {
+                    Some(("machine", name)) => name.trim(),
+                    _ => return Err(at(format!("'{line}' comes before the machine is named: 'machine NAME' goes first"))),
+                };
+                let (system, options) = find(name).ok_or_else(|| at(format!("unknown machine '{name}'")))?;
+                config = Some(Config::new(system, options));
+                continue;
+            };
+            let Some((name, value)) = line.split_once('=') else {
+                return Err(at(format!("'{line}' is not 'name = value'")));
+            };
+            config.set(name.trim(), value.trim()).map_err(at)?;
+        }
+        config.ok_or_else(|| "no machine is named: 'machine NAME' goes first".to_string())
     }
 
     /// The options the command line spells `arg`, in the order listed.
@@ -376,25 +551,44 @@ impl Config {
         })
     }
 
-    /// The settings a command line stands for.
+    /// The settings a command line stands for, over the defaults.
     pub fn from_command_line(
         system: &'static str,
         options: &'static [OptionSpec],
         line: CommandLine,
     ) -> Result<Config, String> {
         let mut config = Config::new(system, options);
+        config.apply(line)?;
+        Ok(config)
+    }
+
+    /// Lay a command line's settings over these: what it does not name
+    /// stays as it is.
+    pub fn apply(&mut self, line: CommandLine) -> Result<(), String> {
+        let (system, options) = (self.system, self.options);
         let mut taken = vec![false; options.len()];
         for token in line.sub.split('-').filter(|t| !t.is_empty()) {
-            config
-                .take_token(token, &mut taken)
+            self.take_token(token, &mut taken)
                 .map_err(|e| format!("unknown {system} subsystem '{}': {e}", line.sub))?;
         }
+        // what a flag's token brings with it, unless a token said otherwise
+        for i in 0..options.len() {
+            if !taken[i] || !matches!(options[i].kind, Kind::Flag) {
+                continue;
+            }
+            for (name, value) in options[i].implies {
+                let target = self.index(name).unwrap_or_else(|| panic!("{system}: no option '{name}'"));
+                if !taken[target] {
+                    self.set(name, value)?;
+                }
+            }
+        }
         if let Some(rom) = line.rom {
-            let i = config.index("rom").unwrap_or_else(|| panic!("{system}: no rom option"));
-            config.values[i] = Value::File(Some(rom));
+            let i = self.rom_option();
+            self.values[i] = Value::File(Some(rom));
         }
 
-        let drives: Vec<usize> = config.spelled(Arg::Disk).collect();
+        let drives: Vec<usize> = self.spelled(Arg::Disk).collect();
         if line.disks.len() > drives.len() {
             return Err(match drives.len() {
                 0 => format!("--disk: system '{system}' has no disk drive to put one in"),
@@ -402,10 +596,10 @@ impl Config {
             });
         }
         for (i, path) in drives.into_iter().zip(line.disks) {
-            config.values[i] = Value::File(Some(path));
+            self.values[i] = Value::File(Some(path));
         }
 
-        let ports: Vec<usize> = config.spelled(Arg::Serial).collect();
+        let ports: Vec<usize> = self.spelled(Arg::Serial).collect();
         if line.serial.len() > ports.len() {
             return Err(match ports.len() {
                 0 => format!("--serial: system '{system}' has no spare serial port"),
@@ -416,21 +610,21 @@ impl Config {
             if spec == SerialSpec::Window && !matches!(options[i].kind, Kind::Line { window: true }) {
                 return Err("--serial: a window is for a 703 teletype's line; this one wants pty or tcp:PORT".into());
             }
-            config.values[i] = Value::Line(Some(spec));
+            self.values[i] = Value::Line(Some(spec));
         }
 
         if let Some(path) = line.printer {
-            let Some(i) = config.spelled(Arg::Printer).next() else {
+            let Some(i) = self.spelled(Arg::Printer).next() else {
                 return Err(format!("--printer: system '{system}' has no printer port"));
             };
-            config.values[i] = Value::File(Some(path));
+            self.values[i] = Value::File(Some(path));
         }
         if line.fast_io {
-            if let Some(i) = config.spelled(Arg::FastIo).next() {
-                config.values[i] = Value::Flag(true);
+            if let Some(i) = self.spelled(Arg::FastIo).next() {
+                self.values[i] = Value::Flag(true);
             }
         }
-        Ok(config)
+        Ok(())
     }
 }
 
@@ -447,17 +641,18 @@ mod tests {
     use super::*;
 
     const OPTIONS: &[OptionSpec] = &[
-        OptionSpec::rom("roms/x/default.bin"),
+        OptionSpec::rom("rom", "the memory image", "roms/x/default.bin"),
         OptionSpec::choice(
             "boot",
             "how it starts",
             &[
-                Pick { name: "image", help: "a memory image" },
-                Pick { name: "tape", help: "off its paper tape" },
-                Pick { name: "disc", help: "off its disc" },
+                Pick { name: "image", help: "a memory image", rom: None },
+                Pick { name: "tape", help: "off its paper tape", rom: Some("reel") },
+                Pick { name: "disc", help: "off its disc", rom: Some("a") },
             ],
         ),
-        OptionSpec::flag("fpu", "the floating point option"),
+        OptionSpec::file("reel", "the paper tape", None),
+        OptionSpec::flag("fpu", "the floating point option").implying(&[("boot", "disc")]),
         OptionSpec::window("panel", "front panel window"),
         OptionSpec::disk("a", "drive A", Some("disks/a.img")),
         OptionSpec::disk("b", "drive B", None),
@@ -477,7 +672,7 @@ mod tests {
     #[test]
     fn nothing_set_is_the_defaults() {
         let c = Config::new("test", OPTIONS);
-        assert_eq!(c.rom(), PathBuf::from("roms/x/default.bin"));
+        assert_eq!(c.rom(), Some(PathBuf::from("roms/x/default.bin")));
         assert_eq!(c.choice("boot"), "image");
         assert!(!c.flag("fpu") && !c.flag("panel") && !c.flag("fast-io"));
         assert_eq!(c.file("a"), Some(PathBuf::from("disks/a.img")));
@@ -533,6 +728,87 @@ mod tests {
     }
 
     #[test]
+    fn r_names_the_file_the_pick_starts_from() {
+        let with = |sub| from(CommandLine { sub, rom: Some("x.bin".into()), ..Default::default() }).unwrap();
+        assert_eq!(with("").given("rom"), Some(Path::new("x.bin")));
+        let c = with("tape");
+        assert_eq!((c.given("rom"), c.given("reel")), (None, Some(Path::new("x.bin"))));
+        assert_eq!(with("disc").given("a"), Some(Path::new("x.bin")));
+        // and rom() is that file, the one given or its default
+        assert_eq!(tokens("disc").unwrap().rom(), Some(PathBuf::from("disks/a.img")));
+        assert_eq!(tokens("tape").unwrap().rom(), None);
+    }
+
+    #[test]
+    fn a_flags_token_brings_its_settings_unless_a_token_says_otherwise() {
+        assert_eq!(tokens("fpu").unwrap().choice("boot"), "disc");
+        assert_eq!(tokens("fpu-tape").unwrap().choice("boot"), "tape");
+        assert_eq!(tokens("image-fpu").unwrap().choice("boot"), "image");
+        // set by name, a flag brings nothing with it
+        let mut c = Config::new("test", OPTIONS);
+        c.set("fpu", "on").unwrap();
+        assert_eq!(c.choice("boot"), "image");
+    }
+
+    fn find(name: &str) -> Option<(&'static str, &'static [OptionSpec])> {
+        (name == "test").then_some(("test", OPTIONS))
+    }
+
+    #[test]
+    fn a_config_file_reads_and_writes_back() {
+        let text = "# a comment\n\nmachine test\nboot = tape\n  reel = tapes/my tape.bin  \nfpu=on\n\
+                    tty1 = window\naux = tcp:2000\nfast-io = on\n";
+        let c = Config::parse(text, &find).unwrap();
+        assert_eq!(c.choice("boot"), "tape");
+        assert_eq!(c.given("reel"), Some(Path::new("tapes/my tape.bin")));
+        assert!(c.flag("fpu") && c.flag("fast-io") && !c.flag("panel"));
+        assert_eq!(c.line("aux"), Some(&SerialSpec::Tcp(2000)));
+        let written = c.to_text();
+        assert_eq!(
+            written,
+            "machine test\nboot = tape\nreel = tapes/my tape.bin\nfpu = on\ntty1 = window\naux = tcp:2000\nfast-io = on\n"
+        );
+        assert_eq!(Config::parse(&written, &find).unwrap(), c);
+        // nothing set is the machine alone
+        assert_eq!(Config::new("test", OPTIONS).to_text(), "machine test\n");
+        // and a command line lies over a file's settings
+        let mut c = Config::parse("machine test\nboot = tape\nfpu = on\n", &find).unwrap();
+        c.apply(CommandLine { sub: "panel", disks: vec!["one.img".into()], ..Default::default() }).unwrap();
+        assert_eq!(c.to_text(), "machine test\nboot = tape\nfpu = on\npanel = on\na = one.img\n");
+    }
+
+    #[test]
+    fn the_listing_names_each_option_its_values_and_its_default() {
+        let listing = Config::describe(OPTIONS);
+        for want in [
+            "rom = FILE",
+            "the memory image (default roms/x/default.bin)",
+            "boot = image|tape|disc",
+            "tape: off its paper tape",
+            "fpu = on|off",
+            "tty1 = pty|tcp:PORT|window",
+            "aux = pty|tcp:PORT ",
+        ] {
+            assert!(listing.contains(want), "{want:?} is not in:\n{listing}");
+        }
+    }
+
+    #[test]
+    fn a_config_files_mistakes_name_their_line() {
+        for (text, want) in [
+            ("boot = tape\n", "line 1: 'boot = tape' comes before the machine"),
+            ("machine pdp11\n", "line 1: unknown machine 'pdp11'"),
+            ("machine test\n\nboot = drum\n", "line 3: boot: 'drum' is not one of"),
+            ("machine test\nrun\n", "line 2: 'run' is not 'name = value'"),
+            ("machine test\ndrum = on\n", "line 2: test has no option 'drum'"),
+            ("# nothing\n", "no machine is named"),
+        ] {
+            let err = Config::parse(text, &find).err().unwrap_or_else(|| panic!("{text:?} was taken"));
+            assert!(err.contains(want), "{text:?}: {err}");
+        }
+    }
+
+    #[test]
     fn the_file_and_line_options_fill_in_turn() {
         let c = from(CommandLine {
             sub: "",
@@ -543,7 +819,7 @@ mod tests {
             fast_io: true,
         })
         .unwrap();
-        assert_eq!(c.rom(), PathBuf::from("roms/x/other.bin"));
+        assert_eq!(c.rom(), Some(PathBuf::from("roms/x/other.bin")));
         assert_eq!(c.disks(), [Some(Path::new("one.img")), Some(Path::new("two.img"))]);
         let lines: Vec<_> = c.lines().into_iter().map(|(o, spec)| (o.name, spec.cloned())).collect();
         assert_eq!(lines, [("tty1", Some(SerialSpec::Window)), ("aux", Some(SerialSpec::Pty))]);
@@ -567,7 +843,7 @@ mod tests {
             .unwrap_err()
             .contains("no printer port"));
 
-        const BARE: &[OptionSpec] = &[OptionSpec::rom("r")];
+        const BARE: &[OptionSpec] = &[OptionSpec::rom("rom", "the rom", "r")];
         let bare = |line| Config::from_command_line("bare", BARE, line).err().unwrap();
         assert!(bare(CommandLine { disks: vec!["1".into()], ..Default::default() }).contains("no disk drive"));
         assert!(bare(CommandLine { serial: vec![SerialSpec::Pty], ..Default::default() }).contains("no spare serial port"));

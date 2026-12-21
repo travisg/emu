@@ -11,7 +11,7 @@
 //! `term.rs`'s business, so every part of it is testable.
 //!
 //! Three columns: the machines, the selected machine's items (one per mode
-//! and file found), and its options (window tokens, spare serial ports and
+//! and file found, and one per config file that names it), and its options (window tokens, spare serial ports and
 //! the speed switches). Each column keeps its own cursor, so an item stays
 //! selected while the options are changed and the other way round.
 
@@ -242,6 +242,9 @@ impl Picker {
     pub fn args(&self) -> Option<Vec<String>> {
         let e = self.entry();
         let item = e.items.get(self.item[self.machine])?;
+        if let Some(config) = &item.config {
+            return Some(self.config_args(config));
+        }
         let mut system = vec![e.desc.name];
         if !item.variant.is_empty() {
             system.push(item.variant);
@@ -271,6 +274,29 @@ impl Picker {
         Some(args)
     }
 
+    /// The arguments for a config file item: the file, and the options
+    /// column laid over it -- a window by name, since the file has named
+    /// the machine and `-s` may not.
+    fn config_args(&self, config: &std::path::Path) -> Vec<String> {
+        let mut args = vec![config.display().to_string()];
+        for (on, (token, _)) in self.windows[self.machine].iter().zip(self.entry().desc.windows()) {
+            if *on {
+                args.extend(["--set".to_string(), format!("{token}=on")]);
+            }
+        }
+        for spec in self.serial[self.machine].iter().map_while(|l| l.spec()) {
+            args.extend(["--serial".to_string(), spec.to_string()]);
+        }
+        if self.fast_io {
+            args.push("--fast-io".to_string());
+        }
+        if self.flat_out {
+            args.push("--no-throttle".to_string());
+        }
+        args.extend(self.extra.iter().cloned());
+        args
+    }
+
     /// The items column, under a heading per mode: (text, attribute, row).
     fn item_lines(&self) -> Vec<(String, &'static str, Option<usize>)> {
         let e = self.entry();
@@ -286,9 +312,9 @@ impl Picker {
                 lines.push((item.what.to_string(), DIM, None));
             }
             let radio = if n == self.item[self.machine] { "(*)" } else { "( )" };
-            let file = match (&item.rom, &item.disk) {
-                (Some(p), _) | (None, Some(p)) => p.display().to_string(),
-                (None, None) => e.desc.default_rom().to_string(),
+            let file = match (&item.config, &item.rom, &item.disk) {
+                (Some(p), _, _) | (None, Some(p), _) | (None, None, Some(p)) => p.display().to_string(),
+                (None, None, None) => e.desc.default_rom().to_string(),
             };
             let default = if item.is_default { "  (default)" } else { "" };
             lines.push((format!("{radio} {file}{default}"), "", Some(n)));
@@ -492,7 +518,7 @@ mod tests {
     }
 
     fn rom(variant: &'static str, path: &str, is_default: bool) -> Item {
-        Item { variant, what: "image", rom: Some(PathBuf::from(path)), disk: None, is_default }
+        Item { variant, what: "image", rom: Some(PathBuf::from(path)), disk: None, config: None, is_default }
     }
 
     fn picker() -> Picker {
@@ -509,7 +535,14 @@ mod tests {
                 ),
                 entry(
                     "kaypro",
-                    vec![Item { variant: "", what: "floppy", rom: None, disk: Some("disks/a b.img".into()), is_default: false }],
+                    vec![Item {
+                        variant: "",
+                        what: "floppy",
+                        rom: None,
+                        disk: Some("disks/a b.img".into()),
+                        config: None,
+                        is_default: false,
+                    }],
                 ),
             ],
             vec![],
@@ -603,6 +636,30 @@ mod tests {
         assert_eq!(p.key(Key::Enter), launch(&["-s", "kaypro", "--disk", "disks/a b.img", "--debug", "/tmp/s"]));
         let screen = p.render("emu", 100, 24).join("\n");
         assert!(screen.contains("$ emu -s kaypro --disk 'disks/a b.img' --debug /tmp/s"), "{screen}");
+    }
+
+    /// A config file names the machine, so it is run by its path, and a
+    /// window is turned on by name where `-s` would have taken its token.
+    #[test]
+    fn a_config_item_runs_its_file_with_the_options_laid_over_it() {
+        let item = Item {
+            variant: "",
+            what: "configuration",
+            rom: None,
+            disk: None,
+            config: Some("configs/rex.cfg".into()),
+            is_default: false,
+        };
+        let mut p = Picker::new(vec![entry("ray703", vec![item])], vec!["--halt".into()]);
+        assert_eq!(p.args().unwrap(), ["configs/rex.cfg", "--halt"]);
+        // to the options: the panel switch, then teletype 1 into a window
+        keys(&mut p, &[Key::Right, Key::Right, Key::Space, Key::Down, Key::Down, Key::Down, Key::Space]);
+        assert_eq!(
+            p.key(Key::Enter),
+            launch(&["configs/rex.cfg", "--set", "panel=on", "--serial", "window", "--halt"])
+        );
+        let screen = p.render("emu", 100, 24).join("\n");
+        assert!(screen.contains("configs/rex.cfg"), "{screen}");
     }
 
     #[test]

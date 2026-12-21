@@ -39,7 +39,18 @@ enum ThrottleArg {
 }
 
 struct Args {
-    system: String,
+    /// `-s`: the machine and its tokens; `None` leaves it to a config file,
+    /// or to the default machine.
+    system: Option<String>,
+    /// A config file, named bare or with `--config`: the machine and its
+    /// settings, which the rest of the line is laid over.
+    config: Option<PathBuf>,
+    /// `--set NAME=VALUE`, in order: options by name, applied last.
+    sets: Vec<(String, String)>,
+    /// `--print-config`: write the settings as a config file and exit.
+    print_config: bool,
+    /// `--options`: list the machine's options and exit.
+    list_options: bool,
     rom: Option<PathBuf>,
     limit: Option<i64>,
     trace: Option<PathBuf>,
@@ -70,7 +81,7 @@ struct Args {
 fn usage(argv0: &str) -> String {
     use std::fmt::Write;
     let mut out = String::new();
-    writeln!(out, "usage: {argv0} [-s system[-variant...]] [-r rom] [options]").unwrap();
+    writeln!(out, "usage: {argv0} [config-file] [-s system[-variant...]] [-r rom] [options]").unwrap();
     writeln!(out).unwrap();
     writeln!(out, "systems (default 6809, or the --launch menu when run bare on a terminal):").unwrap();
     for s in registry::SYSTEMS {
@@ -83,7 +94,7 @@ fn usage(argv0: &str) -> String {
         // each in turn, in the order listed
         for (flag, arg) in [("--disk", Arg::Disk), ("--serial", Arg::Serial), ("--printer", Arg::Printer)] {
             for option in s.spelled(arg) {
-                writeln!(out, "  {:<12}{flag:<18}{}", "", option.help).unwrap();
+                writeln!(out, "  {:<12}{flag:<18}{}", "", option.summary()).unwrap();
             }
         }
     }
@@ -91,6 +102,7 @@ fn usage(argv0: &str) -> String {
     writeln!(out).unwrap();
     writeln!(out, "options:").unwrap();
     for (opt, what) in [
+        ("FILE, --config FILE", "a config file: a machine and its settings, the rest of the line laid over it"),
         ("-s, --system NAME", "the machine to run, from the list above"),
         ("-r, --rom FILE", "a rom, tape or image in place of the system's default"),
         ("-l, --limit N", "stop after N-1 instructions"),
@@ -102,6 +114,9 @@ fn usage(argv0: &str) -> String {
         ("--serial pty|tcp:PORT", "a spare serial port (above) on a pty or localhost port; once per port"),
         ("--serial window", "a 703 teletype's port in a teletype window of its own"),
         ("--printer FILE", "a printer on the printer port (above), appending to FILE"),
+        ("--set NAME=VALUE", "set one of the machine's options by name, as a config file does"),
+        ("--print-config", "print the settings as a config file and exit"),
+        ("--options", "list the machine's options, as a config file or --set names them, and exit"),
         ("--debug SOCKET", "debug port on a unix socket, for tools/emudbg.py"),
         ("--halt", "start halted; needs a panel or --debug to run"),
         ("--restore FILE", "start from a snapshot of the same system"),
@@ -122,9 +137,21 @@ fn usage(argv0: &str) -> String {
 fn parse_args(argv: Vec<String>) -> Result<Args, ()> {
     let argv0 = argv.first().cloned().unwrap_or_else(|| "emu".to_string());
 
-    // same default as main.cpp
+    // --print-config writes a file on stdout, which the notes below would
+    // otherwise be mixed into
+    let quiet = argv.iter().any(|a| a == "--print-config" || a == "--options");
+    let note = |text: String| {
+        if !quiet {
+            println!("{text}");
+        }
+    };
+
     let mut args = Args {
-        system: "6809".to_string(),
+        system: None,
+        config: None,
+        sets: Vec::new(),
+        print_config: false,
+        list_options: false,
         rom: None,
         limit: None,
         trace: None,
@@ -167,35 +194,34 @@ fn parse_args(argv: Vec<String>) -> Result<Args, ()> {
             }
             "-c" | "--cpu" => {
                 let v = value(&mut i).ok_or(())?;
-                println!("cpu option: '{v}'");
+                note(format!("cpu option: '{v}'"));
             }
             "-r" | "--rom" => {
                 let v = value(&mut i).ok_or(())?;
-                println!("rom option: '{v}'");
+                note(format!("rom option: '{v}'"));
                 args.rom = Some(PathBuf::from(v));
             }
             "-s" | "--system" => {
                 let v = value(&mut i).ok_or(())?;
-                println!("system option: '{v}'");
-                args.system = v;
+                note(format!("system option: '{v}'"));
+                args.system = Some(v);
             }
             "-l" | "--limit" => {
                 let v = value(&mut i).ok_or(())?;
                 let n: i64 = v.parse().map_err(|_| ())?;
-                println!("cycle limit set to: {n}");
+                note(format!("cycle limit set to: {n}"));
                 args.limit = Some(n);
             }
             "-t" | "--trace" => {
                 let v = value(&mut i).ok_or(())?;
-                println!("tracing instructions to: '{v}'");
+                note(format!("tracing instructions to: '{v}'"));
                 args.trace = Some(PathBuf::from(v));
             }
             "--throttle" => {
                 // The rate is optional: bare --throttle means the machine's
                 // own clock. `--throttle=N` names one outright and a junk N
-                // is an error; otherwise, since there are no positional
-                // arguments, a next argument that parses as a number is the
-                // rate.
+                // is an error; otherwise a next argument that parses as a
+                // number is the rate, not a config file.
                 let rate = match &attached {
                     Some(v) => match v.parse::<u64>() {
                         Ok(hz) => Some(hz),
@@ -228,7 +254,7 @@ fn parse_args(argv: Vec<String>) -> Result<Args, ()> {
                     eprintln!("--no-throttle takes no value");
                     return Err(());
                 }
-                println!("running flat out, machine default or not");
+                note("running flat out, machine default or not".to_string());
                 args.throttle = ThrottleArg::Flat;
             }
             "--fast-io" => {
@@ -236,12 +262,12 @@ fn parse_args(argv: Vec<String>) -> Result<Args, ()> {
                     eprintln!("--fast-io takes no value");
                     return Err(());
                 }
-                println!("devices will complete i/o instantly");
+                note("devices will complete i/o instantly".to_string());
                 args.fast_io = true;
             }
             "--disk" => {
                 let v = value(&mut i).ok_or(())?;
-                println!("disk option: '{v}'");
+                note(format!("disk option: '{v}'"));
                 args.disks.push(PathBuf::from(v));
             }
             "--serial" => {
@@ -272,6 +298,30 @@ fn parse_args(argv: Vec<String>) -> Result<Args, ()> {
             "--restore" => {
                 let v = value(&mut i).ok_or(())?;
                 args.restore = Some(PathBuf::from(v));
+            }
+            "-f" | "--config" => {
+                let v = value(&mut i).ok_or(())?;
+                if args.config.replace(PathBuf::from(&v)).is_some() {
+                    eprintln!("a second config file, '{v}': one machine at a time");
+                    return Err(());
+                }
+            }
+            "--set" => {
+                let v = value(&mut i).ok_or(())?;
+                let Some((name, text)) = v.split_once('=') else {
+                    eprintln!("--set: '{v}' is not NAME=VALUE");
+                    return Err(());
+                };
+                args.sets.push((name.trim().to_string(), text.trim().to_string()));
+            }
+            "--print-config" => args.print_config = true,
+            "--options" => args.list_options = true,
+            // a bare word is a config file
+            file if !file.starts_with('-') => {
+                if args.config.replace(PathBuf::from(file)).is_some() {
+                    eprintln!("a second config file, '{file}': one machine at a time");
+                    return Err(());
+                }
             }
             _ => {
                 eprintln!("unknown option '{raw}'");
@@ -326,30 +376,79 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
-    // Find the system we're supposed to run.
-    let Some(desc) = registry::find(&args.system) else {
-        eprintln!("unknown system '{}', aborting", args.system);
-        return ExitCode::FAILURE;
-    };
-
-    // What the command line asked for, as settings of the machine's options:
-    // the tokens after its name, and the files and lines the flags name.
-    let (_, subsystem) = registry::split_name(&args.system);
-    let config = match desc.config(CommandLine {
-        sub: subsystem,
-        rom: args.rom,
-        disks: args.disks,
-        serial: args.serial,
-        printer: args.printer,
-        fast_io: args.fast_io,
-    }) {
-        Ok(config) => config,
-        Err(e) => {
-            eprintln!("{e}");
+    // The machine and its settings: a config file's, or `-s`'s machine as
+    // it is when nothing is set -- the 6809 when neither names one.
+    let (desc, mut config, system) = match (&args.config, &args.system) {
+        (Some(_), Some(_)) => {
+            eprintln!("a config file and -s both name the machine: give one");
             return ExitCode::FAILURE;
         }
+        (Some(path), None) => {
+            let parsed = std::fs::read_to_string(path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| registry::parse_config(&text));
+            let config = match parsed {
+                Ok(config) => config,
+                Err(e) => {
+                    eprintln!("{}: {e}", path.display());
+                    return ExitCode::FAILURE;
+                }
+            };
+            let desc = registry::find(config.system()).expect("a config's machine is the registry's");
+            (desc, config, None)
+        }
+        (None, system) => {
+            let system = system.clone().unwrap_or_else(|| "6809".to_string());
+            let Some(desc) = registry::find(&system) else {
+                eprintln!("unknown system '{system}', aborting");
+                return ExitCode::FAILURE;
+            };
+            (desc, desc.defaults(), Some(system))
+        }
     };
-    println!("rom is {}", config.rom().display());
+
+    // The rest of the command line, laid over them: the tokens after the
+    // machine's name, the files and lines the flags name, and then each
+    // --set in turn.
+    let subsystem = system.as_deref().map_or("", |s| registry::split_name(s).1);
+    let applied = desc
+        .apply(
+            &mut config,
+            CommandLine {
+                sub: subsystem,
+                rom: args.rom,
+                disks: args.disks,
+                serial: args.serial,
+                printer: args.printer,
+                fast_io: args.fast_io,
+            },
+        )
+        .and_then(|()| args.sets.iter().try_for_each(|(name, text)| config.set(name, text).map_err(|e| format!("--set: {e}"))));
+    if let Err(e) = applied {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
+    if args.list_options {
+        println!("{}: {}", desc.name, desc.title);
+        print!("{}", emu::system::config::Config::describe(desc.options));
+        return ExitCode::SUCCESS;
+    }
+    if args.print_config {
+        print!("{}", config.to_text());
+        return ExitCode::SUCCESS;
+    }
+    if let Some(path) = &args.config {
+        println!("config is {}", path.display());
+    }
+    if let Some(rom) = config.rom() {
+        println!("rom is {}", rom.display());
+    }
+    // The machine's name for its snapshots: as -s gave it, or from a config
+    // file the machine and its own tokens.
+    let system = system.unwrap_or_else(|| match config.subsystem() {
+        sub if sub.is_empty() => desc.name.to_string(),
+        sub => format!("{}-{sub}", desc.name),
+    });
 
     // Create the console.
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -442,7 +541,7 @@ fn main() -> ExitCode {
     }
     let addressing = machine.cpu.addressing();
     let mut emu = Emulator::new(machine.cpu, machine.bus, Arc::clone(&shutdown));
-    emu.set_system(&args.system);
+    emu.set_system(&system);
     emu.set_cycle_limit(args.limit);
     emu.set_throttle(throttle_hz);
     emu.set_panel_state(machine.panel);

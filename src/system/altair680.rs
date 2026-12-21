@@ -102,13 +102,19 @@ impl Altair680 {
             }
         };
 
-        // with `basic`, -r is the tape; given no -r, main hands over the
-        // monitor's own path, and the tape is the default one
+        // with `basic`, the path is the tape, or the monitor's own path
+        // for the default tape, and the monitor is the default one
         let (monitor_path, tape_path) = match basic {
             false => (rom_path, None),
             true if rom_path == Path::new(DEFAULT_ROM) => (Path::new(DEFAULT_ROM), Some(Path::new(BASIC_TAPE))),
             true => (Path::new(DEFAULT_ROM), Some(rom_path)),
         };
+        Self::open(monitor_path, tape_path, straps, console)
+    }
+
+    /// The machine from its files: the monitor's rom, the tape the operator
+    /// loads through it if there is one, and the strap bits.
+    pub fn open(monitor_path: &Path, tape_path: Option<&Path>, straps: u8, console: ConsoleEndpoint) -> io::Result<Self> {
         let monitor = rom::load_binary(monitor_path)?;
         // an empty socket when the proms are not there
         let vtl = std::fs::read(VTL_ROM).ok();
