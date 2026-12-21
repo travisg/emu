@@ -52,9 +52,9 @@ enum Focus {
 /// A row of the options column.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Opt {
-    /// The machine's `launch.windows[i]`.
+    /// The machine's `windows()[i]`.
     Window(usize),
-    /// The machine's `serial_ports[i]`.
+    /// The machine's `serial_ports()[i]`.
     Serial(usize),
     FastIo,
     FlatOut,
@@ -123,8 +123,8 @@ pub struct Picker {
 impl Picker {
     pub fn new(entries: Vec<Entry>, extra: Vec<String>) -> Picker {
         let item = entries.iter().map(|e| e.items.iter().position(|i| i.is_default).unwrap_or(0)).collect();
-        let windows = entries.iter().map(|e| vec![false; e.desc.launch.windows.len()]).collect();
-        let serial = entries.iter().map(|e| vec![Line::Off; e.desc.serial_ports.len()]).collect();
+        let windows = entries.iter().map(|e| vec![false; e.desc.windows().len()]).collect();
+        let serial = entries.iter().map(|e| vec![Line::Off; e.desc.serial_ports().len()]).collect();
         // start on the first machine there is something to run on
         let machine = entries.iter().position(|e| !e.items.is_empty()).unwrap_or(0);
         Picker {
@@ -149,7 +149,7 @@ impl Picker {
     /// The options column. `--serial` fills the ports in turn, so a port is
     /// offered once the one before it is plugged in.
     fn options(&self) -> Vec<Opt> {
-        let mut o: Vec<Opt> = (0..self.entry().desc.launch.windows.len()).map(Opt::Window).collect();
+        let mut o: Vec<Opt> = (0..self.entry().desc.windows().len()).map(Opt::Window).collect();
         let lines = &self.serial[self.machine];
         let shown = lines.iter().position(|l| *l == Line::Off).map_or(lines.len(), |off| off + 1);
         o.extend((0..shown).map(Opt::Serial));
@@ -164,7 +164,7 @@ impl Picker {
                 *w = !*w;
             }
             Opt::Serial(i) => {
-                let window = self.entry().desc.launch.serial_window;
+                let window = self.entry().desc.serial_ports()[i].1;
                 let l = &mut self.serial[self.machine][i];
                 *l = l.next(window);
             }
@@ -246,7 +246,7 @@ impl Picker {
         if !item.variant.is_empty() {
             system.push(item.variant);
         }
-        for (on, (token, _)) in self.windows[self.machine].iter().zip(e.desc.launch.windows) {
+        for (on, (token, _)) in self.windows[self.machine].iter().zip(e.desc.windows()) {
             if *on {
                 system.push(token);
             }
@@ -288,7 +288,7 @@ impl Picker {
             let radio = if n == self.item[self.machine] { "(*)" } else { "( )" };
             let file = match (&item.rom, &item.disk) {
                 (Some(p), _) | (None, Some(p)) => p.display().to_string(),
-                (None, None) => e.desc.default_rom.to_string(),
+                (None, None) => e.desc.default_rom().to_string(),
             };
             let default = if item.is_default { "  (default)" } else { "" };
             lines.push((format!("{radio} {file}{default}"), "", Some(n)));
@@ -299,19 +299,21 @@ impl Picker {
     /// The options column, under a heading per kind: (text, attribute, row).
     fn option_lines(&self) -> Vec<(String, &'static str, Option<usize>)> {
         let e = self.entry();
-        let token_w = e.desc.launch.windows.iter().map(|(t, _)| t.len()).max().unwrap_or(0);
+        let windows = e.desc.windows();
+        let ports = e.desc.serial_ports();
+        let token_w = windows.iter().map(|(t, _)| t.len()).max().unwrap_or(0);
         let mut lines = Vec::new();
         let mut heading = None;
         for (row, o) in self.options().into_iter().enumerate() {
             let (kind, text) = match o {
                 Opt::Window(i) => {
-                    let (token, what) = e.desc.launch.windows[i];
+                    let (token, what) = windows[i];
                     let check = if self.windows[self.machine][i] { "[x]" } else { "[ ]" };
                     ("windows", format!("{check} {token:<token_w$}  {what}"))
                 }
                 Opt::Serial(i) => {
                     let word = self.serial[self.machine][i].word();
-                    ("serial ports (--serial)", format!("[{word:<6}] {}", e.desc.serial_ports[i]))
+                    ("serial ports (--serial)", format!("[{word:<6}] {}", ports[i].0))
                 }
                 Opt::FastIo => ("speed", format!("[{}] --fast-io      devices finish i/o at once", check(self.fast_io))),
                 Opt::FlatOut => ("speed", format!("[{}] --no-throttle  run flat out, not at the real clock", check(self.flat_out))),

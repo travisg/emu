@@ -16,6 +16,7 @@
 
 use emu::console::ConsoleEndpoint;
 use emu::cpu::StepResult;
+use emu::system::config::CommandLine;
 use emu::system::registry;
 
 /// Start of the rom bank in the System09 map.
@@ -84,7 +85,8 @@ fn a_registry_built_6809_runs_a_hex_image() {
     let (_tx, rx) = std::sync::mpsc::channel();
     let endpoint = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
     let desc = registry::find("6809").unwrap();
-    let machine = (desc.factory)(&hex_path, endpoint, "", &registry::MachineOpts::default()).unwrap();
+    let config = desc.config(CommandLine { rom: Some(hex_path.clone()), ..Default::default() }).unwrap();
+    let machine = (desc.factory)(&config, endpoint).unwrap();
     std::fs::remove_file(&hex_path).ok();
     std::fs::remove_dir(&dir).ok();
 

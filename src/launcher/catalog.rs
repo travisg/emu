@@ -53,7 +53,7 @@ fn scan_one(root: &Path, desc: &'static SystemDescriptor) -> Entry {
         let mut wants: Vec<&str> = absent.clone();
         let runs = match mode.media {
             Media::Rom(_) => None,
-            Media::Fixed => Some(desc.default_rom),
+            Media::Fixed => Some(desc.default_rom()),
             Media::Disk(_, rom) => Some(rom),
         };
         if let Some(rom) = runs.filter(|r| !root.join(r).is_file()) {
@@ -74,7 +74,7 @@ fn scan_one(root: &Path, desc: &'static SystemDescriptor) -> Entry {
                 for path in found {
                     items.push(match mode.media {
                         Media::Rom(_) => {
-                            let is_default = mode.variant.is_empty() && path == Path::new(desc.default_rom);
+                            let is_default = mode.variant.is_empty() && path == Path::new(desc.default_rom());
                             item(Some(path), None, is_default)
                         }
                         _ => item(None, Some(path), false),

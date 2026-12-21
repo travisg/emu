@@ -15,6 +15,7 @@ use emu::console::ConsoleEndpoint;
 use emu::debug::server::{spawn_unix, DebugServer};
 use emu::debug::{DebugSink, TapWriter};
 use emu::emulator::{Emulator, ExitReason, StopPolicy};
+use emu::system::config::CommandLine;
 use emu::system::registry;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -95,7 +96,8 @@ fn a_client_drives_a_703_over_the_socket() {
     let mut endpoint = ConsoleEndpoint::new(keys_rx, Box::new(std::io::sink()));
     endpoint.set_tap(Box::new(TapWriter(sink.clone())));
     let desc = registry::find("ray703").unwrap();
-    let machine = (desc.factory)(&rom, endpoint, "", &registry::MachineOpts::default()).unwrap();
+    let config = desc.config(CommandLine { rom: Some(rom.clone()), ..Default::default() }).unwrap();
+    let machine = (desc.factory)(&config, endpoint).unwrap();
 
     let (ctl_tx, ctl_rx) = mpsc::channel();
     let mut emu = Emulator::new(machine.cpu, machine.bus, Arc::clone(&shutdown));

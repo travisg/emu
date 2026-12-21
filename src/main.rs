@@ -17,6 +17,7 @@ use emu::console::{ConsoleEndpoint, ConsoleFrontend};
 use emu::debug::server::{spawn_unix, DebugServer};
 use emu::debug::{DebugSink, TapWriter};
 use emu::emulator::{Emulator, StopPolicy};
+use emu::system::config::{Arg, CommandLine};
 use emu::system::registry;
 use std::io::BufWriter;
 use std::path::PathBuf;
@@ -75,18 +76,15 @@ fn usage(argv0: &str) -> String {
     for s in registry::SYSTEMS {
         writeln!(out, "  {:<12}{}", s.name, s.title).unwrap();
         let clock = s.clock_hz.map(|hz| format!(" at {}", registry::fmt_hz(hz))).unwrap_or_default();
-        writeln!(out, "  {:<12}cpu {}{clock}, rom {}", "", s.cpu, s.default_rom).unwrap();
-        for (token, what) in s.variants {
+        writeln!(out, "  {:<12}cpu {}{clock}, rom {}", "", s.cpu, s.default_rom()).unwrap();
+        for (token, what) in s.tokens() {
             writeln!(out, "  {:<12}{:<18}{what}", "", format!("{}-{token}", s.name)).unwrap();
         }
-        if let Some(disks) = s.disks {
-            writeln!(out, "  {:<12}{:<18}{disks}", "", "--disk").unwrap();
-        }
-        for port in s.serial_ports {
-            writeln!(out, "  {:<12}{:<18}{port}", "", "--serial").unwrap();
-        }
-        if let Some(printer) = s.printer {
-            writeln!(out, "  {:<12}{:<18}{printer}", "", "--printer").unwrap();
+        // each in turn, in the order listed
+        for (flag, arg) in [("--disk", Arg::Disk), ("--serial", Arg::Serial), ("--printer", Arg::Printer)] {
+            for option in s.spelled(arg) {
+                writeln!(out, "  {:<12}{flag:<18}{}", "", option.help).unwrap();
+            }
         }
     }
     writeln!(out, "  panel, tty and vt100 combine with another variant in any order, e.g. altair8800-disk-vt100").unwrap();
@@ -333,21 +331,25 @@ fn main() -> ExitCode {
         eprintln!("unknown system '{}', aborting", args.system);
         return ExitCode::FAILURE;
     };
-    if args.serial.len() > desc.serial_ports.len() {
-        match desc.serial_ports.len() {
-            0 => eprintln!("--serial: system '{}' has no spare serial port", desc.name),
-            n => eprintln!("--serial: system '{}' takes it at most {n} times, and it was given {}", desc.name, args.serial.len()),
-        }
-        return ExitCode::FAILURE;
-    }
-    if args.printer.is_some() && desc.printer.is_none() {
-        eprintln!("--printer: system '{}' has no printer port", desc.name);
-        return ExitCode::FAILURE;
-    }
 
-    // Load the ROM
-    let rom = args.rom.unwrap_or_else(|| PathBuf::from(desc.default_rom));
-    println!("rom is {}", rom.display());
+    // What the command line asked for, as settings of the machine's options:
+    // the tokens after its name, and the files and lines the flags name.
+    let (_, subsystem) = registry::split_name(&args.system);
+    let config = match desc.config(CommandLine {
+        sub: subsystem,
+        rom: args.rom,
+        disks: args.disks,
+        serial: args.serial,
+        printer: args.printer,
+        fast_io: args.fast_io,
+    }) {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("rom is {}", config.rom().display());
 
     // Create the console.
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -365,14 +367,7 @@ fn main() -> ExitCode {
     }
 
     // Build the machine object
-    let (_, subsystem) = registry::split_name(&args.system);
-    let opts = registry::MachineOpts {
-        fast_io: args.fast_io,
-        disks: args.disks,
-        serial: args.serial,
-        printer: args.printer,
-    };
-    let mut machine = match (desc.factory)(&rom, endpoint, subsystem, &opts) {
+    let mut machine = match (desc.factory)(&config, endpoint) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("error initializing system: {e}");
@@ -430,7 +425,7 @@ fn main() -> ExitCode {
     // cycles are being issued at to keep a tenth of a second a tenth of a
     // second: a machine held to 10 kHz would otherwise take its teletype down
     // with it, minutes to the character. Set after the throttle is resolved
-    // rather than through `MachineOpts`, because a machine's own default rate
+    // rather than through the machine's settings, because its own default rate
     // is only known once the factory has built it.
     match throttle_hz {
         Some(hz) => {

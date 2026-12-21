@@ -11,12 +11,15 @@
 //! Generalizes the C++ `System::GetSupportedSystems`. Adding a machine means
 //! adding one entry here; per AGENTS.md, system and rom metadata must not be
 //! hardcoded anywhere else (the help text and the `--launch` menu are
-//! generated from this table).
+//! generated from this table). What can be chosen about a machine is its
+//! entry's `options` (`config.rs`), and a factory builds from one setting
+//! of them.
 
 use crate::bus::Bus;
 use crate::console::serial::{self, SerialSpec};
 use crate::console::{ConsoleEndpoint, Display};
 use crate::cpu::Cpu;
+use crate::system::config::{CommandLine, Config, Kind, OptionSpec, Pick, Scope, FAST_IO};
 use crate::system::{altair680, altair8800, kaypro, obc6809, ray703, rc2014, sys09};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -54,77 +57,35 @@ pub struct ControlChannel {
     pub rx: mpsc::Receiver<Control>,
 }
 
-/// Build-time options that apply across systems. Every factory receives
-/// them; a machine honors what is meaningful for it and ignores the rest,
-/// so a flag like `--fast-io` needs no per-system plumbing in `main.rs`.
-#[derive(Clone, Default)]
-pub struct MachineOpts {
-    /// Devices complete I/O instantly instead of at their period rates.
-    /// Meaningful only on machines that model device timing at all --
-    /// currently the 703's teletype; everywhere else it is already true.
-    pub fast_io: bool,
-    /// `--disk PATH`, once per drive: the images for the machine's disk
-    /// drives in turn, the first in place of the fixed name under `disks/`.
-    /// The Kaypro's floppies, the RC2014's card and the Altair 8800's
-    /// floppies take them, each machine refusing more than it has drives;
-    /// the 703 mounts four units by name and ignores them.
-    pub disks: Vec<PathBuf>,
-    /// `--serial SPEC`, once per spare serial port: the host ends, in the
-    /// order of the descriptor's `serial_ports`. `main` refuses more than a
-    /// machine has.
-    pub serial: Vec<SerialSpec>,
-    /// `--printer FILE`: a printer on the machine's printer port, printing
-    /// into FILE. `main` refuses it for a machine with no `printer`.
-    pub printer: Option<PathBuf>,
+/// Open the one spare serial line of a machine that has one, if the
+/// settings plug it into anything, and announce where it is.
+fn open_serial(config: &Config) -> io::Result<Option<ConsoleEndpoint>> {
+    let Some((option, Some(spec))) = config.lines().into_iter().next() else {
+        return Ok(None);
+    };
+    let (endpoint, place) = serial::open(spec)?;
+    println!("serial: {} is on {place}", option.help);
+    Ok(Some(endpoint))
 }
 
-/// Open the `--serial` lines asked for, in `ports` order, and announce
-/// where each one is.
-fn open_serial(opts: &MachineOpts, ports: &[&str]) -> io::Result<Vec<ConsoleEndpoint>> {
-    opts.serial
-        .iter()
-        .zip(ports)
-        .map(|(spec, port)| {
-            let (endpoint, place) = serial::open(spec)?;
-            println!("serial: {port} is on {place}");
-            Ok(endpoint)
-        })
-        .collect()
-}
-
-/// The one `--disk` of a machine with one drive, refusing a second.
-fn only_disk(opts: &MachineOpts, why: &str) -> io::Result<Option<PathBuf>> {
-    match opts.disks.as_slice() {
-        [] => Ok(None),
-        [one] => Ok(Some(one.clone())),
-        _ => Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{why}: one --disk"))),
-    }
-}
-
-/// `subsystem` is the part after the dash in e.g. `rc2014-cpm`, or "".
-type FactoryFn = fn(&Path, ConsoleEndpoint, &str, &MachineOpts) -> io::Result<Machine>;
+type FactoryFn = fn(&Config, ConsoleEndpoint) -> io::Result<Machine>;
 
 pub struct SystemDescriptor {
     pub name: &'static str,
     /// One line for `-h`: what the machine is and what it boots.
     pub title: &'static str,
     pub cpu: &'static str,
-    pub default_rom: &'static str,
     pub factory: FactoryFn,
     /// The real machine's clock rate, used by a bare `--throttle`. `None`
     /// until the rate is verified *and* the core reports cycle counts --
     /// throttling a core that reports none is an announced no-op.
     pub clock_hz: Option<u64>,
-    /// The spare serial ports, each taking one `--serial` in turn: what `-h`
-    /// and the startup line call them.
-    pub serial_ports: &'static [&'static str],
-    /// What `--disk` replaces, for `-h`, or why it has nothing to.
-    pub disks: Option<&'static str>,
-    /// The port `--printer` plugs a printer into, for `-h`; `None` for a
-    /// machine with none.
-    pub printer: Option<&'static str>,
-    /// The subsystem tokens `-h` lists, each with what it does.
-    pub variants: &'static [(&'static str, &'static str)],
+    /// What can be chosen about the machine: the one list `-h`, the
+    /// launcher and the command line read, and the factory's settings are
+    /// of. Every machine lists a `rom` and `fast-io`.
+    pub options: &'static [OptionSpec],
+    /// Tokens of `-s` that are refused with a pointer elsewhere.
+    pub refused: &'static [(&'static str, &'static str)],
     /// What `--launch` offers for this machine.
     pub launch: Launch,
 }
@@ -137,14 +98,61 @@ pub struct Launch {
     pub name: &'static str,
     pub modes: &'static [LaunchMode],
     /// Files every mode needs besides what it picks. A mode that picks no
-    /// rom needs `default_rom` as well, without its being listed here.
+    /// rom needs the default rom as well, without its being listed here.
     pub needs: &'static [&'static str],
-    /// Subsystem tokens that compose with every mode -- the windows --
-    /// offered as switches, each with what it does.
-    pub windows: &'static [(&'static str, &'static str)],
-    /// Whether a `serial_ports` line can be `--serial window` as well as a
-    /// pty or a port.
-    pub serial_window: bool,
+}
+
+impl SystemDescriptor {
+    /// The rom the machine runs when `-r` names none.
+    pub fn default_rom(&self) -> &'static str {
+        match self.options.iter().find(|o| o.name == "rom").map(|o| &o.kind) {
+            Some(Kind::File(Some(rom))) => rom,
+            _ => panic!("{}: no rom option with a default", self.name),
+        }
+    }
+
+    /// The tokens `-s` takes after the name, each with what it does.
+    pub fn tokens(&self) -> Vec<(&'static str, &'static str)> {
+        Config::tokens(self.options)
+    }
+
+    /// The window tokens, which compose with every launch mode.
+    pub fn windows(&self) -> Vec<(&'static str, &'static str)> {
+        self.options
+            .iter()
+            .filter(|o| matches!(o.kind, Kind::Flag) && o.scope == Scope::Host && o.arg == crate::system::config::Arg::Token)
+            .map(|o| (o.name, o.help))
+            .collect()
+    }
+
+    /// The options the command line spells `arg`, in the order listed.
+    pub fn spelled(&self, arg: crate::system::config::Arg) -> impl Iterator<Item = &'static OptionSpec> {
+        self.options.iter().filter(move |o| o.arg == arg)
+    }
+
+    /// The spare serial ports in `--serial`'s order: what each is, and
+    /// whether it can have a window of its own.
+    pub fn serial_ports(&self) -> Vec<(&'static str, bool)> {
+        self.spelled(crate::system::config::Arg::Serial)
+            .map(|o| (o.help, matches!(o.kind, Kind::Line { window: true })))
+            .collect()
+    }
+
+    /// The machine with nothing set.
+    pub fn defaults(&self) -> Config {
+        Config::new(self.name, self.options)
+    }
+
+    /// The settings a command line stands for; `line.sub` is what followed
+    /// the name in `-s`.
+    pub fn config(&self, line: CommandLine) -> Result<Config, String> {
+        for token in line.sub.split('-') {
+            if let Some((_, why)) = self.refused.iter().find(|(t, _)| *t == token) {
+                return Err(why.to_string());
+            }
+        }
+        Config::from_command_line(self.name, self.options, line)
+    }
 }
 
 /// One way of starting a machine: a subsystem and what it is given.
@@ -160,17 +168,17 @@ pub struct LaunchMode {
 
 /// Which file a mode picks, and so which option carries it.
 pub enum Media {
-    /// Nothing to pick: the machine runs its `default_rom`.
+    /// Nothing to pick: the machine runs its default rom.
     Fixed,
     /// The file goes to `-r`.
     Rom(Files),
     /// The file goes to `--disk`, and the machine runs the rom named: its
-    /// `default_rom`, or the one its factory runs for this mode instead.
+    /// default rom, or the one its factory runs for this mode instead.
     Disk(Files, &'static str),
 }
 
 /// Where a mode's files are looked for: the plain files in `dirs` (relative
-/// to the directory the emulator runs from, as `default_rom` is) with one
+/// to the directory the emulator runs from, as the default rom is) with one
 /// of `exts`, any case, `name_has` somewhere in the name, and a size `size`
 /// allows.
 pub struct Files {
@@ -205,17 +213,6 @@ pub fn fmt_hz(hz: u64) -> String {
     format!("{} {unit}", n.trim_end_matches('0').trim_end_matches('.'))
 }
 
-/// An Altair's window tokens, taken out of its subsystem: "panel" the
-/// front panel, "vt100" the console's terminal, each beside whatever the
-/// rest picks and in any order (altair680-basic-vt100-panel). What is left
-/// goes to the machine, a duplicated token included, which it refuses.
-fn altair_windows(sub: &str) -> (bool, bool, String) {
-    let mut tokens: Vec<&str> = sub.split('-').filter(|t| !t.is_empty()).collect();
-    let mut take = |name: &str| tokens.iter().position(|&t| t == name).map(|i| tokens.remove(i)).is_some();
-    let (panel, vt100) = (take("panel"), take("vt100"));
-    (panel, vt100, tokens.join("-"))
-}
-
 /// The console's VT100 in a window: the screen is the endpoint's sink from
 /// here on, the debug port's tap surviving the change. No pacing of its
 /// own: the Altairs' ACIAs have no baud rate here, so it shows what the
@@ -235,10 +232,10 @@ fn altair_panel(state: &crate::console::AltairPanel) -> (crate::console::AltairP
     (display, ControlChannel { tx: ctl_tx, rx: ctl_rx }, Box::new(state.clone()))
 }
 
-fn build_altair680(rom: &Path, mut console: ConsoleEndpoint, sub: &str, _opts: &MachineOpts) -> io::Result<Machine> {
-    let (panel, vt100, sub) = altair_windows(sub);
-    let vt100 = vt100.then(|| altair_vt100(&mut console));
-    let bus = altair680::Altair680::new(rom, console, &sub)?;
+fn build_altair680(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machine> {
+    let panel = config.flag("panel");
+    let vt100 = config.flag("vt100").then(|| altair_vt100(&mut console));
+    let bus = altair680::Altair680::new(&config.rom(), console, &config.subsystem())?;
     let mut cpu = crate::cpu::m6800::Cpu6800::new();
     let (mut panel_display, mut control, mut run_lamp, mut throttle_hz) = (None, None, None, None);
     if panel {
@@ -258,23 +255,18 @@ fn build_altair680(rom: &Path, mut console: ConsoleEndpoint, sub: &str, _opts: &
 /// memory it came with.
 const ALTAIR680_CLOCK_HZ: u64 = 500_000;
 
-/// Each `--disk` in its drive in turn, drive 0 the default floppy when
-/// none is named. A default that is not there leaves the drive empty, and
-/// the boot loader waiting for it, as a machine with its door open would.
-fn mount_altair8800_disks(bus: &mut altair8800::Altair8800, opts: &MachineOpts) -> io::Result<()> {
+/// Each drive's disk, drive 0's the default floppy when none is named. A
+/// default that is not there leaves the drive empty, and the boot loader
+/// waiting for it, as a machine with its door open would.
+fn mount_altair8800_disks(bus: &mut altair8800::Altair8800, config: &Config) -> io::Result<()> {
+    let disks = config.disks();
     if !bus.has_disk_controller() {
-        if !opts.disks.is_empty() {
+        if disks.iter().any(Option::is_some) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "this 8800 has no disk drive; altair8800-disk has"));
         }
         return Ok(());
     }
-    if opts.disks.len() > crate::dev::dcdd::DRIVES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("the controller has {} drives: at most that many --disk", crate::dev::dcdd::DRIVES),
-        ));
-    }
-    if opts.disks.is_empty() {
+    if disks[0].is_none() {
         let default = Path::new(altair8800::DEFAULT_DISK);
         if default.exists() {
             bus.mount_disk(0, default)?;
@@ -282,25 +274,29 @@ fn mount_altair8800_disks(bus: &mut altair8800::Altair8800, opts: &MachineOpts) 
             println!("88-DCDD: drive 0 is empty: {} is not there (tools/fetch-roms.py)", default.display());
         }
     }
-    for (drive, path) in opts.disks.iter().enumerate() {
-        bus.mount_disk(drive, path)?;
+    for (drive, path) in disks.iter().enumerate() {
+        if let Some(path) = path {
+            bus.mount_disk(drive, path)?;
+        }
     }
     Ok(())
 }
 
-fn build_altair8800(rom: &Path, mut console: ConsoleEndpoint, sub: &str, opts: &MachineOpts) -> io::Result<Machine> {
-    let (panel, vt100, sub) = altair_windows(sub);
-    let vt100 = vt100.then(|| altair_vt100(&mut console));
+fn build_altair8800(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machine> {
+    let panel = config.flag("panel");
+    let vt100 = config.flag("vt100").then(|| altair_vt100(&mut console));
+    let sub = config.subsystem();
+    let rom = config.rom();
     // the disk machine's -r is its boot PROM, not BASIC's tape
     let rom = if altair8800::Altair8800::boots_from_prom(&sub) && rom == Path::new(altair8800::DEFAULT_ROM) {
         println!("boot prom is {}", altair8800::DBL_ROM);
         Path::new(altair8800::DBL_ROM)
     } else {
-        rom
+        rom.as_path()
     };
     let mut bus = altair8800::Altair8800::new(rom, console, &sub)?;
-    mount_altair8800_disks(&mut bus, opts)?;
-    if let Some(line) = open_serial(opts, &[altair8800::SERIAL_PORT])?.pop() {
+    mount_altair8800_disks(&mut bus, config)?;
+    if let Some(line) = open_serial(config)? {
         bus.attach_serial(line);
     }
     let mut cpu = crate::cpu::i8080::Cpu8080::new();
@@ -319,18 +315,20 @@ fn build_altair8800(rom: &Path, mut console: ConsoleEndpoint, sub: &str, opts: &
     Ok(Machine { cpu: Box::new(cpu), bus: Box::new(bus), display, throttle_hz, control, panel: run_lamp })
 }
 
-fn build_rc2014(rom: &Path, console: ConsoleEndpoint, sub: &str, opts: &MachineOpts) -> io::Result<Machine> {
-    let mut bus = rc2014::Rc2014::new(rom, console, sub)?;
-    if opts.fast_io {
+fn build_rc2014(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> {
+    let mut bus = rc2014::Rc2014::new(&config.rom(), console, &config.subsystem())?;
+    if config.flag("fast-io") {
         bus.set_fast_io();
     }
-    // The card mounts like the Kaypro's floppy: `--disk` or the fixed name
-    // under disks/, non-fatal, gitignored. Only the cpm build has the slot.
+    // The card mounts like the Kaypro's floppy: the one named or the fixed
+    // name under disks/, non-fatal, gitignored. Only the cpm build has the
+    // slot; the classic leaves the option unread.
     if bus.has_compact_flash() {
-        let card = only_disk(opts, "the RC2014 has one card slot")?.unwrap_or_else(|| PathBuf::from(rc2014::DEFAULT_CF));
-        bus.mount_compact_flash(&card);
+        if let Some(card) = config.file("card") {
+            bus.mount_compact_flash(&card);
+        }
     }
-    if let Some(line) = open_serial(opts, &[rc2014::SERIAL_PORT])?.pop() {
+    if let Some(line) = open_serial(config)? {
         bus.attach_serial(line);
     }
     Ok(Machine {
@@ -343,10 +341,10 @@ fn build_rc2014(rom: &Path, console: ConsoleEndpoint, sub: &str, opts: &MachineO
     })
 }
 
-fn build_sys09(rom: &Path, console: ConsoleEndpoint, sub: &str, _opts: &MachineOpts) -> io::Result<Machine> {
+fn build_sys09(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> {
     Ok(Machine {
         cpu: Box::new(crate::cpu::m6809::Cpu6809::new()),
-        bus: Box::new(sys09::System09::new(rom, console, sub)?),
+        bus: Box::new(sys09::System09::new(&config.rom(), console, &config.subsystem())?),
         display: None,
         throttle_hz: None,
         control: None,
@@ -354,9 +352,9 @@ fn build_sys09(rom: &Path, console: ConsoleEndpoint, sub: &str, _opts: &MachineO
     })
 }
 
-fn build_obc6809(rom: &Path, console: ConsoleEndpoint, sub: &str, opts: &MachineOpts) -> io::Result<Machine> {
-    let mut bus = obc6809::Obc6809::new(rom, console, sub)?;
-    if opts.fast_io {
+fn build_obc6809(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> {
+    let mut bus = obc6809::Obc6809::new(&config.rom(), console, &config.subsystem())?;
+    if config.flag("fast-io") {
         bus.set_fast_io();
     }
     Ok(Machine {
@@ -383,34 +381,12 @@ fn host_time_of_day() -> u32 {
     secs * 10_000 + now.subsec_micros() / 100
 }
 
-fn build_ray703(
-    rom: &Path,
-    mut console: ConsoleEndpoint,
-    sub: &str,
-    opts: &MachineOpts,
-) -> io::Result<Machine> {
-    // The subsystem is a set of tokens: "panel" opens the front panel
-    // window, "tty" the teletype window, "tape" the paper tape window, "ptb"
-    // keys in the bootstrap, in any order. Strip the window tokens here and hand the rest to the
-    // machine, which knows nothing about displays. A duplicated window
-    // token leaves a copy behind for the match below to reject.
-    let take = |tokens: &mut Vec<&str>, name: &str| {
-        tokens.iter().position(|&t| t == name).map(|i| tokens.remove(i)).is_some()
-    };
-    let mut tokens: Vec<&str> = sub.split('-').filter(|t| !t.is_empty()).collect();
-    let panel = take(&mut tokens, "panel");
-    let tty = take(&mut tokens, "tty");
-    let tape = take(&mut tokens, "tape");
-    let sub = match tokens.as_slice() {
-        [] => "",
-        [one] => *one,
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("unknown ray703 subsystem '{sub}'"),
-            ))
-        }
-    };
+fn build_ray703(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machine> {
+    // The windows are the factory's: the machine knows nothing about
+    // displays, and takes the boot mode alone.
+    let (panel, tty, tape) = (config.flag("panel"), config.flag("tty"), config.flag("tape"));
+    let sub = config.subsystem();
+    let sub = sub.as_str();
 
     let mut cpu = crate::cpu::ray703::Cpu703::new();
 
@@ -453,7 +429,7 @@ fn build_ray703(
         tty_display = Some(crate::console::TtyDisplay { paper, line: None });
     }
 
-    let mut bus = ray703::Ray703::new(rom, console, sub)?;
+    let mut bus = ray703::Ray703::new(&config.rom(), console, sub)?;
     // The one thing the 703 needs that the other machines don't: an operator
     // at the front panel. PTB is keyed in with the index register preset to
     // the load origin, and a booted tape's start address keyed into the PC,
@@ -466,11 +442,15 @@ fn build_ray703(
     // The operator set the time-of-day clock from its panel and started it;
     // the host's local time is what an operator would have set.
     bus.set_time_of_day(host_time_of_day());
-    // Each --serial in turn is the next teletype's line: a window of its
-    // own -- the paper its sink, the window's keys its keyboard -- or a
-    // line to the host.
+    // Each teletype's line that is plugged in: a window of its own -- the
+    // paper its sink, the window's keys its keyboard -- or a line to the
+    // host.
     let mut terminals = Vec::new();
-    for (n, (spec, port)) in opts.serial.iter().zip(ray703::SERIAL_PORTS).enumerate() {
+    for (n, (option, spec)) in config.lines().into_iter().enumerate() {
+        let Some(spec) = spec else {
+            continue;
+        };
+        let port = option.help;
         let line = if *spec == SerialSpec::Window {
             let paper = crate::console::Paper::new();
             let (keys, rx) = mpsc::channel();
@@ -504,7 +484,7 @@ fn build_ray703(
         terminals,
         tape: tape_display,
     });
-    if opts.fast_io {
+    if config.flag("fast-io") {
         bus.set_fast_io();
     }
     // Attach before the mounting loop lights the ONLINE lamps -- though
@@ -535,11 +515,8 @@ fn build_ray703(
     })
 }
 
-fn build_kaypro(rom: &Path, console: ConsoleEndpoint, _sub: &str, opts: &MachineOpts) -> io::Result<Machine> {
-    if opts.disks.len() > 2 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the Kaypro II has two drives: at most two --disk"));
-    }
-    let floppy = opts.disks.first().cloned().unwrap_or_else(|| PathBuf::from(kaypro::DEFAULT_FLOPPY));
+fn build_kaypro(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> {
+    let floppy = config.file("a").unwrap_or_else(|| PathBuf::from(kaypro::DEFAULT_FLOPPY));
     // The window's drive doors reach the machine over the run loop's
     // control channel, as the 703's panel switches do: the window holds
     // the sender inside the display, the run loop gets the receiver.
@@ -549,28 +526,28 @@ fn build_kaypro(rom: &Path, console: ConsoleEndpoint, _sub: &str, opts: &Machine
         control: crate::console::DriveControl(ctl_tx.clone()),
     };
     let (mut bus, display) = kaypro::Kaypro::new(
-        rom,
+        &config.rom(),
         Path::new(kaypro::VIDEO_ROM),
         &floppy,
         Path::new(kaypro::DEFAULT_FLOPPY),
         console,
         drives,
     )?;
-    if opts.fast_io {
+    if config.flag("fast-io") {
         bus.set_fast_io();
     }
-    // a second --disk is drive B, through the door a disk changes by, which
+    // drive B's disk goes in through the door a disk changes by, which
     // judges it as it would any
-    if let Some(b) = opts.disks.get(1) {
-        let image = crate::console::DiskImage::open(b.clone()).map_err(io::Error::other)?;
+    if let Some(b) = config.given("b") {
+        let image = crate::console::DiskImage::open(b.to_path_buf()).map_err(io::Error::other)?;
         bus.change_disk(1, Some(image)).map_err(io::Error::other)?;
     }
-    if let Some(line) = open_serial(opts, &[kaypro::SERIAL_PORT])?.pop() {
+    if let Some(line) = open_serial(config)? {
         bus.attach_serial(line);
     }
     // appended to, so a printout runs on from the last session's like
     // paper in a printer
-    if let Some(path) = &opts.printer {
+    if let Some(path) = config.given("printer") {
         let file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -594,16 +571,13 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         name: "6809",
         title: "System09: Microsoft BASIC on a 6809",
         cpu: "6809",
-        default_rom: sys09::DEFAULT_ROM,
         factory: build_sys09,
         // Grant Searle's Simple 6809, where the default rom comes from: a
         // 7.3728 MHz crystal the 6809 divides by four, so the E clock the
         // datasheet's cycle counts tick at is 1.8432 MHz.
         clock_hz: Some(1_843_200),
-        serial_ports: &[],
-        disks: None,
-        printer: None,
-        variants: &[],
+        options: &[OptionSpec::rom(sys09::DEFAULT_ROM), FAST_IO],
+        refused: &[("obc", "the 6809 one-board computer is a system of its own: -s 6809obc")],
         launch: Launch {
             name: "System09",
             modes: &[LaunchMode {
@@ -613,22 +587,17 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 fetch: FETCH_ROMS,
             }],
             needs: &[],
-            windows: &[],
-            serial_window: false,
         },
     },
     SystemDescriptor {
         name: "6809obc",
         title: "6809 one-board computer: its rom monitor over a 16550",
         cpu: "6809",
-        default_rom: obc6809::DEFAULT_ROM,
         factory: build_obc6809,
         // the 68B09's 8 MHz oscillator divided by four
         clock_hz: Some(obc6809::CLOCK_HZ),
-        serial_ports: &[],
-        disks: None,
-        printer: None,
-        variants: &[],
+        options: &[OptionSpec::rom(obc6809::DEFAULT_ROM), FAST_IO],
+        refused: &[],
         launch: Launch {
             name: "6809 one-board computer",
             modes: &[LaunchMode {
@@ -638,26 +607,30 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 fetch: "roms/6809obc/rom.ihx is tracked in git; or copy in the board's rom/rom.ihx",
             }],
             needs: &[],
-            windows: &[],
-            serial_window: false,
         },
     },
     SystemDescriptor {
         name: "altair680",
         title: "MITS Altair 680b: its prom monitor, and VTL-2 at FC00",
         cpu: "6800",
-        default_rom: altair680::DEFAULT_ROM,
         factory: build_altair680,
         clock_hz: Some(ALTAIR680_CLOCK_HZ),
-        serial_ports: &[],
-        disks: None,
-        printer: None,
-        variants: &[
-            ("basic", "loads 680 BASIC off its paper tape: -r roms/mits680b/basic680.s19"),
-            ("noterm", "strapped for no terminal: reset jumps to 0"),
-            ("panel", "the front panel in a window; starts halted"),
-            ("vt100", "the console's VT100 terminal in a window"),
+        options: &[
+            OptionSpec::rom(altair680::DEFAULT_ROM),
+            OptionSpec::choice(
+                "boot",
+                "what the machine comes up in",
+                &[
+                    Pick { name: "monitor", help: "the prom monitor; -r is its rom" },
+                    Pick { name: "basic", help: "loads 680 BASIC off its paper tape: -r roms/mits680b/basic680.s19" },
+                ],
+            ),
+            OptionSpec::flag("noterm", "strapped for no terminal: reset jumps to 0"),
+            OptionSpec::window("panel", "the front panel in a window; starts halted"),
+            OptionSpec::window("vt100", "the console's VT100 terminal in a window"),
+            FAST_IO,
         ],
+        refused: &[],
         launch: Launch {
             name: "MITS Altair 680",
             modes: &[
@@ -692,28 +665,37 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             ],
             // the tape loads through the monitor
             needs: &[altair680::DEFAULT_ROM],
-            windows: &[("panel", "front panel window; starts halted"), ("vt100", "VT100 terminal in a window")],
-            serial_window: false,
         },
     },
     SystemDescriptor {
         name: "altair8800",
         title: "MITS Altair 8800: loads 8K BASIC off paper tape",
         cpu: "8080",
-        default_rom: altair8800::DEFAULT_ROM,
         factory: build_altair8800,
         clock_hz: Some(altair8800::CLOCK_HZ),
-        serial_ports: &[altair8800::SERIAL_PORT],
-        disks: Some("disk: floppy drives 0-3 in turn, drive 0 default disks/altair8800-cpm.dsk"),
-        printer: None,
-        variants: &[
-            ("4k", "for 4K BASIC: -r roms/altair8800/basic4k40.tap"),
-            ("ext", "for Extended BASIC 4.x, its tape given with -r"),
-            ("image", "-r is a memory image, run from address 0"),
-            ("disk", "88-DCDD floppies; boots drive 0 by the DBL PROM, -r roms/altair8800/dbl.hex"),
-            ("panel", "the front panel in a window; starts stopped"),
-            ("vt100", "the console's VT100 terminal in a window"),
+        options: &[
+            OptionSpec::rom(altair8800::DEFAULT_ROM),
+            OptionSpec::choice(
+                "boot",
+                "what the bootstrap is keyed for",
+                &[
+                    Pick { name: "8k", help: "for 8K BASIC 4.x, its tape given with -r" },
+                    Pick { name: "4k", help: "for 4K BASIC: -r roms/altair8800/basic4k40.tap" },
+                    Pick { name: "ext", help: "for Extended BASIC 4.x, its tape given with -r" },
+                    Pick { name: "image", help: "-r is a memory image, run from address 0" },
+                ],
+            ),
+            OptionSpec::flag("disk", "88-DCDD floppies; boots drive 0 by the DBL PROM, -r roms/altair8800/dbl.hex"),
+            OptionSpec::window("panel", "the front panel in a window; starts stopped"),
+            OptionSpec::window("vt100", "the console's VT100 terminal in a window"),
+            OptionSpec::disk("drive0", "floppy drive 0 of altair8800-disk, default disks/altair8800-cpm.dsk", Some(altair8800::DEFAULT_DISK)),
+            OptionSpec::disk("drive1", "floppy drive 1", None),
+            OptionSpec::disk("drive2", "floppy drive 2", None),
+            OptionSpec::disk("drive3", "floppy drive 3", None),
+            OptionSpec::line("serial", altair8800::SERIAL_PORT, false),
+            FAST_IO,
         ],
+        refused: &[],
         // A tape is for the loader its BASIC's size keys, which nothing in
         // the file says, so each loader lists the tapes named for it.
         launch: Launch {
@@ -759,22 +741,24 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 },
             ],
             needs: &[],
-            windows: &[("panel", "front panel window; starts stopped"), ("vt100", "VT100 terminal in a window")],
-            serial_window: false,
         },
     },
     SystemDescriptor {
         name: "kaypro",
         title: "Kaypro II: CP/M and the screen in an SDL window",
         cpu: "z80",
-        default_rom: kaypro::DEFAULT_ROM,
         factory: build_kaypro,
         // The stock Kaypro II Z80 rate (the 5 MHz machines came later).
         clock_hz: Some(kaypro::CLOCK_HZ),
-        serial_ports: &[kaypro::SERIAL_PORT],
-        disks: Some("drive A, default disks/mbasic-games.img; a second is drive B"),
-        printer: Some(kaypro::PRINTER_PORT),
-        variants: &[],
+        options: &[
+            OptionSpec::rom(kaypro::DEFAULT_ROM),
+            OptionSpec::disk("a", "drive A, default disks/mbasic-games.img", Some(kaypro::DEFAULT_FLOPPY)),
+            OptionSpec::disk("b", "drive B, empty unless given", None),
+            OptionSpec::line("serial", kaypro::SERIAL_PORT, false),
+            OptionSpec::printer(kaypro::PRINTER_PORT),
+            FAST_IO,
+        ],
+        refused: &[],
         launch: Launch {
             name: "Kaypro II",
             modes: &[LaunchMode {
@@ -789,27 +773,36 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 fetch: FETCH_ROMS,
             }],
             needs: &[kaypro::VIDEO_ROM],
-            windows: &[],
-            serial_window: false,
         },
     },
     SystemDescriptor {
         name: "ray703",
         title: "Raytheon 703 (1967): -r is a core image loaded at word 0",
         cpu: "703",
-        default_rom: ray703::DEFAULT_ROM,
         factory: build_ray703,
         clock_hz: Some(crate::cpu::ray703::CLOCK_HZ),
-        serial_ports: &ray703::SERIAL_PORTS,
-        disks: Some("unused; disks/ray703-disc0..3.img by name"),
-        printer: None,
-        variants: &[
-            ("ptb", "key in PTB; -r is the paper tape it reads"),
-            ("load", "press LOAD; -r is the boot disc for unit 0"),
-            ("panel", "front panel and disc rack window; starts halted"),
-            ("tty", "the teletype in a window"),
-            ("tape", "the paper tape reader and punch in a window"),
+        // The four disc units mount disks/ray703-disc0..3.img by name and
+        // are not options.
+        options: &[
+            OptionSpec::rom(ray703::DEFAULT_ROM),
+            OptionSpec::choice(
+                "boot",
+                "how the machine is started",
+                &[
+                    Pick { name: "image", help: "-r is a core image at word 0, or an absolute tape" },
+                    Pick { name: "ptb", help: "key in PTB; -r is the paper tape it reads" },
+                    Pick { name: "load", help: "press LOAD; -r is the boot disc for unit 0" },
+                ],
+            ),
+            OptionSpec::window("panel", "front panel and disc rack window; starts halted"),
+            OptionSpec::window("tty", "the teletype in a window"),
+            OptionSpec::window("tape", "the paper tape reader and punch in a window"),
+            OptionSpec::line("tty1", ray703::SERIAL_PORTS[0], true),
+            OptionSpec::line("tty2", ray703::SERIAL_PORTS[1], true),
+            OptionSpec::line("tty3", ray703::SERIAL_PORTS[2], true),
+            FAST_IO,
         ],
+        refused: &[],
         launch: Launch {
             name: "Raytheon 703",
             modes: &[
@@ -838,28 +831,32 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 },
             ],
             needs: &[],
-            windows: &[
-                ("panel", "front panel and disc rack; starts halted"),
-                ("tty", "teletype in a window"),
-                ("tape", "paper tape reader and punch"),
-            ],
-            serial_window: true,
         },
     },
     SystemDescriptor {
         name: "rc2014",
         title: "RC2014 Classic: 32K BASIC on the factory rom",
         cpu: "z80",
-        default_rom: rc2014::DEFAULT_ROM,
         factory: build_rc2014,
         // The standard RC2014 crystal, 7.3728 MHz -- chosen so the serial
         // clock divides down to 115200 baud, and the Z80 runs off the same
         // can.
         clock_hz: Some(rc2014::CLOCK_HZ),
-        serial_ports: &[rc2014::SERIAL_PORT],
-        disks: Some("the cpm card, default disks/rc2014-cf.img"),
-        printer: None,
-        variants: &[("cpm", "RC2014 Pro: CP/M on a compact flash card")],
+        options: &[
+            OptionSpec::rom(rc2014::DEFAULT_ROM),
+            OptionSpec::choice(
+                "board",
+                "which RC2014",
+                &[
+                    Pick { name: "classic", help: "32K BASIC over a 32K RAM module" },
+                    Pick { name: "cpm", help: "RC2014 Pro: CP/M on a compact flash card" },
+                ],
+            ),
+            OptionSpec::disk("card", "the cpm card, default disks/rc2014-cf.img", Some(rc2014::DEFAULT_CF)),
+            OptionSpec::line("serial", rc2014::SERIAL_PORT, false),
+            FAST_IO,
+        ],
+        refused: &[],
         // Any card of a megabyte or more: a card has no fixed size, and that
         // keeps the floppy and platter images in disks/ out of the list.
         launch: Launch {
@@ -877,8 +874,6 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 },
             ],
             needs: &[],
-            windows: &[],
-            serial_window: false,
         },
     },
 ];
@@ -901,6 +896,19 @@ pub fn find(name: &str) -> Option<&'static SystemDescriptor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A machine built as `main` builds it: the command line's settings,
+    /// then the factory.
+    fn build_with(name: &str, line: CommandLine, console: ConsoleEndpoint) -> io::Result<Machine> {
+        let desc = find(name).unwrap();
+        let config = desc.config(line).map_err(io::Error::other)?;
+        (desc.factory)(&config, console)
+    }
+
+    fn build(name: &str, line: CommandLine) -> io::Result<Machine> {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        build_with(name, line, ConsoleEndpoint::new(rx, Box::new(Vec::new())))
+    }
 
     #[test]
     fn finds_a_known_system() {
@@ -925,33 +933,39 @@ mod tests {
         for s in SYSTEMS {
             assert!(!s.name.is_empty());
             assert!(!s.cpu.is_empty());
-            assert!(!s.default_rom.is_empty());
+            assert!(!s.default_rom().is_empty());
+            // --fast-io is taken by every machine, whether it has a use for it
+            assert!(s.defaults().options().iter().any(|o| o.name == "fast-io"), "{} lists no fast-io", s.name);
+            // a token must name one thing
+            let tokens = s.tokens();
+            for (n, (token, _)) in tokens.iter().enumerate() {
+                assert!(!tokens[..n].iter().any(|(t, _)| t == token), "{}: two '{token}'", s.name);
+                assert!(!token.contains('-'), "{}: '{token}' would split", s.name);
+            }
             assert!(find(s.name).is_some(), "{} is not findable", s.name);
             // a zero rate would make a bare --throttle divide by zero
             assert_ne!(s.clock_hz, Some(0), "{} has a zero clock rate", s.name);
         }
     }
 
-    /// `-h` lists each variant, so each must be one its factory takes. A
-    /// variant may still fail on a rom this test does not supply, so what
-    /// is checked is that the refusal is not the unknown-subsystem one --
+    /// `-h` lists each token, so each must be one its factory takes. A
+    /// token may still fail on a rom this test does not supply, so what is
+    /// checked is that the refusal is not the unknown-subsystem one --
     /// which a junk token, the control, must get.
     #[test]
-    fn every_listed_variant_is_one_the_factory_takes() {
+    fn every_listed_token_is_one_the_factory_takes() {
         let dir = std::env::temp_dir().join(format!("emu-registry-variants-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let rom = dir.join("rom.bin");
         std::fs::write(&rom, [0u8; 256]).unwrap();
-        let build = |s: &SystemDescriptor, sub: &str| {
-            let (_tx, rx) = std::sync::mpsc::channel();
-            let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
-            (s.factory)(&rom, console, sub, &MachineOpts::default()).err().map(|e| e.to_string())
+        let refusal = |s: &SystemDescriptor, sub: &str| {
+            build(s.name, CommandLine { sub, rom: Some(rom.clone()), ..Default::default() }).err().map(|e| e.to_string())
         };
-        for s in SYSTEMS.iter().filter(|s| !s.variants.is_empty()) {
-            let junk = build(s, "junk").unwrap_or_default();
+        for s in SYSTEMS {
+            let junk = refusal(s, "junk").unwrap_or_default();
             assert!(junk.contains("unknown"), "{}-junk: {junk:?}", s.name);
-            for (token, _) in s.variants {
-                if let Some(err) = build(s, token) {
+            for (token, _) in s.tokens() {
+                if let Some(err) = refusal(s, token) {
                     assert!(!err.contains("unknown"), "{}-{token}: {err}", s.name);
                 }
             }
@@ -959,42 +973,38 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// Build a ray703 machine for one subsystem string. Uses the demo image
-    /// only as bytes to load, via a temp file, so no ROM symlink is needed.
+    /// The launcher composes each mode with every window, and plugs a
+    /// window into every line that takes one: all of it must build.
     #[test]
-    fn every_launch_mode_is_a_listed_variant_the_factory_takes() {
+    fn every_launch_mode_is_tokens_the_factory_takes() {
         let dir = std::env::temp_dir().join(format!("emu-registry-launch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let rom = dir.join("rom.bin");
         std::fs::write(&rom, [0u8; 256]).unwrap();
-        let listed = |s: &SystemDescriptor, token: &str| token.is_empty() || s.variants.iter().any(|(t, _)| *t == token);
         for s in SYSTEMS {
             assert!(!s.launch.modes.is_empty(), "{} offers nothing to launch", s.name);
-            for (window, _) in s.launch.windows {
-                assert!(listed(s, window), "{}: window {window} is not in -h", s.name);
-            }
+            let windows: Vec<&str> = s.windows().iter().map(|(w, _)| *w).collect();
             for mode in s.launch.modes {
-                assert!(listed(s, mode.variant), "{}: mode {:?} is not in -h", s.name, mode.variant);
                 // each mode alone and with every window, as the launcher composes them
                 let mut subs = vec![mode.variant.to_string()];
-                let windows: Vec<&str> = s.launch.windows.iter().map(|(w, _)| *w).collect();
                 if !windows.is_empty() {
                     subs.push([mode.variant].iter().chain(&windows).filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join("-"));
                 }
                 for sub in subs {
-                    let (_tx, rx) = std::sync::mpsc::channel();
-                    let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
-                    if let Err(e) = (s.factory)(&rom, console, &sub, &MachineOpts::default()) {
+                    if let Err(e) = build(s.name, CommandLine { sub: &sub, rom: Some(rom.clone()), ..Default::default() }) {
                         assert!(!e.to_string().contains("unknown"), "{}-{sub}: {e}", s.name);
                     }
                 }
             }
-            // the launcher offers a window on every port at once
-            if s.launch.serial_window {
-                let (_tx, rx) = std::sync::mpsc::channel();
-                let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
-                let opts = MachineOpts { serial: vec![SerialSpec::Window; s.serial_ports.len()], ..MachineOpts::default() };
-                if let Err(e) = (s.factory)(&rom, console, s.launch.modes[0].variant, &opts) {
+            // the launcher offers a window on every port that takes one
+            let lines: Vec<SerialSpec> = s
+                .spelled(crate::system::config::Arg::Serial)
+                .take_while(|o| matches!(o.kind, Kind::Line { window: true }))
+                .map(|_| SerialSpec::Window)
+                .collect();
+            if !lines.is_empty() {
+                let line = CommandLine { sub: s.launch.modes[0].variant, rom: Some(rom.clone()), serial: lines, ..Default::default() };
+                if let Err(e) = build(s.name, line) {
                     panic!("{} with a window on every port: {e}", s.name);
                 }
             }
@@ -1002,14 +1012,19 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A token the registry refuses says where to go instead.
+    #[test]
+    fn a_refused_token_points_elsewhere() {
+        let err = build("6809", CommandLine { sub: "obc", ..Default::default() }).err().unwrap().to_string();
+        assert!(err.contains("-s 6809obc"), "{err}");
+    }
+
     fn build_703(sub: &str) -> io::Result<Machine> {
         let dir = std::env::temp_dir().join(format!("emu-registry-{sub}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let rom = dir.join("image.bin");
         std::fs::write(&rom, [0x10u8, 0x40]).unwrap(); // JMP 0x40
-        let (_tx, rx) = std::sync::mpsc::channel();
-        let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
-        let m = build_ray703(&rom, console, sub, &MachineOpts::default());
+        let m = build("ray703", CommandLine { sub, rom: Some(rom), ..Default::default() });
         std::fs::remove_dir_all(&dir).ok();
         m
     }
@@ -1067,8 +1082,8 @@ mod tests {
             tx.send(b'A').unwrap();
             tx.send(b'B').unwrap();
             let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
-            let opts = MachineOpts { fast_io, ..Default::default() };
-            let mut m = build_ray703(&rom, console, "", &opts).unwrap();
+            let line = CommandLine { fast_io, rom: Some(rom), ..Default::default() };
+            let mut m = build_with("ray703", line, console).unwrap();
             std::fs::remove_dir_all(&dir).ok();
 
             m.bus.io_write16(0xe9, 0); // DOT 14,9: connect the keyboard
@@ -1114,9 +1129,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let rom = dir.join("image.bin");
         std::fs::write(&rom, [0u8; 256]).unwrap();
-        let (_tx, rx) = std::sync::mpsc::channel();
-        let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
-        let m = (find(name).unwrap().factory)(&rom, console, sub, &MachineOpts::default());
+        let m = build(name, CommandLine { sub, rom: Some(rom), ..Default::default() });
         std::fs::remove_dir_all(&dir).ok();
         m
     }
@@ -1164,10 +1177,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let rom = dir.join("image.bin");
         std::fs::write(&rom, [0x10u8, 0x40]).unwrap(); // JMP 0x40
-        let (_tx, rx) = std::sync::mpsc::channel();
-        let console = ConsoleEndpoint::new(rx, Box::new(Vec::new()));
-        let opts = MachineOpts { fast_io: true, serial: vec![SerialSpec::Window], ..Default::default() };
-        let mut m = build_ray703(&rom, console, "", &opts).unwrap();
+        let line = CommandLine { fast_io: true, serial: vec![SerialSpec::Window], rom: Some(rom), ..Default::default() };
+        let mut m = build("ray703", line).unwrap();
         std::fs::remove_dir_all(&dir).ok();
         let Some(Display::Ray703 { panel: None, tty: None, terminals, .. }) = m.display else {
             panic!("a display with teletype 1's window alone expected");
