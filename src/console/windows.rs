@@ -30,6 +30,7 @@ use super::{ConsoleFrontend, Display};
 use crate::console::panel680::PanelWindow680;
 use crate::console::panel703::PanelWindow as PanelWindow703;
 use crate::console::panel8800::PanelWindow8800;
+use crate::console::panel8e::PanelWindow8e;
 use crate::console::panel8i::PanelWindow8i;
 use crate::console::terminal::TerminalFrontend;
 use crate::console::sdl::Beeper;
@@ -54,8 +55,9 @@ enum PanelWindow {
     Ray703(Box<PanelWindow703>),
     Altair8800(PanelWindow8800),
     Altair680(PanelWindow680),
-    /// Boxed: seven rows of lamp history.
-    Pdp8(Box<PanelWindow8i>),
+    /// Boxed: eleven rows of lamp history each.
+    Pdp8i(Box<PanelWindow8i>),
+    Pdp8e(Box<PanelWindow8e>),
 }
 
 impl PanelWindow {
@@ -64,7 +66,8 @@ impl PanelWindow {
             PanelWindow::Ray703(w) => w.window_id(),
             PanelWindow::Altair8800(w) => w.window_id(),
             PanelWindow::Altair680(w) => w.window_id(),
-            PanelWindow::Pdp8(w) => w.window_id(),
+            PanelWindow::Pdp8i(w) => w.window_id(),
+            PanelWindow::Pdp8e(w) => w.window_id(),
         }
     }
 
@@ -73,7 +76,8 @@ impl PanelWindow {
             PanelWindow::Ray703(w) => w.render(),
             PanelWindow::Altair8800(w) => w.render(),
             PanelWindow::Altair680(w) => w.render(),
-            PanelWindow::Pdp8(w) => w.render(),
+            PanelWindow::Pdp8i(w) => w.render(),
+            PanelWindow::Pdp8e(w) => w.render(),
         }
     }
 
@@ -82,7 +86,8 @@ impl PanelWindow {
             PanelWindow::Ray703(w) => w.click(x, y, button),
             PanelWindow::Altair8800(w) => w.click(x, y, button),
             PanelWindow::Altair680(w) => w.click(x, y, button),
-            PanelWindow::Pdp8(w) => w.click(x, y, button),
+            PanelWindow::Pdp8i(w) => w.click(x, y, button),
+            PanelWindow::Pdp8e(w) => w.click(x, y, button),
         }
     }
 
@@ -98,7 +103,8 @@ impl PanelWindow {
 pub struct WindowsFrontend {
     tx: Sender<u8>,
     sdl: sdl2::Sdl,
-    panel: Option<PanelWindow>,
+    /// The front panels; only the PDP-8 can have two.
+    panels: Vec<PanelWindow>,
     /// Every teletype window, the console's first if it has one.
     ttys: Vec<TtyWindow>,
     /// The 703's paper tapes.
@@ -119,6 +125,7 @@ impl WindowsFrontend {
         let sdl = sdl2::init()?;
         let video = sdl.video()?;
         let mut tape = None;
+        let mut panels = Vec::new();
         let (title, panel, tty, terminals, screen) = match display {
             Display::Ray703 { title, panel, tty, terminals, tape: deck } => {
                 let panel = panel.map(|p| PanelWindow703::new(&video, title, p).map(|w| PanelWindow::Ray703(Box::new(w)))).transpose()?;
@@ -135,12 +142,18 @@ impl WindowsFrontend {
                     panel.map(|p| PanelWindow680::new(&video, title, p).map(PanelWindow::Altair680)).transpose()?;
                 (title, panel, None, Vec::new(), vt100)
             }
-            Display::Pdp8 { title, panel } => {
-                let panel = PanelWindow8i::new(&video, title, panel).map(|w| PanelWindow::Pdp8(Box::new(w)))?;
-                (title, Some(panel), None, Vec::new(), None)
+            Display::Pdp8 { title, panel8i, panel8e } => {
+                if let Some(p) = panel8i {
+                    panels.push(PanelWindow::Pdp8i(Box::new(PanelWindow8i::new(&video, title, p)?)));
+                }
+                if let Some(p) = panel8e {
+                    panels.push(PanelWindow::Pdp8e(Box::new(PanelWindow8e::new(&video, title, p)?)));
+                }
+                (title, None, None, Vec::new(), None)
             }
             Display::CharCell { .. } => return Err("WindowsFrontend takes no character screen".to_string()),
         };
+        panels.extend(panel);
         let console_window = tty.is_some() || screen.is_some();
         let ttys = tty
             .into_iter()
@@ -159,7 +172,7 @@ impl WindowsFrontend {
         Ok(WindowsFrontend {
             tx,
             sdl,
-            panel,
+            panels,
             ttys,
             tape,
             vt100: vt100.map(|w| (w, 0)),
@@ -235,7 +248,7 @@ impl WindowsFrontend {
                         return;
                     }
                     Event::MouseButtonDown { window_id, x, y, mouse_btn, .. } => {
-                        if let Some(p) = self.panel.as_mut().filter(|p| p.window_id() == window_id) {
+                        if let Some(p) = self.panels.iter_mut().find(|p| p.window_id() == window_id) {
                             p.click(x, y, mouse_btn);
                         } else if let Some(t) = self.tape.as_mut().filter(|t| t.window_id() == window_id) {
                             t.click(x, y);
@@ -254,7 +267,7 @@ impl WindowsFrontend {
                         }
                     }
                     Event::KeyDown { window_id, keycode: Some(key), keymod, .. } => {
-                        if let Some(p) = self.panel.as_mut().filter(|p| p.window_id() == window_id) {
+                        if let Some(p) = self.panels.iter_mut().find(|p| p.window_id() == window_id) {
                             p.key_down(key);
                         } else if let Some(t) = self.ttys.iter_mut().find(|t| t.window_id() == window_id) {
                             t.key_down(key, keymod);
@@ -268,7 +281,7 @@ impl WindowsFrontend {
 
             // the panel redraws every frame (its lamps move every
             // instruction); the paper only when it changed
-            if let Some(p) = &mut self.panel {
+            for p in &mut self.panels {
                 p.render();
             }
             for (t, f) in self.ttys.iter_mut().zip(&fonts) {

@@ -29,7 +29,8 @@ A terminal-driven emulator for several vintage computer systems, written in Rust
   and Adventure on it, or loads a paper tape as the binary loader did (`-s pdp8-bin`). It is put
   together from a list of devices, each at its own device codes, and everything about it is
   octal, the emulator's console included, and `-s pdp8-panel` draws the PDP-8/I's front
-  panel, which shows every register at once, its lamps live and its switches and keys working.
+  panel, which shows every register at once, its lamps live and its switches and keys working
+  (`-s pdp8-panel8e` is the 8/E's own console, with one row of lamps behind a selector).
   Written from DEC's description of the machine and held to DEC's own instruction diagnostics.
 - **Raytheon 703 (1967, 16-bit)**: a machine with no ROM at all, running sixteen levels of real
   interrupts, an interrupt-driven teletype, a fixed-head disc and a working front panel. Not a

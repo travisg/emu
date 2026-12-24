@@ -30,7 +30,7 @@ set -euo pipefail
 #
 # Needs disks/pdp8-os8.rk05 (tools/fetch-roms.py), so it is not run in CI.
 #
-# PDP8_OS8_PANEL=1 runs it all with the front panel attached.
+# PDP8_OS8_PANEL=1 runs it all with both front panels attached.
 #
 # Controls, each of which must FAIL:
 #   PDP8_OS8_CONTROL=answer    expect 6*7 to be 43
@@ -71,7 +71,7 @@ esac
 # on SDL's dummy driver: every memory cycle through the lamps' tap.
 PANEL=""
 if [[ -n "${PDP8_OS8_PANEL:-}" ]]; then
-    PANEL="panel = on"
+    PANEL=$'panel = on\npanel8e = on'
     export SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software
 fi
 

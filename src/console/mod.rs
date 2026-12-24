@@ -35,6 +35,7 @@ pub(crate) mod lamps;
 pub mod panel680;
 pub mod panel703;
 pub mod panel8800;
+pub mod panel8e;
 pub mod panel8i;
 pub mod paper;
 pub mod paper_view;
@@ -566,7 +567,7 @@ impl RunLamp for AltairPanel {
     }
 }
 
-/// The rows of a [`Pdp8Panel`], the PDP-8/I's: five registers, the
+/// The rows of a [`Pdp8Panel`]. The first eight are the PDP-8/I's: five registers, the
 /// accumulator's with the link above it; the data field's three lamps and
 /// the instruction field's; the instruction lamps, AND the highest of
 /// eight; and the major states, ION and PAUSE (`cpu::pdp8::state`).
@@ -578,7 +579,13 @@ pub const PDP8_MQ: usize = 4;
 pub const PDP8_FIELDS: usize = 5;
 pub const PDP8_INST: usize = 6;
 pub const PDP8_STATE: usize = 7;
-pub const PDP8_ROWS: usize = 8;
+/// The rows only the PDP-8/E's console has: the memory address with its
+/// three bits of field above it, and the selector's STATE and STATUS. Its
+/// other registers are the 8/I's rows.
+pub const PDP8E_MA: usize = 8;
+pub const PDP8E_STATE: usize = 9;
+pub const PDP8E_STATUS: usize = 10;
+pub const PDP8_ROWS: usize = 11;
 
 /// The PDP-8's front panel's lamps and switches, shared as the Altair's
 /// are: the core charges each lamp for every memory cycle its line was
@@ -679,7 +686,7 @@ impl RunLamp for Pdp8Panel {
     }
 }
 
-/// The PDP-8's panel window's share of [`Display::Pdp8`].
+/// A PDP-8 panel window's share of [`Display::Pdp8`].
 pub struct Pdp8PanelDisplay {
     pub panel: Pdp8Panel,
     pub control: PanelControl,
@@ -1227,6 +1234,12 @@ pub enum PanelCommand {
     /// The PDP-8/I's LOAD ADD: the switch register into the program counter
     /// and the field switches into the two fields. Only on a halted machine.
     LoadAddress,
+    /// The PDP-8/E's ADDR LOAD: the switch register into the program
+    /// counter. Only on a halted machine.
+    AddrLoad,
+    /// EXTD ADDR LOAD: switch register bits 6-8 into the instruction
+    /// field and 9-11 into the data field.
+    ExtdAddrLoad,
 }
 
 /// What a machine hands the frontend when it has something to show. Built
@@ -1266,8 +1279,9 @@ pub enum Display {
     Altair8800 { title: &'static str, panel: Option<AltairPanelDisplay>, vt100: Option<vt100::Screen> },
     /// The Altair 680b's, the same way.
     Altair680 { title: &'static str, panel: Option<AltairPanelDisplay>, vt100: Option<vt100::Screen> },
-    /// The PDP-8's front panel.
-    Pdp8 { title: &'static str, panel: Pdp8PanelDisplay },
+    /// The PDP-8's front panels, the 8/I's, the 8/E's own or both, at least
+    /// one of them: two views of the same lamps and switches.
+    Pdp8 { title: &'static str, panel8i: Option<Pdp8PanelDisplay>, panel8e: Option<Pdp8PanelDisplay> },
 }
 
 /// An Altair panel window's share of [`Display::Altair8800`] or

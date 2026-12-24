@@ -461,21 +461,21 @@ fn build_pdp8(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> 
         bus.set_fast_io();
     }
     let mut cpu = crate::cpu::pdp8::Cpu8::new();
-    // The front panel in a window, the PDP-8/I's: its lamps fed by the core, its
-    // keys on the run loop's channel. A live panel wants real time, as the
-    // others do.
+    // The front panels, each in a window, on one set of lamps and switches:
+    // fed by the core, their keys on the run loop's channel. A live panel
+    // wants real time, as the others do.
     let (mut display, mut control, mut run_lamp, mut throttle_hz) = (None, None, None, None);
-    if config.flag("panel") {
+    if config.flag("panel") || config.flag("panel8e") {
         let state = crate::console::Pdp8Panel::new();
         cpu.attach_panel(state.clone());
         let (ctl_tx, ctl_rx) = mpsc::channel();
-        display = Some(Display::Pdp8 {
-            title: "DEC PDP-8/E",
-            panel: crate::console::Pdp8PanelDisplay {
+        let panel = |token| {
+            config.flag(token).then(|| crate::console::Pdp8PanelDisplay {
                 panel: state.clone(),
                 control: crate::console::PanelControl(ctl_tx.clone()),
-            },
-        });
+            })
+        };
+        display = Some(Display::Pdp8 { title: "DEC PDP-8/E", panel8i: panel("panel"), panel8e: panel("panel8e") });
         control = Some(ControlChannel { tx: ctl_tx, rx: ctl_rx });
         run_lamp = Some(Box::new(state) as Box<dyn crate::console::RunLamp>);
         throttle_hz = Some(crate::cpu::pdp8::CLOCK_HZ);
@@ -995,6 +995,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 ],
             ),
             OptionSpec::window("panel", "the PDP-8/I's front panel in a window; starts halted"),
+            OptionSpec::window("panel8e", "the PDP-8/E's own console, a register at a time; starts halted"),
             OptionSpec::device("pc8e", "the PC8-E high-speed paper tape reader and punch, devices 01 and 02"),
             OptionSpec::file("reader", "the paper tape in the high-speed reader", None),
             OptionSpec::device("rk8e", "the RK8-E disk control and its four RK05 drives, device 74"),
@@ -1481,11 +1482,20 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let tape = dir.join("prog.bin");
         std::fs::write(&tape, crate::dev::pdp8::punch_bin(0o200, &[0o7402])).unwrap();
+        // each panel by its token, and both on the same lamps
+        let windows = |sub| match build("pdp8", CommandLine { sub, rom: Some(tape.clone()), ..Default::default() }) {
+            Ok(Machine { display: Some(Display::Pdp8 { panel8i, panel8e, .. }), .. }) => (panel8i, panel8e),
+            _ => panic!("{sub}: a panel display expected"),
+        };
+        assert!(matches!(windows("bin-panel8e"), (None, Some(_))));
+        let (Some(a), Some(b)) = windows("bin-panel-panel8e") else { panic!("two panels expected") };
+        a.panel.set_switches(0o1234);
+        assert_eq!(b.panel.switches(), 0o1234);
         let m = build("pdp8", CommandLine { sub: "bin-panel", rom: Some(tape), ..Default::default() }).unwrap();
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(m.throttle_hz, Some(crate::cpu::pdp8::CLOCK_HZ));
         assert!(m.panel.is_some(), "the run loop has a RUN lamp to publish to");
-        let Some(Display::Pdp8 { panel, .. }) = m.display else {
+        let Some(Display::Pdp8 { panel8i: Some(panel), panel8e: None, .. }) = m.display else {
             panic!("a panel display expected");
         };
         assert_eq!(panel.panel.stopped(PDP8_PC), 0o200, "the lamps are on the start address");
