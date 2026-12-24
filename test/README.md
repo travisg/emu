@@ -79,7 +79,7 @@ needs the card, `disks/cpm/` and `cpmtools`, like the Kaypro one below, and
 off the stock floppy with the Kaypro ROMs, needs `cpmtools` to put the
 exercisers (`disks/cpm/`, also from `tools/fetch-roms.py`) on a scratch copy
 of it, and is local for the same reason; it is the Z80 core's reference,
-see the Test section of AGENTS.md.
+see `docs/testing.md`.
 
 ## 6809/
 

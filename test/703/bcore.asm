@@ -66,7 +66,7 @@
 ;   K.LBUFA     cell: W.LBUF*2, the line buffer as a byte address
 ;
 ; Ground rules, program-wide -- the wrapper's driver follows them too
-; (see AGENTS.md for the manual citations):
+; (see docs/ray703.md for the manual citations):
 ;
 ;  - One accumulator, one index register, no stack.  IXR is always caller
 ;    scratch: it is the index, the JSX return link, the low half of the

@@ -1,0 +1,23 @@
+# The wasm build and the web pages
+
+## The library on wasm32
+
+**The library also builds for `wasm32-unknown-unknown`** (`cargo clippy --lib --target wasm32-unknown-unknown`, which CI runs): `libc` and `sdl2` are native-only dependencies, and the modules that need a host — the SDL and terminal frontends, serial lines, the launcher, the debug socket and the registry, which opens files and reads the host's clock — are left out of it, each `#[cfg]` saying why. What is left is the machines, the run loop, and the panels, the paper and the VT100's screen as views on no host (`PanelView`, `PanelView8800`, `PanelView680`, `PaperView`, `ScreenView`, in [architecture.md](architecture.md)). A host with no files builds a 703 from bytes (`Ray703::with_core_image`, `mount_disc_bytes`, `press_load`) and an Altair 8800 (`Altair8800::from_image`), and one that calls in once a frame runs it with `Emulator::run_cycles`, the run loop's own body with a cycle budget that returns rather than blocking on a halted machine.
+
+## web/
+
+**`web/` is the 703 and the Altair 8800 in web pages.** `web/src/lib.rs` is the machines as one WebAssembly module (`emu-web`, a package of its own and a `cdylib` importing nothing; its module doc is the interface): boot a 703 from a core image or from a platter with LOAD, or an 8800 from a BASIC tape through the bootstrap or from a memory image, run a frame's cycles, the panel and each teletype's paper or the VT100's screen rendered into RGBA framebuffers, clicks and keys back.
+
+The 703 has four teletypes there, the console and the multiplexer's three on lines of their own (`Ray703::attach_terminal`), each with its own paper, keys and kept output; the 8800 has its console, a VT100 (`terminal_kind` says which a terminal is, `screen_render` draws a screen, `vt100_key` sends a key whose code is the terminal's mode's, and its answers to the guest go back as keys after each `run`).
+
+`web/page/` is the pages around it — `ray703/` the panel above the paper, REX off its disc or Tiny BASIC in core, Fast I/O as `--fast-io`, and under REX a tab over the paper for each teletype, a dot on one that has printed while another was on show (`paper_unseen`; a page switching tabs draws the one it shows with `paper_render`'s `force`); `altair8800/` the panel above its VT100, 8K BASIC off the paper tape — both on `common/machine.js`, which runs a sixtieth of a second of machine time per animation frame and holds the Model 33's and the VT100's key map, the wheel and the tabs, and `common/page.css`.
+
+`make -C web serve` assembles the site in `web/build/site` (an index, and a directory for each page with everything it fetches: the module as `emu.wasm`, `rex/build/rex.img` and `roms/703/basic.bin` for the 703, so `make -C rex` and `make -C test ray703-basic` first, and `roms/altair8800/basic8k40.tap` from `tools/fetch-roms.py` for the 8800 — a third-party image, unlike the 703's guests) and serves it on `127.0.0.1:8703`; it is static files and any server will do, but over http, not `file:`.
+
+Under each terminal is the emulator's console: a line that takes the debug port's commands (`command` in the module, `emu::debug::direct`, the interpreter with no threads), done at once on the machine as it stands between two frames, the replies in a log above it; the `wait`s are refused there, the page being what runs the machine. No debug port's socket, serial lines or snapshots there, and the disc's writes last as long as the page.
+
+`make -C web check` (needs the wasm target and node; CI runs it) drives the module under node as the pages do, the switches pressed by clicking their pixels and the verdicts read off the pixels as well as the output: Tiny BASIC runs a program; REX boots off its platter through RUN, holds its PC on HALT, runs a program off the disc, and a Return at teletype 1 brings it a shell on its own paper and no other; an 8800 program the check assembles runs from RUN, its banner on the VT100's screen asking the terminal what it is and the answer coming back as keys, echoes what is typed, a cursor key included, stops on STOP and shows a byte on the data lamps under EXAMINE; and, given the 8800's tape (locally, not in CI), BASIC loads and runs a line. `WEB_CONTROL=no-run` (the 703) and `=no-run-8800` are its negative controls.
+
+The check runs the console's commands as well: `status` and `memw` on the halted 703, a line typed by `key` that BASIC runs, `halt` and `run` with the HALT lens following, `dis` and `history`.
+
+The pages' own JavaScript — canvases, focus, tabs, the keyboard, the console's form — has no automated test; check it in a browser.

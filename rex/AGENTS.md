@@ -53,7 +53,7 @@ depend on nothing here but the snapshot harness's REX case.
 - **A stuck kernel** is looked at through the debug port, with the
   kernel's listing for names:
   `../tools/emudbg.py --symbols rex/build/rex.lst SOCK` gives `break`,
-  `dis` and `watch` by label. The root `AGENTS.md` describes the port.
+  `dis` and `watch` by label. `docs/debug-port.md` describes the port.
 
 ## What it is
 
@@ -109,7 +109,7 @@ the `IDLE` line of `STAT`.
 
 Each is stated once in `rex.asm`'s header, which is the reference; the
 machine facts they rest on -- the interrupt blocks, EXR, the entry sequence
-that does not reload it -- are in the 703 section of `../AGENTS.md`.
+that does not reload it -- are in `../docs/ray703.md`.
 
 Interrupts and the switch:
 

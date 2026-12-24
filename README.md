@@ -315,17 +315,18 @@ cargo test                          # the whole suite: no ROMs, no external bina
 make -C test basic6809-test         # end-to-end: boots BASIC and runs a language test program
 ```
 
-`cargo test` needs nothing outside the repo, except the five tests it skips: the Z80 core against
+`cargo test` needs nothing outside the repo, except the six tests it skips: the Z80 core against
 the SingleStepTests suite, whose data `tools/fetch-sst.py` fetches (`cargo test --release -- --ignored sst`), the
 8080 core against the CP/M instruction exercisers, which `tools/fetch-i8080-tests.py` fetches
-(`cargo test --release -- --ignored i8080_exercisers`), and the 6800, Z80 and 8080 disassemblers against
+(`cargo test --release -- --ignored i8080_exercisers`), the PDP-8/E core against DEC's MAINDEC tapes, which
+`tools/fetch-pdp8-maindec.py` fetches (`cargo test --release -- --ignored pdp8_maindec`), and the 6800, Z80 and 8080 disassemblers against
 ASxxxx's own assembler tests, which `tools/fetch-asxxxx.py` fetches (`cargo test -- --ignored t6800 tz80
 t8080`). The end-to-end scripts do: the 6809 one needs
 `roms/6809/BASIC.HEX` and python3, driving the emulator over its debug port as the Raytheon 703
 demo test (`make -C test ray703-test`) does, which needs only python3; and the
 three 703 shell scripts (Tiny BASIC, the disc, the LOAD button) need `script(1)` and python3. Raytheon's
 own diagnostics, math library, Conversational FORTRAN and SYM I assembler run off their paper tapes
-(`tools/fetch-roms.py`) under harnesses of their own. `AGENTS.md` covers them all.
+(`tools/fetch-roms.py`) under harnesses of their own. `docs/testing.md` covers them all.
 
 ## Project Structure
 
@@ -350,4 +351,6 @@ own diagnostics, math library, Conversational FORTRAN and SYM I assembler run of
   fetchers, and syntax highlighting for 703 assembly in vim and VS Code (`tools/editor/`).
 - `roms/`, `disks/`: where the images the machines boot and mount go. Untracked; see the README
   in each.
-- `AGENTS.md`: the full guide — build, run, test, architecture, and the deliberate quirks.
+- `docs/`: the reference — a file for each machine, and for running, testing, the debug port and the
+  architecture.
+- `AGENTS.md`: the rules for changing the code, and the index to `docs/`.

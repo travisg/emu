@@ -90,7 +90,7 @@ async function machine(image, boot, what) {
     // the guest's lines end CR LF
     m.text = (n = 0) => m.outs[n].replace(/\r/g, '');
     // Pace on teletype n falling silent for a second: a 703 drops keys
-    // typed while it is busy (AGENTS.md, Tiny BASIC).
+    // typed while it is busy (docs/ray703.md, Tiny BASIC).
     m.quiet = (n = 0, limit = 60) => {
         let last = m.outs[n].length, still = 0;
         for (let i = 0; i < limit * 60 && still < 60; i++) {

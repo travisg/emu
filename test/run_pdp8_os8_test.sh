@@ -26,7 +26,7 @@ set -euo pipefail
 #
 # The sessions are config files: the machine's settings, then the debug
 # port's commands, each wait a failure if what it waits for does not come
-# (AGENTS.md, config files). The emulator's exit status is the verdict.
+# (docs/running.md, config files). The emulator's exit status is the verdict.
 #
 # Needs disks/pdp8-os8.rk05 (tools/fetch-roms.py), so it is not run in CI.
 #
