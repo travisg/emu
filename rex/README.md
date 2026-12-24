@@ -14,8 +14,9 @@ Raytheon shipped. It boots off a disc platter and gives you:
 Underneath is a round-robin scheduler, preemptive and cooperative at
 once, ticking fifty times a second off Raytheon's Time-of-Day Clock.
 
-This file is how to build it, boot it and use it. How it works inside,
-and the rules for changing it, are in [AGENTS.md](AGENTS.md).
+This file is how to build it, boot it and use it. The rules for
+changing it are in [AGENTS.md](AGENTS.md), and how it works inside in
+`docs/`.
 
 ## Quick start
 
@@ -324,8 +325,9 @@ entries named in `build/rexapi.asm`.
   lines. `hello.asm` uses neither, so it shows the kernel calls bare.
 - [WRITING.md](../test/703/WRITING.md) is the guide to writing assembly
   for this machine.
-- "Modules" in [AGENTS.md](AGENTS.md) says what a module may and may not
-  do, and "The rules" there what the kernel expects of a task.
+- [docs/modules.md](docs/modules.md) says what a module may and may not
+  do, and "The rules" in [AGENTS.md](AGENTS.md) what the kernel expects
+  of a task.
 - The makefile's rule for a utility is the build line to copy, and
   `fs703.py --add` in its `bootdisc` rule is what puts the result on the
   platter (`--add-high` for a module that may be loaded above word
@@ -341,6 +343,5 @@ make -C rex reloc-check    # the assembler's modules against the reference loade
 The session boots REX on platters it makes in a scratch directory and
 drives it over the emulator's debug port; it needs python3 and the
 emulator binary (`EMU_BIN` names one other than `target/debug/emu`). The
-relocation check runs no emulator at all. "The test" in
-[AGENTS.md](AGENTS.md) says what the session covers, and the module doc
-of `run_rex_test.py` lists its negative controls.
+relocation check runs no emulator at all. [docs/test.md](docs/test.md)
+says what the session covers, and the module doc of `run_rex_test.py` lists its negative controls.
