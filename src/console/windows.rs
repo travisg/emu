@@ -30,7 +30,7 @@ use super::{ConsoleFrontend, Display};
 use crate::console::panel680::PanelWindow680;
 use crate::console::panel703::PanelWindow as PanelWindow703;
 use crate::console::panel8800::PanelWindow8800;
-use crate::console::panel8e::PanelWindow8e;
+use crate::console::panel8i::PanelWindow8i;
 use crate::console::terminal::TerminalFrontend;
 use crate::console::sdl::Beeper;
 use crate::console::tape_view::TapeWindow;
@@ -55,7 +55,7 @@ enum PanelWindow {
     Altair8800(PanelWindow8800),
     Altair680(PanelWindow680),
     /// Boxed: seven rows of lamp history.
-    Pdp8(Box<PanelWindow8e>),
+    Pdp8(Box<PanelWindow8i>),
 }
 
 impl PanelWindow {
@@ -136,7 +136,7 @@ impl WindowsFrontend {
                 (title, panel, None, Vec::new(), vt100)
             }
             Display::Pdp8 { title, panel } => {
-                let panel = PanelWindow8e::new(&video, title, panel).map(|w| PanelWindow::Pdp8(Box::new(w)))?;
+                let panel = PanelWindow8i::new(&video, title, panel).map(|w| PanelWindow::Pdp8(Box::new(w)))?;
                 (title, Some(panel), None, Vec::new(), None)
             }
             Display::CharCell { .. } => return Err("WindowsFrontend takes no character screen".to_string()),

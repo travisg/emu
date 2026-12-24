@@ -35,7 +35,7 @@ pub(crate) mod lamps;
 pub mod panel680;
 pub mod panel703;
 pub mod panel8800;
-pub mod panel8e;
+pub mod panel8i;
 pub mod paper;
 pub mod paper_view;
 #[cfg(not(target_arch = "wasm32"))]
@@ -566,24 +566,26 @@ impl RunLamp for AltairPanel {
     }
 }
 
-/// The rows of a [`Pdp8Panel`]: the memory address with its three bits of
-/// field above it, and the six registers the 8/E's selector knob shows in
-/// the one row of twelve lamps under it.
-pub const PDP8_MA: usize = 0;
-pub const PDP8_STATE: usize = 1;
-pub const PDP8_STATUS: usize = 2;
-pub const PDP8_AC: usize = 3;
-pub const PDP8_MD: usize = 4;
-pub const PDP8_MQ: usize = 5;
-pub const PDP8_BUS: usize = 6;
-const PDP8_ROWS: usize = 7;
+/// The rows of a [`Pdp8Panel`], the PDP-8/I's: five registers, the
+/// accumulator's with the link above it; the data field's three lamps and
+/// the instruction field's; the instruction lamps, AND the highest of
+/// eight; and the major states, ION and PAUSE (`cpu::pdp8::state`).
+pub const PDP8_PC: usize = 0;
+pub const PDP8_MA: usize = 1;
+pub const PDP8_MB: usize = 2;
+pub const PDP8_LAC: usize = 3;
+pub const PDP8_MQ: usize = 4;
+pub const PDP8_FIELDS: usize = 5;
+pub const PDP8_INST: usize = 6;
+pub const PDP8_STATE: usize = 7;
+pub const PDP8_ROWS: usize = 8;
 
-/// The PDP-8/E front panel's lamps and switches, shared as the Altair's
+/// The PDP-8's front panel's lamps and switches, shared as the Altair's
 /// are: the core charges each lamp for every memory cycle its line was
 /// high, in batches, and the frontend diffs the accumulators a frame at a
 /// time. A row is sixteen indicators numbered as the Altair's are, from
-/// the left: indicator i is the bit of weight 2^(15-i), so the address row
-/// uses the last fifteen and the others the last twelve.
+/// the left: indicator i is the bit of weight 2^(15-i), so a row of twelve
+/// lamps is the last twelve.
 #[derive(Clone, Default)]
 pub struct Pdp8Panel(Arc<Pdp8PanelInner>);
 
@@ -595,6 +597,8 @@ struct Pdp8PanelInner {
     stopped: [AtomicU16; PDP8_ROWS],
     /// The switch register, bit n the toggle of weight 2^n.
     switches: AtomicU16,
+    /// The data field's three switches over the instruction field's.
+    field_switches: AtomicU16,
     halted: AtomicBool,
 }
 
@@ -631,11 +635,23 @@ impl Pdp8Panel {
         self.0.switches.store(value & 0o7777, Ordering::Relaxed);
     }
 
+    /// The field switches, data field then instruction field: two octal
+    /// digits.
+    pub fn field_switches(&self) -> u16 {
+        self.0.field_switches.load(Ordering::Relaxed)
+    }
+
     // -- the frontend side -------------------------------------------------
 
     /// Flip the switch register's toggle of weight 2^n.
     pub fn toggle_switch(&self, n: u8) {
         self.0.switches.fetch_xor(1 << (n % 12), Ordering::Relaxed);
+    }
+
+    /// Flip the field switch of weight 2^n: 5-3 the data field's, 2-0 the
+    /// instruction field's.
+    pub fn toggle_field_switch(&self, n: u8) {
+        self.0.field_switches.fetch_xor(1 << (n % 6), Ordering::Relaxed);
     }
 
     pub fn snapshot(&self, row: usize) -> LampSnapshot {
@@ -663,7 +679,7 @@ impl RunLamp for Pdp8Panel {
     }
 }
 
-/// The PDP-8/E panel window's share of [`Display::Pdp8`].
+/// The PDP-8's panel window's share of [`Display::Pdp8`].
 pub struct Pdp8PanelDisplay {
     pub panel: Pdp8Panel,
     pub control: PanelControl,
@@ -1208,12 +1224,9 @@ pub enum PanelCommand {
     /// toggles select whenever the 6800 has given up the bus, so the core
     /// looks again.
     Switches,
-    /// The PDP-8/E's ADDR LOAD: the switch register into the program
-    /// counter. Only on a halted machine.
-    AddrLoad,
-    /// EXTD ADDR LOAD: switch register bits 6-8 into the instruction
-    /// field and 9-11 into the data field.
-    ExtdAddrLoad,
+    /// The PDP-8/I's LOAD ADD: the switch register into the program counter
+    /// and the field switches into the two fields. Only on a halted machine.
+    LoadAddress,
 }
 
 /// What a machine hands the frontend when it has something to show. Built
@@ -1253,7 +1266,7 @@ pub enum Display {
     Altair8800 { title: &'static str, panel: Option<AltairPanelDisplay>, vt100: Option<vt100::Screen> },
     /// The Altair 680b's, the same way.
     Altair680 { title: &'static str, panel: Option<AltairPanelDisplay>, vt100: Option<vt100::Screen> },
-    /// The PDP-8/E's front panel.
+    /// The PDP-8's front panel.
     Pdp8 { title: &'static str, panel: Pdp8PanelDisplay },
 }
 

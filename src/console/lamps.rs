@@ -12,10 +12,12 @@
 //! 5x7 font -- so no panel needs a texture, an image file or a font, and
 //! any [`Surface`] will do.
 //!
-//! How a duty looks is each panel's own: the 703's lamps are filaments
-//! with a thermal lag, the Altair 8800's are LEDs with none.
+//! How a duty looks is each panel's own: the 703's and the PDP-8/I's lamps
+//! are filaments with a thermal lag ([`LampFilter`]), the Altair 8800's
+//! are LEDs with none.
 
 use super::surface::{Color, Surface};
+use super::vt100_font::{GLYPHS, GLYPH_W};
 use super::LampSnapshot;
 
 /// Per-indicator duty cycles between two snapshots of one lamp source.
@@ -33,6 +35,38 @@ pub(crate) fn duties(now: &LampSnapshot, prev: &LampSnapshot, halted_value: u16)
         };
     }
     out
+}
+
+/// One incandescent bulb's thermal state. A small panel bulb's thermal
+/// time constant is in the tens of milliseconds.
+///
+/// The lamps are driven by bits that flip thousands of times per frame,
+/// and what a filament shows for that is its duty cycle, arrived at with
+/// a lag: it heats faster than it cools. The constants are per 16 ms
+/// frame and tuned by eye within that regime.
+#[derive(Copy, Clone, Default)]
+pub(crate) struct LampFilter {
+    pub(crate) brightness: f32,
+}
+
+impl LampFilter {
+    const K_HEAT: f32 = 0.6;
+    const K_COOL: f32 = 0.25;
+
+    pub(crate) fn update(&mut self, duty: f32) -> f32 {
+        let duty = duty.clamp(0.0, 1.0);
+        let k = if duty > self.brightness { Self::K_HEAT } else { Self::K_COOL };
+        self.brightness += (duty - self.brightness) * k;
+        self.brightness
+    }
+}
+
+/// Perceived brightness for a duty cycle. A PWM'd filament's light output
+/// runs superlinear in duty (roughly phi ~ D^1.7 -- temperature tracks
+/// duty, radiance runs away with temperature) and the eye compresses
+/// that by roughly a square root, so perceived ~ sqrt(D^1.7) ~ D^0.85.
+pub(crate) fn perceived(brightness: f32) -> f32 {
+    brightness.clamp(0.0, 1.0).powf(0.85)
 }
 
 /// A filled circle as one fill_rect span per scanline.
@@ -74,6 +108,23 @@ pub(crate) fn text_width(scale: u32, s: &str) -> i32 {
 /// Text centered on `cx`.
 pub(crate) fn text_centered(surface: &mut dyn Surface, cx: i32, y: i32, scale: u32, s: &str, color: Color) {
     text(surface, cx - text_width(scale, s) / 2, y, scale, s, color);
+}
+
+/// Text in the VT100 window's 8x13 font, which has lower case, centered on
+/// `cx` with its top at `y`.
+pub(crate) fn legend(surface: &mut dyn Surface, cx: i32, y: i32, scale: u32, s: &str, color: Color) {
+    let k = scale as i32;
+    let mut x = cx - (s.chars().count() * GLYPH_W) as i32 * k / 2;
+    for c in s.chars() {
+        if let Some(glyph) = (c as usize).checked_sub(0x20).filter(|i| *i < 95).map(|i| &GLYPHS[i]) {
+            for (row, bits) in glyph.iter().enumerate() {
+                for col in (0..GLYPH_W).filter(|col| bits & (0x80 >> col) != 0) {
+                    surface.fill_rect(x + col as i32 * k, y + row as i32 * k, scale, scale, color);
+                }
+            }
+        }
+        x += GLYPH_W as i32 * k;
+    }
 }
 
 /// A 5x7 font covering the panels' labels: digits, upper-case letters, the

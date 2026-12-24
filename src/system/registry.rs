@@ -461,7 +461,7 @@ fn build_pdp8(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> 
         bus.set_fast_io();
     }
     let mut cpu = crate::cpu::pdp8::Cpu8::new();
-    // The programmer's console in a window: its lamps fed by the core, its
+    // The front panel in a window, the PDP-8/I's: its lamps fed by the core, its
     // keys on the run loop's channel. A live panel wants real time, as the
     // others do.
     let (mut display, mut control, mut run_lamp, mut throttle_hz) = (None, None, None, None);
@@ -994,7 +994,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                     Pick { name: "28k", help: "28K of core", rom: None },
                 ],
             ),
-            OptionSpec::window("panel", "the programmer's console in a window; starts halted"),
+            OptionSpec::window("panel", "the PDP-8/I's front panel in a window; starts halted"),
             OptionSpec::device("pc8e", "the PC8-E high-speed paper tape reader and punch, devices 01 and 02"),
             OptionSpec::file("reader", "the paper tape in the high-speed reader", None),
             OptionSpec::device("rk8e", "the RK8-E disk control and its four RK05 drives, device 74"),
@@ -1472,11 +1472,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// `pdp8-panel` is the programmer's console: the core's lamps, keys
+    /// `pdp8-panel` is the front panel: the core's lamps, keys
     /// that reach the run loop, and a machine that asks for real time.
     #[test]
     fn the_pdp8_panel_is_the_cores_lamps_and_the_run_loops_keys() {
-        use crate::console::{PanelCommand, PDP8_MA};
+        use crate::console::{PanelCommand, PDP8_PC};
         let dir = std::env::temp_dir().join(format!("emu-registry-pdp8-panel-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let tape = dir.join("prog.bin");
@@ -1488,7 +1488,7 @@ mod tests {
         let Some(Display::Pdp8 { panel, .. }) = m.display else {
             panic!("a panel display expected");
         };
-        assert_eq!(panel.panel.stopped(PDP8_MA), 0o200, "the lamps are on the start address");
+        assert_eq!(panel.panel.stopped(PDP8_PC), 0o200, "the lamps are on the start address");
         panel.control.send(PanelCommand::Run).unwrap();
         let channel = m.control.expect("a panel machine carries the control channel");
         assert!(matches!(channel.rx.try_recv().unwrap(), Control::Panel(PanelCommand::Run)));

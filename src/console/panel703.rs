@@ -51,7 +51,7 @@ use super::{
     DiscRackState, LampSnapshot, PanelCommand, PanelControl, PanelDisplay, PanelState, RackSnapshot,
     Selector,
 };
-use super::lamps::{self, duties};
+use super::lamps::{self, duties, perceived, LampFilter};
 use super::surface::{Color, Surface};
 use crate::console::RACK_UNITS;
 
@@ -142,48 +142,18 @@ fn lamp_x(i: i32) -> i32 {
     LAMPS_X + i * LAMP_PITCH + (i / 4) * GROUP_GAP
 }
 
-/// One incandescent bulb's thermal state. That they *are* incandescent is
-/// documented, not assumed: the 704 technical manual (July 1970, same
-/// panel design) says 6-volt power "is used solely to light indicator
+/// Lamp face color for a perceived brightness. Two segments, because a
+/// filament changes color as it brightens: cold brown through dim ember
+/// orange to a near-white amber at full drive.
+///
+/// That the bulbs *are* incandescent is documented, not assumed: the 704
+/// technical manual (July 1970, same panel design) says 6-volt power "is used solely to light indicator
 /// lamps on the front panel assembly" with drivers switching the lamps'
 /// return lines (section 4-745), and the SELECTED DISPLAY drivers ground
 /// those returns straight from register outputs (4-76) -- DC-driven
 /// filaments flickering at logic speed, no neon anywhere (the machine has
 /// no high-voltage rail at all, 4-749). A 6V panel bulb of the era has a
 /// thermal time constant in the tens of milliseconds.
-///
-/// The lamps are driven by bits that flip thousands of times per frame,
-/// and what a filament shows for that is its duty cycle, arrived at with
-/// a lag: it heats faster than it cools. The constants are per 16 ms
-/// frame and tuned by eye within that regime.
-#[derive(Copy, Clone, Default)]
-struct LampFilter {
-    brightness: f32,
-}
-
-impl LampFilter {
-    const K_HEAT: f32 = 0.6;
-    const K_COOL: f32 = 0.25;
-
-    fn update(&mut self, duty: f32) -> f32 {
-        let duty = duty.clamp(0.0, 1.0);
-        let k = if duty > self.brightness { Self::K_HEAT } else { Self::K_COOL };
-        self.brightness += (duty - self.brightness) * k;
-        self.brightness
-    }
-}
-
-/// Perceived brightness for a duty cycle. A PWM'd filament's light output
-/// runs superlinear in duty (roughly phi ~ D^1.7 -- temperature tracks
-/// duty, radiance runs away with temperature) and the eye compresses
-/// that by roughly a square root, so perceived ~ sqrt(D^1.7) ~ D^0.85.
-fn perceived(brightness: f32) -> f32 {
-    brightness.clamp(0.0, 1.0).powf(0.85)
-}
-
-/// Lamp face color for a perceived brightness. Two segments, because a
-/// filament changes color as it brightens: cold brown through dim ember
-/// orange to a near-white amber at full drive.
 fn lamp_color(t: f32) -> Color {
     const EMBER: Color = Color::RGB(0xc8, 0x5e, 0x14);
     let mix = |a: u8, b: u8, f: f32| (a as f32 + (b as f32 - a as f32) * f) as u8;

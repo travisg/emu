@@ -34,7 +34,7 @@
 use super::{Addressing, Cpu, Radix, Register, StepResult};
 use crate::bus::{Bus, Endian};
 use crate::console::{
-    PanelCommand, Pdp8Panel, PDP8_AC, PDP8_BUS, PDP8_MA, PDP8_MD, PDP8_MQ, PDP8_STATE, PDP8_STATUS,
+    PanelCommand, Pdp8Panel, PDP8_FIELDS, PDP8_INST, PDP8_LAC, PDP8_MA, PDP8_MB, PDP8_MQ, PDP8_PC, PDP8_ROWS, PDP8_STATE,
 };
 use std::io::Write;
 
@@ -51,13 +51,16 @@ const EXECUTE: u32 = 14;
 /// as INITIALIZE.
 pub const CAF: u16 = 0o6007;
 
-/// The STATE row's lamps: the major state a memory cycle is, and that the
-/// cycle read memory. The instruction register's three bits are between.
+/// The STATE row's lamps, in the panel's order: the major states, of which
+/// a cycle is one, then interrupts enabled and the pause an IOT takes. The
+/// three states of a data break, between DEFER and ION, are never charged:
+/// a transfer's words move all at once.
 pub mod state {
-    pub const FETCH: u16 = 0o4000;
-    pub const DEFER: u16 = 0o2000;
-    pub const EXECUTE: u16 = 0o1000;
-    pub const MD_DIR: u16 = 0o0040;
+    pub const FETCH: u16 = 0o200;
+    pub const EXECUTE: u16 = 0o100;
+    pub const DEFER: u16 = 0o040;
+    pub const ION: u16 = 0o002;
+    pub const PAUSE: u16 = 0o001;
 }
 
 /// Memory cycles a [`PanelTap`] counts before it flushes them to the
@@ -68,12 +71,12 @@ const PANEL_FLUSH: u32 = 256;
 /// lamps, counted here and handed over in batches.
 struct PanelTap {
     panel: Pdp8Panel,
-    counts: [[u32; 16]; 7],
+    counts: [[u32; 16]; PDP8_ROWS],
     cycles: u32,
 }
 
 impl PanelTap {
-    fn cycle(&mut self, rows: [u16; 7]) {
+    fn cycle(&mut self, rows: [u16; PDP8_ROWS]) {
         for (row, value) in rows.iter().enumerate() {
             let mut bits = *value;
             while bits != 0 {
@@ -84,7 +87,7 @@ impl PanelTap {
         self.cycles += 1;
         if self.cycles >= PANEL_FLUSH {
             self.panel.flush(&self.counts, self.cycles);
-            self.counts = [[0; 16]; 7];
+            self.counts = [[0; 16]; PDP8_ROWS];
             self.cycles = 0;
         }
     }
@@ -127,16 +130,14 @@ pub struct Cpu8 {
     /// there is a panel.
     sr: u16,
     cycles: u32,
-    /// The front panel's lamps, when there is one, and what they latch:
-    /// the instruction being done, the last word memory gave or took, the
-    /// request line as the last step found it, and the address and word
-    /// EXAM or DEP last showed, which stay on the lamps until the machine
-    /// moves.
+    /// The front panel's lamps, when there is one, and what they latch of
+    /// the last memory cycle: the instruction being done, the address, the
+    /// word and the major state.
     panel: Option<Box<PanelTap>>,
     ir: u16,
-    md: u16,
-    irq: bool,
-    shown: Option<(u16, u16)>,
+    ma: u16,
+    mb: u16,
+    state: u16,
 }
 
 impl Cpu8 {
@@ -163,77 +164,64 @@ impl Cpu8 {
     /// the switch register.
     pub fn attach_panel(&mut self, panel: Pdp8Panel) {
         panel.set_switches(self.sr);
-        self.panel = Some(Box::new(PanelTap { panel, counts: [[0; 16]; 7], cycles: 0 }));
+        self.panel = Some(Box::new(PanelTap { panel, counts: [[0; 16]; PDP8_ROWS], cycles: 0 }));
         self.publish_panel();
-    }
-
-    /// The STATUS row: the link, the greater-than flag, the request line,
-    /// interrupts held off, interrupts on, user mode, and the two fields.
-    fn status_lamps(&self) -> u16 {
-        ((self.link as u16) << 11)
-            | ((self.gtf as u16) << 10)
-            | ((self.irq as u16) << 9)
-            | ((self.inhibit as u16) << 8)
-            | ((self.ion as u16) << 7)
-            | ((self.uf as u16) << 6)
-            | ((self.ifld as u16) << 3)
-            | self.dfld as u16
     }
 
     /// One memory cycle onto the panel's lamps. The charge is out of line:
     /// a run with no panel pays the test and nothing else.
     #[inline]
-    fn tap(&mut self, state: u16, field: u8, addr: u16, data: u16) {
+    fn tap(&mut self, state: u16, addr: u16, data: u16) {
         if self.panel.is_some() {
-            self.tap_panel(state, field, addr, data);
+            self.tap_panel(state, addr, data);
         }
     }
 
     #[cold]
     #[inline(never)]
-    fn tap_panel(&mut self, state: u16, field: u8, addr: u16, data: u16) {
-        self.md = data;
-        let mut rows = [0u16; 7];
-        rows[PDP8_MA] = ((field as u16) << 12) | addr;
-        rows[PDP8_STATE] = state | ((self.ir >> 9) << 6);
-        rows[PDP8_STATUS] = self.status_lamps();
-        rows[PDP8_AC] = self.ac;
-        rows[PDP8_MD] = data;
-        rows[PDP8_MQ] = self.mq;
-        rows[PDP8_BUS] = data;
+    fn tap_panel(&mut self, state: u16, addr: u16, data: u16) {
+        self.ma = addr;
+        self.mb = data;
+        self.state = state;
+        let rows = self.lamps();
         if let Some(tap) = &mut self.panel {
             tap.cycle(rows);
         }
     }
 
-    /// What the lamps show while the machine is halted: the address of the
-    /// next instruction, or what EXAM or DEP last showed, and the
-    /// registers as they stand.
+    /// The lamps as the registers and the last memory cycle have them.
+    fn lamps(&self) -> [u16; PDP8_ROWS] {
+        let mut rows = [0u16; PDP8_ROWS];
+        rows[PDP8_PC] = self.pc;
+        rows[PDP8_MA] = self.ma;
+        rows[PDP8_MB] = self.mb;
+        rows[PDP8_LAC] = ((self.link as u16) << 12) | self.ac;
+        rows[PDP8_MQ] = self.mq;
+        rows[PDP8_FIELDS] = ((self.dfld as u16) << 3) | self.ifld as u16;
+        rows[PDP8_INST] = 0o200 >> (self.ir >> 9);
+        rows[PDP8_STATE] = self.state | if self.ion { state::ION } else { 0 };
+        rows
+    }
+
+    /// What the lamps show while the machine is halted: the registers as
+    /// they stand, and the last memory cycle's address, word and state.
     #[cold]
     #[inline(never)]
     fn publish_panel(&self) {
         let Some(tap) = &self.panel else { return };
-        let (ma, md) = self.shown.unwrap_or((self.pc() as u16, self.md));
-        for (row, value) in [
-            (PDP8_MA, ma),
-            (PDP8_STATE, (self.ir >> 9) << 6),
-            (PDP8_STATUS, self.status_lamps()),
-            (PDP8_AC, self.ac),
-            (PDP8_MD, md),
-            (PDP8_MQ, self.mq),
-            (PDP8_BUS, md),
-        ] {
+        let mut rows = self.lamps();
+        rows[PDP8_STATE] &= !state::PAUSE;
+        for (row, value) in rows.into_iter().enumerate() {
             tap.panel.set_stopped(row, value);
         }
     }
 
-    /// Where the machine starts when it is run: the operator's ADDR LOAD
-    /// and EXTD ADDR LOAD.
+    /// Where the machine starts when it is run: the operator's LOAD ADD.
     pub fn set_start(&mut self, field: u8, pc: u16) {
         self.ifld = field & 7;
         self.ib = self.ifld;
         self.pc = pc & WORD;
-        self.shown = None;
+        self.state = 0;
         self.publish_panel();
     }
 
@@ -268,7 +256,8 @@ impl Cpu8 {
         self.uf = false;
         self.ub = false;
         self.write(bus, 0, 0, self.pc);
-        self.tap(state::EXECUTE, 0, 0, self.pc);
+        self.ir = 0o4000;
+        self.tap(state::EXECUTE, 0, self.pc);
         self.pc = 1;
     }
 
@@ -468,7 +457,6 @@ impl Cpu8 {
         // The request line is a level every device ORs onto; the time-share
         // control's is the processor's own.
         let irq = bus.poll_interrupts(self.cycles).irq || self.user_trap;
-        self.irq = irq;
         let enabled = self.ion && !self.ion_delay && !self.inhibit;
         self.ion_delay = false;
         if enabled && irq {
@@ -482,7 +470,7 @@ impl Cpu8 {
         let at = self.pc;
         let ir = self.read(bus, self.ifld, at);
         self.ir = ir;
-        self.tap(state::FETCH | state::MD_DIR, self.ifld, at, ir);
+        self.tap(state::FETCH, at, ir);
         self.pc = (self.pc + 1) & WORD;
         self.cycles = FETCH;
 
@@ -505,7 +493,7 @@ impl Cpu8 {
                 } else {
                     self.cycles += DEFER;
                 }
-                self.tap(state::DEFER | state::MD_DIR, self.ifld, ea, pointer);
+                self.tap(state::DEFER, ea, pointer);
                 ea = pointer;
                 field = self.dfld;
             }
@@ -513,14 +501,14 @@ impl Cpu8 {
                 // AND
                 0 => {
                     let operand = self.read(bus, field, ea);
-                    self.tap(state::EXECUTE | state::MD_DIR, field, ea, operand);
+                    self.tap(state::EXECUTE, ea, operand);
                     self.ac &= operand;
                     self.cycles += EXECUTE;
                 }
                 // TAD: a carry out of the accumulator complements the link
                 1 => {
                     let operand = self.read(bus, field, ea);
-                    self.tap(state::EXECUTE | state::MD_DIR, field, ea, operand);
+                    self.tap(state::EXECUTE, ea, operand);
                     let sum = self.ac + operand;
                     self.link ^= sum > WORD;
                     self.ac = sum & WORD;
@@ -530,7 +518,7 @@ impl Cpu8 {
                 2 => {
                     let v = (self.read(bus, field, ea) + 1) & WORD;
                     self.write(bus, field, ea, v);
-                    self.tap(state::EXECUTE, field, ea, v);
+                    self.tap(state::EXECUTE, ea, v);
                     if v == 0 {
                         self.skip();
                     }
@@ -539,7 +527,7 @@ impl Cpu8 {
                 // DCA
                 3 => {
                     self.write(bus, field, ea, self.ac);
-                    self.tap(state::EXECUTE, field, ea, self.ac);
+                    self.tap(state::EXECUTE, ea, self.ac);
                     self.ac = 0;
                     self.cycles += EXECUTE;
                 }
@@ -548,7 +536,7 @@ impl Cpu8 {
                 4 => {
                     self.take_fields();
                     self.write(bus, self.ifld, ea, self.pc);
-                    self.tap(state::EXECUTE, self.ifld, ea, self.pc);
+                    self.tap(state::EXECUTE, ea, self.pc);
                     self.pc = (ea + 1) & WORD;
                     self.cycles += EXECUTE;
                 }
@@ -583,6 +571,8 @@ impl Cpu8 {
                     if skip {
                         self.skip();
                     }
+                    // the fetch cycle held while the device is pulsed
+                    self.tap(state::FETCH | state::PAUSE, at, ir);
                 }
             }
             return StepResult::Ok;
@@ -603,9 +593,10 @@ impl Cpu8 {
 }
 
 impl Cpu for Cpu8 {
-    /// The panel's CLEAR key: the accumulator, the link and the flags
-    /// cleared and the bus initialized, as `CAF` does, with the fields, the
-    /// program counter and the MQ register left where they were.
+    /// What the panel's START key does before it runs: the accumulator, the
+    /// link and the flags cleared and the bus initialized, as `CAF` does,
+    /// with the fields, the program counter and the MQ register left where
+    /// they were.
     fn reset(&mut self, bus: &mut dyn Bus) {
         self.ac = 0;
         self.link = false;
@@ -623,7 +614,6 @@ impl Cpu for Cpu8 {
     fn step(&mut self, bus: &mut dyn Bus) -> StepResult {
         let result = self.execute(bus);
         if self.panel.is_some() {
-            self.shown = None;
             self.publish_panel();
         }
         result
@@ -662,7 +652,7 @@ impl Cpu for Cpu8 {
         ]
     }
 
-    /// Setting PC is ADDR LOAD and EXTD ADDR LOAD at once: the field goes
+    /// Setting PC is LOAD ADD: the field goes
     /// into the buffer too, so the machine runs where it was put.
     fn set_register(&mut self, name: &str, value: u32) -> bool {
         let bit = value & 1 != 0;
@@ -691,42 +681,38 @@ impl Cpu for Cpu8 {
     }
 
     /// The panel's keys that reach into the machine, each only on a halted
-    /// one, as the keys were interlocked: ADDR LOAD and EXTD ADDR LOAD take
-    /// the switch register into the program counter and the fields, EXAM
-    /// shows the word at the program counter and DEP puts the switch
-    /// register there, each stepping the program counter on. What EXAM or
-    /// DEP showed stays on the address and data lamps until the machine
-    /// moves.
+    /// one: LOAD ADD takes the switch register into the program counter and
+    /// the field switches into the fields, EXAM shows the word at the
+    /// program counter and DEP puts the switch register there, each
+    /// stepping the program counter on and leaving the memory address and
+    /// buffer lamps on what it showed. All three clear the major state.
     fn panel_command(&mut self, bus: &mut dyn Bus, cmd: &PanelCommand) {
         let Some(tap) = &self.panel else { return };
         if !tap.panel.halted() {
             return;
         }
-        let switches = tap.panel.switches();
-        let at = self.pc() as u16;
+        let (switches, fields) = (tap.panel.switches(), tap.panel.field_switches());
         match cmd {
-            PanelCommand::AddrLoad => {
+            PanelCommand::LoadAddress => {
                 self.pc = switches & WORD;
-                self.shown = None;
-            }
-            PanelCommand::ExtdAddrLoad => {
-                self.ifld = ((switches >> 3) & 7) as u8;
+                self.ifld = (fields & 7) as u8;
                 self.ib = self.ifld;
-                self.dfld = (switches & 7) as u8;
-                self.shown = None;
+                self.dfld = (fields >> 3 & 7) as u8;
             }
             PanelCommand::Display => {
-                let word = self.read(bus, self.ifld, self.pc);
-                self.shown = Some((at, word));
+                self.ma = self.pc;
+                self.mb = self.read(bus, self.ifld, self.pc);
                 self.pc = (self.pc + 1) & WORD;
             }
             PanelCommand::Enter => {
                 self.write(bus, self.ifld, self.pc, switches);
-                self.shown = Some((at, switches));
+                self.ma = self.pc;
+                self.mb = switches;
                 self.pc = (self.pc + 1) & WORD;
             }
-            _ => {}
+            _ => return,
         }
+        self.state = 0;
         self.publish_panel();
     }
 
@@ -761,9 +747,9 @@ impl Cpu for Cpu8 {
             cycles,
             panel: _session,
             ir: _lamps,
-            md: _lamps_data,
-            irq: _lamps_request,
-            shown: _lamps_latch,
+            ma: _lamps_address,
+            mb: _lamps_data,
+            state: _lamps_state,
         } = self;
         for v in [ac, mq, pc, sr] {
             w.u16(*v);
@@ -798,7 +784,7 @@ impl Cpu for Cpu8 {
             *v = r.bool()?;
         }
         self.cycles = r.u32()?;
-        self.shown = None;
+        self.state = 0;
         self.publish_panel();
         Ok(())
     }
@@ -1198,10 +1184,9 @@ mod tests {
     }
 
     /// With a panel, each memory cycle charges the lamps: its address and
-    /// word, the registers, and which major state it was.
+    /// word, the registers, the instruction and the major state.
     #[test]
     fn a_panel_sees_each_memory_cycle() {
-        use crate::console::{PDP8_AC, PDP8_MA, PDP8_STATE};
         // 0200: TAD I 0010; JMP 0200 -- fetch, defer, execute, fetch
         let (mut cpu, mut bus) = boot(&[0o1410, 0o5200]);
         bus.words[0o010] = 0o0277;
@@ -1212,60 +1197,82 @@ mod tests {
         run(&mut cpu, &mut bus, 2 * 64);
         // 256 cycles, which is a flush: half fetches, a quarter each of
         // defers and executes
-        let lamps = panel.snapshot(PDP8_STATE);
-        assert_eq!(lamps.cycles, 256);
-        let lamp = |weight: u16| lamps.bits[weight.leading_zeros() as usize];
-        assert_eq!((lamp(state::FETCH), lamp(state::DEFER), lamp(state::EXECUTE)), (128, 64, 64));
-        // IR is 001 for TAD's three cycles and 101 for JMP's one
-        assert_eq!((lamp(0o0400), lamp(0o0200), lamp(0o0100)), (64, 0, 256));
-        assert_eq!(lamp(state::MD_DIR), 256, "every cycle here read memory");
+        let lamp = |row: usize, weight: u16| panel.snapshot(row).bits[weight.leading_zeros() as usize];
+        assert_eq!(panel.snapshot(PDP8_STATE).cycles, 256);
+        assert_eq!(
+            [state::FETCH, state::DEFER, state::EXECUTE, state::ION, state::PAUSE].map(|w| lamp(PDP8_STATE, w)),
+            [128, 64, 64, 256, 0]
+        );
+        // TAD is lit for its three cycles and JMP for its one
+        assert_eq!([0o200, 0o100, 0o004].map(|w| lamp(PDP8_INST, w)), [0, 192, 64]);
         // the address's 0200 bit is up for the two fetches and the operand
-        // at 0300, its 0100 bit for the operand alone, and no field bit
-        // ever is
-        let address = panel.snapshot(PDP8_MA);
-        assert_eq!(address.bits[0o0200u16.leading_zeros() as usize], 192);
-        assert_eq!(address.bits[0o0100u16.leading_zeros() as usize], 64);
-        assert!(address.bits[1..4].iter().all(|n| *n == 0));
+        // at 0300, its 0100 bit for the operand alone
+        assert_eq!([0o200, 0o100].map(|w| lamp(PDP8_MA, w)), [192, 64]);
+        // the program counter never leaves 0200 and 0201
+        assert_eq!([0o200, 0o002].map(|w| lamp(PDP8_PC, w)), [256, 0]);
         // the accumulator's lamps move with what the program adds
-        assert!(panel.snapshot(PDP8_AC).bits.iter().any(|n| *n != 0));
-        // halted, the rows are the registers: the next instruction's
-        // address, and the accumulator
-        assert_eq!(panel.stopped(PDP8_MA), 0o200);
-        assert_eq!(panel.stopped(PDP8_AC), cpu.ac);
+        assert!(panel.snapshot(PDP8_LAC).bits.iter().any(|n| *n != 0));
+        // halted: the registers, the next instruction in the program
+        // counter, and the cycle that was last, the JMP's fetch
+        let rows = [PDP8_PC, PDP8_MA, PDP8_MB, PDP8_LAC, PDP8_INST, PDP8_STATE].map(|row| panel.stopped(row));
+        assert_eq!(rows, [0o200, 0o201, 0o5200, cpu.ac, 0o004, state::FETCH | state::ION]);
+    }
+
+    /// A device's IOT holds its fetch cycle in PAUSE, half its time, and a
+    /// halted machine is not in one; an interrupt is a JMS.
+    #[test]
+    fn an_iot_lights_pause_and_an_interrupt_jms() {
+        let (mut cpu, mut bus) = boot(&[0o6046, 0o5200]);
+        cpu.ion = true;
+        let panel = Pdp8Panel::new();
+        cpu.attach_panel(panel.clone());
+        run(&mut cpu, &mut bus, 2 * 128);
+        let pause = panel.snapshot(PDP8_STATE);
+        assert_eq!((pause.bits[15], pause.cycles), (85, 256), "one cycle in three");
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((panel.stopped(PDP8_STATE), panel.stopped(PDP8_INST)), (state::FETCH | state::ION, 0o002));
+        cpu.enter_interrupt(&mut bus);
+        cpu.publish_panel();
+        assert_eq!((panel.stopped(PDP8_STATE), panel.stopped(PDP8_INST)), (state::EXECUTE, 0o010));
     }
 
     /// The panel's keys act on a halted machine and not on a running one,
     /// and its toggles are the switch register.
     #[test]
     fn the_panels_keys_load_examine_and_deposit() {
-        use crate::console::{RunLamp, PDP8_MA, PDP8_MD};
+        use crate::console::RunLamp;
         let (mut cpu, mut bus) = boot(&[0o7604, 0o7402, 0o1234]);
         let panel = Pdp8Panel::new();
         cpu.attach_panel(panel.clone());
         panel.set_switches(0o0202);
-        cpu.panel_command(&mut bus, &PanelCommand::AddrLoad);
+        cpu.panel_command(&mut bus, &PanelCommand::LoadAddress);
         assert_eq!(cpu.pc, 0o200, "a running machine's keys do nothing");
         panel.set_halted(true);
-        cpu.panel_command(&mut bus, &PanelCommand::AddrLoad);
-        assert_eq!((cpu.pc, panel.stopped(PDP8_MA)), (0o202, 0o202));
+        cpu.panel_command(&mut bus, &PanelCommand::LoadAddress);
+        let shown = || [PDP8_PC, PDP8_MA, PDP8_MB].map(|row| panel.stopped(row));
+        assert_eq!(shown()[0], 0o202);
         // EXAM shows the word there and steps on; the lamps stay on it
         cpu.panel_command(&mut bus, &PanelCommand::Display);
-        assert_eq!((cpu.pc, panel.stopped(PDP8_MA), panel.stopped(PDP8_MD)), (0o203, 0o202, 0o1234));
+        assert_eq!(shown(), [0o203, 0o202, 0o1234]);
         // DEP puts the switches at the program counter
         panel.set_switches(0o7001);
         cpu.panel_command(&mut bus, &PanelCommand::Enter);
-        assert_eq!((bus.words[0o203], cpu.pc, panel.stopped(PDP8_MA), panel.stopped(PDP8_MD)), (0o7001, 0o204, 0o203, 0o7001));
-        // EXTD ADDR LOAD: bits 6-8 the instruction field, 9-11 the data field
+        assert_eq!((bus.words[0o203], shown()), (0o7001, [0o204, 0o203, 0o7001]));
+        // the field switches go with LOAD ADD: data field 5, instruction
+        // field 3
+        for n in [5, 3, 1, 0] {
+            panel.toggle_field_switch(n);
+        }
         panel.set_switches(0o0035);
-        cpu.panel_command(&mut bus, &PanelCommand::ExtdAddrLoad);
-        assert_eq!((cpu.ifld, cpu.ib, cpu.dfld, panel.stopped(PDP8_MA)), (3, 3, 5, 0o30204));
+        cpu.panel_command(&mut bus, &PanelCommand::LoadAddress);
+        assert_eq!((cpu.pc, cpu.ifld, cpu.ib, cpu.dfld, panel.stopped(PDP8_FIELDS)), (0o35, 3, 3, 5, 0o53));
         // OSR reads the toggles, and SR set by name moves them
         cpu.set_start(0, 0o200);
         assert_eq!(run(&mut cpu, &mut bus, 2), StepResult::Halted);
         assert_eq!(cpu.ac, 0o0035, "CLA OSR");
         assert!(cpu.set_register("SR", 0o7777));
         assert_eq!(panel.switches(), 0o7777);
-        // the panel's CLEAR is the core's reset: the accumulator and link go
+        // START's clearing is the core's reset: the accumulator and link go
         cpu.link = true;
         cpu.reset(&mut bus);
         assert_eq!((cpu.ac, cpu.link), (0, false));
