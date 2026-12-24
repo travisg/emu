@@ -93,14 +93,17 @@ pub trait Device8: Send {
     fn load(&mut self, r: &mut Reader) -> Result<(), String>;
 }
 
-/// A teletype's ten characters a second.
-const TTY_CHARS_PER_SEC: u64 = 10;
-/// The printer's rate under `--fast-io`: 9,600 baud, the fastest a KL8
+/// A teletype's line rate: eleven bits to a character, ten a second.
+const TTY_BAUD: u32 = 110;
+/// The line rate under `--fast-io` when none was named, the fastest a KL8
 /// was strapped for. Not no time at all: software that prints by interrupt
 /// was written for a flag that rises some while after the character, and
 /// FORTRAN IV's run-time system loses its keyboard to one that rises on
 /// the next instruction.
-const FAST_CHARS_PER_SEC: u64 = 960;
+const FAST_BAUD: u32 = 9600;
+/// The most keys a second on a faster line: about what a fast typist's
+/// fingers do.
+const KEYS_PER_SEC: u64 = 30;
 /// The reader's 300 frames a second and the punch's 50.
 const READER_FRAMES_PER_SEC: u64 = 300;
 const PUNCH_FRAMES_PER_SEC: u64 = 50;
@@ -123,16 +126,18 @@ const PUNCH_FRAMES_PER_SEC: u64 = 50;
 /// | 6045 | TSK | skip if either flag is requesting an interrupt |
 /// | 6046 | TLS | clear the flag and print |
 ///
-/// The keyboard sends as a Model 33 does: capitals only, with the eighth
-/// bit set, which is what DEC's software looks for. A key waits in the
-/// host's queue while the last one has not been read, so a paste is not
-/// lost, and comes no faster than ten a second -- under `--fast-io` too:
-/// software that takes its keys by interrupt into a buffer of one, as
-/// FORTRAN IV's run-time system does, loses all but the last of a line
-/// that arrives faster than it reads, and nothing ever typed faster. The
-/// printer has the character on the paper at once and raises its flag a
-/// character time later, a 9,600 baud one under `--fast-io`; a null or a
-/// rubout, which software sends as fill, prints nothing.
+/// The keyboard sends as a Model 33 does, capitals only, with the eighth
+/// bit set, which is what DEC's software looks for; a terminal with lower
+/// case (`with_lower_case`) sends what it is given, the eighth bit still
+/// set. The line runs at a teletype's 110 baud unless told otherwise
+/// (`set_baud`). A key waits in the host's queue while the last one has not
+/// been read, so a paste is not lost, and comes at the line's rate but no
+/// faster than thirty a second, under `--fast-io` too: software that takes
+/// its keys by interrupt into a buffer of one, as FORTRAN IV's run-time
+/// system does, loses all but the last of a line that arrives faster than
+/// it reads, and nothing ever typed faster. The printer has the character
+/// at once and raises its flag a character time later; a null or a rubout,
+/// which software sends as fill, prints nothing.
 pub struct Kl8e {
     console: ConsoleEndpoint,
     code: u8,
@@ -144,11 +149,13 @@ pub struct Kl8e {
     printing: u32,
     /// Cycles until the keyboard may hand over another character.
     keyboard_wait: u32,
-    /// A character time at the keyboard, and at the printer, which
-    /// `--fast-io` shortens.
+    /// A character time at the keyboard, and at the printer.
     key_cycles: u32,
     print_cycles: u32,
     hz: u64,
+    /// The line's rate, if one was named.
+    baud: Option<u32>,
+    lower_case: bool,
     fast_io: bool,
 }
 
@@ -160,7 +167,7 @@ impl Kl8e {
 
     /// One whose keyboard answers to `code` and teleprinter to `code + 1`.
     pub fn at(console: ConsoleEndpoint, code: u8) -> Self {
-        Kl8e {
+        let mut kl8e = Kl8e {
             console,
             code,
             keyboard: 0,
@@ -169,11 +176,27 @@ impl Kl8e {
             interrupt_enable: true,
             printing: 0,
             keyboard_wait: 0,
-            key_cycles: (crate::cpu::pdp8::CLOCK_HZ / TTY_CHARS_PER_SEC) as u32,
-            print_cycles: (crate::cpu::pdp8::CLOCK_HZ / TTY_CHARS_PER_SEC) as u32,
-            hz: crate::cpu::pdp8::CLOCK_HZ,
+            key_cycles: 0,
+            print_cycles: 0,
+            hz: 0,
+            baud: None,
+            lower_case: false,
             fast_io: false,
-        }
+        };
+        kl8e.set_pacing_hz(crate::cpu::pdp8::CLOCK_HZ);
+        kl8e
+    }
+
+    /// Strap the line for a rate, which `--fast-io` then leaves alone.
+    pub fn set_baud(&mut self, baud: u32) {
+        self.baud = Some(baud);
+        self.set_pacing_hz(self.hz);
+    }
+
+    /// The terminal has lower case, so what it sends is not folded.
+    pub fn with_lower_case(mut self) -> Self {
+        self.lower_case = true;
+        self
     }
 
     fn print(&mut self, ac: u16) {
@@ -239,7 +262,8 @@ impl Device8 for Kl8e {
         self.keyboard_wait = self.keyboard_wait.saturating_sub(cycles);
         if !self.keyboard_flag && self.keyboard_wait == 0 {
             if let Some(key) = self.console.try_next_char() {
-                self.keyboard = key.to_ascii_uppercase() | 0o200;
+                let key = if self.lower_case { key } else { key.to_ascii_uppercase() };
+                self.keyboard = key | 0o200;
                 self.keyboard_flag = true;
                 self.keyboard_wait = self.key_cycles;
             }
@@ -256,8 +280,11 @@ impl Device8 for Kl8e {
 
     fn set_pacing_hz(&mut self, hz: u64) {
         self.hz = hz;
-        self.key_cycles = (hz / TTY_CHARS_PER_SEC) as u32;
-        self.print_cycles = (hz / if self.fast_io { FAST_CHARS_PER_SEC } else { TTY_CHARS_PER_SEC }) as u32;
+        let baud = self.baud.unwrap_or(if self.fast_io { FAST_BAUD } else { TTY_BAUD });
+        // a teletype's character has a second stop bit
+        let chars = (baud / if baud <= TTY_BAUD { 11 } else { 10 }) as u64;
+        self.print_cycles = (hz / chars) as u32;
+        self.key_cycles = (hz / chars.min(KEYS_PER_SEC)) as u32;
     }
 
     fn set_fast_io(&mut self) {
@@ -278,6 +305,8 @@ impl Device8 for Kl8e {
             key_cycles: _session_pacing,
             print_cycles: _session_print_pacing,
             hz: _session_rate,
+            baud: _strapping,
+            lower_case: _terminal,
             fast_io: _session_flag,
         } = self;
         w.u8(*keyboard);
@@ -698,7 +727,7 @@ mod tests {
     }
 
     /// `--fast-io` prints at 9,600 baud, not in no time, and leaves the
-    /// keyboard its ten a second: a line must not arrive faster than
+    /// keyboard at thirty a second: a line must not arrive faster than
     /// software that buffers one key can take it.
     #[test]
     fn fast_io_prints_at_9600_baud_and_types_at_the_keyboards_rate() {
@@ -712,10 +741,23 @@ mod tests {
         keys.send(b'y').unwrap();
         tty.poll(12);
         assert_eq!(iot(&mut tty, 0o6036, 0).0, 0o330);
-        tty.poll(99_000);
-        assert!(!iot(&mut tty, 0o6031, 0).1, "the second key is a tenth of a second behind the first");
-        tty.poll(1_000);
+        tty.poll(33_332);
+        assert!(!iot(&mut tty, 0o6031, 0).1, "the second key is a thirtieth of a second behind the first");
+        tty.poll(1);
         assert_eq!(iot(&mut tty, 0o6036, 0).0, 0o331);
+    }
+
+    /// A line strapped for a rate prints and types at it, the keys no
+    /// faster than thirty a second, and `--fast-io` leaves it alone.
+    #[test]
+    fn a_named_baud_rate_is_the_lines() {
+        for (baud, print, key) in [(110, 100_000, 100_000), (300, 33_333, 33_333), (9600, 1_041, 33_333)] {
+            let (mut tty, _, _) = console();
+            tty.set_baud(baud);
+            tty.set_fast_io();
+            tty.set_pacing_hz(1_000_000);
+            assert_eq!((tty.print_cycles, tty.key_cycles), (print, key), "{baud} baud");
+        }
     }
 
     /// The reader fetches a frame a three-hundredth of a second after RFC,

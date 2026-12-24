@@ -1279,9 +1279,15 @@ pub enum Display {
     Altair8800 { title: &'static str, panel: Option<AltairPanelDisplay>, vt100: Option<vt100::Screen> },
     /// The Altair 680b's, the same way.
     Altair680 { title: &'static str, panel: Option<AltairPanelDisplay>, vt100: Option<vt100::Screen> },
-    /// The PDP-8's front panels, the 8/I's, the 8/E's own or both, at least
-    /// one of them: two views of the same lamps and switches.
-    Pdp8 { title: &'static str, panel8i: Option<Pdp8PanelDisplay>, panel8e: Option<Pdp8PanelDisplay> },
+    /// The PDP-8's windows, at least one of them: its front panels, the
+    /// 8/I's and the 8/E's own, two views of the same lamps and switches,
+    /// and its console's VT100, whose CAPS LOCK is down.
+    Pdp8 {
+        title: &'static str,
+        panel8i: Option<Pdp8PanelDisplay>,
+        panel8e: Option<Pdp8PanelDisplay>,
+        vt100: Option<vt100::Screen>,
+    },
 }
 
 /// An Altair panel window's share of [`Display::Altair8800`] or

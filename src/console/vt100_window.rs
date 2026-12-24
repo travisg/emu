@@ -6,7 +6,7 @@
  * license that can be found in the LICENSE file or at
  * https://opensource.org/licenses/MIT
  */
-//! A VT100 window: the console terminal of either Altair.
+//! A VT100 window: the console terminal of either Altair or the PDP-8.
 //!
 //! One window of [`super::windows`]'s frontend, showing the [`Screen`]
 //! the machine's serial output feeds as [`ScreenView`] draws it, through
@@ -14,7 +14,8 @@
 //! picture scaled to it.
 //!
 //! The keyboard is the VT100's: printable characters as typed, lower case
-//! and all (a VT100 has a CAPS LOCK key, and so does the host); Return is
+//! and all (a VT100 has a CAPS LOCK key, and so does the host), or with
+//! CAPS LOCK down for the PDP-8, whose software takes capitals; Return is
 //! RETURN (CR, or CR LF in newline mode) and shift-Return the LINE FEED
 //! key; Backspace is the DELETE key, which sits where a host's Backspace
 //! does and sends DEL, the one erase every Altair guest takes (BASIC does
@@ -44,10 +45,17 @@ pub(crate) struct Vt100Window {
     canvas: Canvas<Window>,
     fb: Framebuffer,
     start: Instant,
+    caps_lock: bool,
 }
 
 impl Vt100Window {
-    pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, screen: Screen, keys: Sender<u8>) -> Result<Self, String> {
+    pub(crate) fn new(
+        video: &sdl2::VideoSubsystem,
+        title: &str,
+        screen: Screen,
+        keys: Sender<u8>,
+        caps_lock: bool,
+    ) -> Result<Self, String> {
         let window = video
             .window(&format!("{title} VT100"), ScreenView::WIDTH, ScreenView::HEIGHT)
             .position_centered()
@@ -63,6 +71,7 @@ impl Vt100Window {
             canvas,
             fb: Framebuffer::new(ScreenView::WIDTH, ScreenView::HEIGHT),
             start: Instant::now(),
+            caps_lock,
         })
     }
 
@@ -101,11 +110,8 @@ impl Vt100Window {
     }
 
     pub(crate) fn text_input(&mut self, text: &str) {
-        for c in text.chars() {
-            let b = c as u32;
-            if (0x20..0x7f).contains(&b) {
-                let _ = self.tx.send(b as u8);
-            }
+        for b in typed(text, self.caps_lock) {
+            let _ = self.tx.send(b);
         }
     }
 
@@ -117,6 +123,15 @@ impl Vt100Window {
             let _ = self.tx.send(b);
         }
     }
+}
+
+/// What the character keys send: the printable ASCII of the text, its
+/// letters capitals with CAPS LOCK down.
+fn typed(text: &str, caps_lock: bool) -> Vec<u8> {
+    text.chars()
+        .filter(|c| (' '..='~').contains(c))
+        .map(|c| if caps_lock { c.to_ascii_uppercase() } else { c } as u8)
+        .collect()
 }
 
 /// The non-printing keys, for the terminal's modes; printables come from
@@ -163,6 +178,12 @@ mod tests {
         assert_eq!(k(Keycode::Up, NONE), b"\x1b[A");
         assert_eq!(k(Keycode::F1, NONE), b"\x1bOP");
         assert!(k(Keycode::A, NONE).is_empty(), "printables ride text input");
+    }
+
+    #[test]
+    fn caps_lock_is_letters_alone() {
+        assert_eq!(typed("aZ1;é", false), b"aZ1;");
+        assert_eq!(typed("aZ1;é", true), b"AZ1;");
     }
 
     #[test]

@@ -225,9 +225,10 @@ pub fn fmt_hz(hz: u64) -> String {
 
 /// The console's VT100 in a window: the screen is the endpoint's sink from
 /// here on, the debug port's tap surviving the change. No pacing of its
-/// own: the Altairs' ACIAs have no baud rate here, so it shows what the
-/// guest writes as fast as it writes it.
-fn altair_vt100(console: &mut ConsoleEndpoint) -> crate::console::vt100::Screen {
+/// own: it shows what the guest writes as fast as the machine's line
+/// carries it, which the PDP-8's does at a baud rate and the Altairs' ACIAs
+/// at once.
+fn console_vt100(console: &mut ConsoleEndpoint) -> crate::console::vt100::Screen {
     let screen = crate::console::vt100::Screen::new();
     console.set_output(Box::new(screen.clone()));
     screen
@@ -244,7 +245,7 @@ fn altair_panel(state: &crate::console::AltairPanel) -> (crate::console::AltairP
 
 fn build_altair680(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machine> {
     let panel = config.flag("panel");
-    let vt100 = config.flag("vt100").then(|| altair_vt100(&mut console));
+    let vt100 = config.flag("vt100").then(|| console_vt100(&mut console));
     let straps = if config.flag("noterm") { altair680::STRAP_NO_TERMINAL } else { 0 };
     // the operator loads the tape through the monitor's L, at a terminal
     let tape = (config.choice("boot") == "basic").then(|| config.path("tape"));
@@ -303,7 +304,7 @@ fn mount_altair8800_disks(bus: &mut altair8800::Altair8800, config: &Config) -> 
 
 fn build_altair8800(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machine> {
     let panel = config.flag("panel");
-    let vt100 = config.flag("vt100").then(|| altair_vt100(&mut console));
+    let vt100 = config.flag("vt100").then(|| console_vt100(&mut console));
     // What the machine is built around, as its constructor names it: a
     // BASIC tape for the bootstrap keyed for it, a memory image with or
     // without the disk controller, or the controller and its boot PROM.
@@ -400,7 +401,7 @@ fn build_obc6809(config: &Config, console: ConsoleEndpoint) -> io::Result<Machin
 
 /// A PDP-8/E as its settings put it together: the core it was ordered
 /// with, the console, and each device that has not been left out.
-fn build_pdp8(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> {
+fn build_pdp8(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machine> {
     use crate::dev::pdp8::{Device8, Kl8e, Pc8e};
     let invalid = |e: String| io::Error::new(io::ErrorKind::InvalidInput, format!("pdp8: {e}"));
     let fields = match config.choice("memory") {
@@ -414,7 +415,19 @@ fn build_pdp8(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> 
         _ => 8,
     };
     let mut bus = pdp8::Pdp8::new(fields);
-    bus.attach(Box::new(Kl8e::new(console))).map_err(invalid)?;
+    // The console: a teletype on the terminal, or a VT100 in a window, each
+    // at its own rate unless one is named.
+    let vt100 = config.flag("vt100").then(|| console_vt100(&mut console));
+    let mut kl8e = Kl8e::new(console);
+    if vt100.is_some() {
+        kl8e = kl8e.with_lower_case();
+    }
+    match config.choice("baud") {
+        "auto" if vt100.is_some() => kl8e.set_baud(9600),
+        "auto" => {}
+        baud => kl8e.set_baud(baud.parse().expect("the picks are numbers")),
+    }
+    bus.attach(Box::new(kl8e)).map_err(invalid)?;
     match (config.flag("pc8e"), config.given("reader")) {
         (true, tape) => {
             let mut pc8e = Pc8e::new();
@@ -464,7 +477,7 @@ fn build_pdp8(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> 
     // The front panels, each in a window, on one set of lamps and switches:
     // fed by the core, their keys on the run loop's channel. A live panel
     // wants real time, as the others do.
-    let (mut display, mut control, mut run_lamp, mut throttle_hz) = (None, None, None, None);
+    let (mut panel8i, mut panel8e, mut control, mut run_lamp, mut throttle_hz) = (None, None, None, None, None);
     if config.flag("panel") || config.flag("panel8e") {
         let state = crate::console::Pdp8Panel::new();
         cpu.attach_panel(state.clone());
@@ -475,11 +488,13 @@ fn build_pdp8(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> 
                 control: crate::console::PanelControl(ctl_tx.clone()),
             })
         };
-        display = Some(Display::Pdp8 { title: "DEC PDP-8/E", panel8i: panel("panel"), panel8e: panel("panel8e") });
+        (panel8i, panel8e) = (panel("panel"), panel("panel8e"));
         control = Some(ControlChannel { tx: ctl_tx, rx: ctl_rx });
         run_lamp = Some(Box::new(state) as Box<dyn crate::console::RunLamp>);
         throttle_hz = Some(crate::cpu::pdp8::CLOCK_HZ);
     }
+    let display = (panel8i.is_some() || panel8e.is_some() || vt100.is_some())
+        .then_some(Display::Pdp8 { title: "DEC PDP-8", panel8i, panel8e, vt100 });
     match boot {
         // The operator read a program in with the binary loader and
         // started it at 0200; the factory stands in for both.
@@ -960,7 +975,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
     },
     SystemDescriptor {
         name: "pdp8",
-        title: "DEC PDP-8/E: OS/8 off an RK05 pack",
+        title: "DEC PDP-8: OS/8 off an RK05 pack",
         cpu: "pdp8",
         radix: crate::cpu::Radix::Octal,
         factory: build_pdp8,
@@ -996,6 +1011,20 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             ),
             OptionSpec::window("panel", "the PDP-8/I's front panel in a window; starts halted"),
             OptionSpec::window("panel8e", "the PDP-8/E's own console, a register at a time; starts halted"),
+            OptionSpec::window("vt100", "the console's VT100 terminal in a window, at 9600 baud"),
+            OptionSpec::choice(
+                "baud",
+                "the console line's rate",
+                &[
+                    Pick { name: "auto", help: "the terminal's own: 110 for the teletype, 9600 for the VT100", rom: None },
+                    Pick { name: "110", help: "a Model 33's ten characters a second", rom: None },
+                    Pick { name: "300", help: "a DECwriter's thirty", rom: None },
+                    Pick { name: "1200", help: "1200 baud", rom: None },
+                    Pick { name: "2400", help: "2400 baud", rom: None },
+                    Pick { name: "4800", help: "4800 baud", rom: None },
+                    Pick { name: "9600", help: "9600 baud", rom: None },
+                ],
+            ),
             OptionSpec::device("pc8e", "the PC8-E high-speed paper tape reader and punch, devices 01 and 02"),
             OptionSpec::file("reader", "the paper tape in the high-speed reader", None),
             OptionSpec::device("rk8e", "the RK8-E disk control and its four RK05 drives, device 74"),
@@ -1006,7 +1035,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         ],
         refused: &[],
         launch: Launch {
-            name: "DEC PDP-8/E",
+            name: "DEC PDP-8",
             modes: &[
                 LaunchMode {
                     variant: "",
@@ -1504,6 +1533,49 @@ mod tests {
         assert!(matches!(channel.rx.try_recv().unwrap(), Control::Panel(PanelCommand::Run)));
         // and without the token there is no window
         assert!(build("pdp8", CommandLine { sub: "bin", rom: None, ..Default::default() }).is_err());
+    }
+
+    /// `vt100` puts the PDP-8's console on a VT100's screen, alone or with
+    /// a panel, sending lower case where the teletype folds it; and the
+    /// line is as fast as its terminal, or as `baud` says.
+    #[test]
+    fn the_pdp8_console_is_a_teletype_or_a_vt100_at_its_rate() {
+        let dir = std::env::temp_dir().join(format!("emu-registry-pdp8-vt100-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // KSF; JMP .-1; KRB; TLS; TSF; JMP .-1; HLT: the first key's echo
+        let tape = dir.join("echo.bin");
+        std::fs::write(&tape, crate::dev::pdp8::punch_bin(0o200, &[0o6031, 0o5200, 0o6036, 0o6046, 0o6041, 0o5204, 0o7402]))
+            .unwrap();
+        let run = |sub: &str, fast_io| {
+            let find = SYSTEMS.iter().find(|s| s.name == "pdp8").unwrap();
+            let line = CommandLine { sub, rom: Some(tape.clone()), fast_io, ..Default::default() };
+            let (tx, rx) = mpsc::channel();
+            tx.send(b'a').unwrap();
+            let console = ConsoleEndpoint::new(rx, Box::new(std::io::sink()));
+            let mut m = (find.factory)(&find.config(line).unwrap(), console).unwrap();
+            let mut cycles = 0u64;
+            while !matches!(m.cpu.step(&mut *m.bus), crate::cpu::StepResult::Halted) {
+                cycles += m.cpu.last_step_cycles() as u64;
+                assert!(cycles < 20_000_000, "{sub}: never halted");
+            }
+            let ac = m.cpu.registers().iter().find(|r| r.name == "AC").unwrap().value;
+            let screen = match m.display {
+                Some(Display::Pdp8 { vt100: Some(screen), .. }) => Some(screen.with(|t| t.line_text(0))),
+                _ => None,
+            };
+            (ac, screen, crate::cpu::pdp8::CLOCK_HZ / cycles)
+        };
+        let (ac, screen, rate) = run("bin", false);
+        assert_eq!((ac, screen, rate), (0o301, None, 9), "a teletype: A, a little under ten a second");
+        for sub in ["bin-vt100", "bin-panel-vt100"] {
+            let (ac, screen, rate) = run(sub, false);
+            assert_eq!((ac, screen.as_deref().map(str::trim_end)), (0o341, Some("a")), "{sub}");
+            assert!((900..=960).contains(&rate), "{sub}: {rate} a second");
+        }
+        assert!((900..=960).contains(&run("bin", true).2), "--fast-io's printer");
+        assert_eq!(run("bin-300", true).2, 29, "a rate that was named stands under --fast-io");
+        assert_eq!(run("bin-vt100-300", false).2, 29);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A token the registry refuses says where to go instead.

@@ -126,6 +126,7 @@ impl WindowsFrontend {
         let video = sdl.video()?;
         let mut tape = None;
         let mut panels = Vec::new();
+        let mut caps_lock = false;
         let (title, panel, tty, terminals, screen) = match display {
             Display::Ray703 { title, panel, tty, terminals, tape: deck } => {
                 let panel = panel.map(|p| PanelWindow703::new(&video, title, p).map(|w| PanelWindow::Ray703(Box::new(w)))).transpose()?;
@@ -142,14 +143,15 @@ impl WindowsFrontend {
                     panel.map(|p| PanelWindow680::new(&video, title, p).map(PanelWindow::Altair680)).transpose()?;
                 (title, panel, None, Vec::new(), vt100)
             }
-            Display::Pdp8 { title, panel8i, panel8e } => {
+            Display::Pdp8 { title, panel8i, panel8e, vt100 } => {
+                caps_lock = true;
                 if let Some(p) = panel8i {
                     panels.push(PanelWindow::Pdp8i(Box::new(PanelWindow8i::new(&video, title, p)?)));
                 }
                 if let Some(p) = panel8e {
                     panels.push(PanelWindow::Pdp8e(Box::new(PanelWindow8e::new(&video, title, p)?)));
                 }
-                (title, None, None, Vec::new(), None)
+                (title, None, None, Vec::new(), vt100)
             }
             Display::CharCell { .. } => return Err("WindowsFrontend takes no character screen".to_string()),
         };
@@ -160,7 +162,7 @@ impl WindowsFrontend {
             .chain(terminals)
             .map(|t| TtyWindow::new(&video, title, t, tx.clone()))
             .collect::<Result<Vec<_>, _>>()?;
-        let vt100 = screen.map(|s| Vt100Window::new(&video, title, s, tx.clone())).transpose()?;
+        let vt100 = screen.map(|s| Vt100Window::new(&video, title, s, tx.clone(), caps_lock)).transpose()?;
         let beeper = vt100.as_ref().and_then(|_| {
             Beeper::open(&sdl).map_err(|e| eprintln!("WindowsFrontend: no audio ({e}); the VT100's bell is silent")).ok()
         });
