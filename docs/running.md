@@ -13,9 +13,17 @@ Options and behavior common to every machine. Each machine has a file of its own
 
 ## Window size
 
-**Cmd with `+` and `-` on macOS, left Alt with them elsewhere, zooms the window with the focus**, from 50% to 200% in steps, and with `0` puts it back to its own size (`src/console/zoom.rs`). Every window has it: the panels, the teletypes, the paper tapes, the VT100 and the Kaypro's screen. The guest never sees the keys. A window always opens at 100%.
+**Cmd with `+` and `-` on macOS, left Alt with them elsewhere, zooms the window with the focus**, from 50% to 200% in steps, and with `0` puts it back to its own size (`src/console/zoom.rs`). Every window has it: the panels, the teletypes, the paper tapes, the VT100 and the Kaypro's screen. The guest never sees the keys.
 
 The picture is drawn whole at its own size and scaled, on the display's own pixels, so on a Retina display a panel at 50% loses no detail. The VT100's window can be dragged to a size as well.
+
+**Each kind of window opens at the size the keys last left one**, kept in the settings file as `zoom.NAME` in percent: `panel703`, `panel8800`, `panel680`, `panel8i`, `panel8e`, `tty` (every teletype), `tape`, `vt100` and `kaypro`. A size dragged to is not kept.
+
+## The settings file
+
+**What the emulator remembers between runs is in one file**, `~/.config/emu/settings` (under `$XDG_CONFIG_HOME` when that is set), which it writes itself (`src/settings.rs`, whose module doc is the reference): `name = value` lines with `#` comments, as a config file's settings are written. A change rewrites that name's line and leaves the rest as it found them, so the file can be edited by hand, and deleting it puts everything back.
+
+It is not a config file: it names no machine, the command line cannot set it, and nothing a guest could tell depends on it. It holds the windows' sizes. Unit tests never read it; a harness that must not see the user's points `XDG_CONFIG_HOME` at a scratch directory.
 
 ## The launcher
 

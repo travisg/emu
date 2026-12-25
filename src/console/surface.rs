@@ -279,18 +279,27 @@ mod tests {
     }
 
     /// Zoomed, a window is the whole picture at the new size, and a click
-    /// is still in the picture's coordinates. Called from the test above.
+    /// is still in the picture's coordinates; and the next window of its
+    /// kind opens at the size the keys left this one. Called from the test
+    /// above.
     #[cfg(not(target_arch = "wasm32"))]
     fn a_zoomed_window_is_the_whole_picture(sdl: &sdl2::Sdl, video: &sdl2::VideoSubsystem) {
         use crate::console::zoom::{Zoom, ZoomWindow};
+        use crate::settings::Settings;
         use sdl2::event::Event;
         use sdl2::mouse::MouseButton;
         let (red, blue) = (Color::RGB(200, 0, 0), Color::RGB(0, 0, 200));
-        let mut win = ZoomWindow::new(video, "zoom", (400, 200), false).unwrap();
+        let dir = std::env::temp_dir().join(format!("emu-zoom-{}", std::process::id()));
+        let settings = Settings::at(dir.join("settings"));
+        let open = || ZoomWindow::with_settings(video, "zoom", "test", (400, 200), false, settings.clone()).unwrap();
+        let mut win = open();
+        assert_eq!(win.canvas().window().size(), (400, 200), "nothing saved");
         for _ in 0..5 {
             win.zoom(Zoom::Out);
         }
         assert_eq!(win.canvas().window().size(), (200, 100));
+        assert_eq!(settings.get("zoom.test").as_deref(), Some("50"));
+        assert_eq!(open().canvas().window().size(), (200, 100), "the next opens as this was left");
         let mut pump = sdl.event_pump().unwrap();
         pump.poll_iter().for_each(drop);
         // the left half red and the right blue
@@ -320,6 +329,8 @@ mod tests {
         assert_eq!(click, Some((300, 80)));
         win.zoom(Zoom::Reset);
         assert_eq!(win.canvas().window().size(), (400, 200));
+        assert_eq!(settings.get("zoom.test").as_deref(), Some("100"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn tx_keys() -> std::sync::mpsc::Sender<u8> {

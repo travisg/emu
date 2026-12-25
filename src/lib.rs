@@ -27,5 +27,8 @@ pub mod emulator;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod launcher;
 pub mod rom;
+// A browser keeps a page's settings its own way.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod settings;
 pub mod snapshot;
 pub mod system;

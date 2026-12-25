@@ -273,7 +273,7 @@ mod window {
 
     impl PanelWindow680 {
         pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, display: AltairPanelDisplay) -> Result<Self, String> {
-            let win = ZoomWindow::new(video, title, (WINDOW_W, WINDOW_H), false)?;
+            let win = ZoomWindow::new(video, title, "panel680", (WINDOW_W, WINDOW_H), false)?;
             Ok(PanelWindow680 { view: PanelView680::new(display), win })
         }
 

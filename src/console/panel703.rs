@@ -615,7 +615,7 @@ mod window {
             title: &str,
             display: PanelDisplay,
         ) -> Result<Self, String> {
-            let mut win = ZoomWindow::new(video, title, (WINDOW_W, WINDOW_H), false)?;
+            let mut win = ZoomWindow::new(video, title, "panel703", (WINDOW_W, WINDOW_H), false)?;
             // the lamp glow halos draw with alpha
             win.canvas().set_blend_mode(sdl2::render::BlendMode::BLEND);
             Ok(PanelWindow { view: PanelView::new(display), win })

@@ -54,7 +54,7 @@ impl Vt100Window {
         keys: Sender<u8>,
         caps_lock: bool,
     ) -> Result<Self, String> {
-        let win = ZoomWindow::new(video, &format!("{title} VT100"), (ScreenView::WIDTH, ScreenView::HEIGHT), true)?;
+        let win = ZoomWindow::new(video, &format!("{title} VT100"), "vt100", (ScreenView::WIDTH, ScreenView::HEIGHT), true)?;
         Ok(Vt100Window {
             tx: keys,
             view: ScreenView::new(screen),

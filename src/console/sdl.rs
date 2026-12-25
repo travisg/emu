@@ -430,7 +430,7 @@ impl SdlFrontend {
         };
         let sdl = sdl2::init()?;
         let video_subsystem = sdl.video()?;
-        let win = ZoomWindow::new(&video_subsystem, title, (WINDOW_W, WINDOW_H), false)?;
+        let win = ZoomWindow::new(&video_subsystem, title, "kaypro", (WINDOW_W, WINDOW_H), false)?;
         video_subsystem.text_input().start();
         let beeper = Beeper::open(&sdl)
             .map_err(|e| eprintln!("SdlFrontend: no audio ({e}); the keyboard's bell is silent"))

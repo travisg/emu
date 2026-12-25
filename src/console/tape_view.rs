@@ -271,7 +271,7 @@ mod window {
     impl TapeWindow {
         pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, display: TapeDisplay) -> Result<Self, String> {
             let mut win =
-                ZoomWindow::new(video, &format!("{title} Paper Tape"), (TapeView::WIDTH, TapeView::HEIGHT), false)?;
+                ZoomWindow::new(video, &format!("{title} Paper Tape"), "tape", (TapeView::WIDTH, TapeView::HEIGHT), false)?;
             let window = win.canvas().window_mut();
             // left of the panel and the paper, which are centered
             let (x, y) = window.position();

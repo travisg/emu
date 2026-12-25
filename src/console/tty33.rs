@@ -60,7 +60,7 @@ impl TtyWindow {
             None => (format!("{title} Teletype"), 0, console_keys),
             Some((n, keys)) => (format!("{title} Teletype {n}"), n, keys),
         };
-        let mut win = ZoomWindow::new(video, &name, (PaperView::WIDTH, PaperView::HEIGHT), false)?;
+        let mut win = ZoomWindow::new(video, &name, "tty", (PaperView::WIDTH, PaperView::HEIGHT), false)?;
         // each terminal's paper down and across from the last, so none
         // lands squarely on another
         if n > 0 {

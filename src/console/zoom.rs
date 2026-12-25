@@ -18,7 +18,12 @@
 //! Cmd with + - 0 on macOS, left Alt elsewhere, zooms the window with the
 //! focus in, out and back to its own size. The right Alt is AltGr, which
 //! types characters on many keyboards.
+//!
+//! The size the keys leave a window at is kept in the user's
+//! [`Settings`], as `zoom.NAME` in percent under the name of that kind of
+//! window, and the next window of the kind opens at it.
 
+use crate::settings::Settings;
 use sdl2::event::Event;
 use sdl2::keyboard::{Keycode, Mod};
 use sdl2::pixels::Color;
@@ -45,22 +50,47 @@ fn step(percent: u32, zoom: Zoom) -> u32 {
     }
 }
 
+/// The size a window opens at, from what the settings have for it: 100%
+/// when that is nothing or no number, and never past the keys' own ends.
+fn saved_percent(text: Option<&str>) -> u32 {
+    let percent = text.and_then(|t| t.trim_end_matches('%').trim().parse().ok()).unwrap_or(100);
+    percent.clamp(STEPS[0], STEPS[STEPS.len() - 1])
+}
+
 pub(crate) struct ZoomWindow {
     canvas: Canvas<Window>,
     /// The picture's own size.
     width: u32,
     height: u32,
+    /// Where the zoom is kept between runs, and the name it is kept under.
+    settings: Settings,
+    key: String,
 }
 
 impl ZoomWindow {
-    /// A centered window, `resizable` by its edges as well as the keys.
+    /// A centered window, `resizable` by its edges as well as the keys,
+    /// at the size the user last left a window of this `kind`.
     pub(crate) fn new(
         video: &sdl2::VideoSubsystem,
         title: &str,
-        (width, height): (u32, u32),
+        kind: &str,
+        size: (u32, u32),
         resizable: bool,
     ) -> Result<Self, String> {
-        let mut builder = video.window(title, width, height);
+        Self::with_settings(video, title, kind, size, resizable, Settings::user())
+    }
+
+    pub(crate) fn with_settings(
+        video: &sdl2::VideoSubsystem,
+        title: &str,
+        kind: &str,
+        (width, height): (u32, u32),
+        resizable: bool,
+        settings: Settings,
+    ) -> Result<Self, String> {
+        let key = format!("zoom.{kind}");
+        let percent = saved_percent(settings.get(&key).as_deref());
+        let mut builder = video.window(title, width * percent / 100, height * percent / 100);
         // the display's own pixels, so a small window keeps its detail
         builder.position_centered().allow_highdpi();
         if resizable {
@@ -69,7 +99,7 @@ impl ZoomWindow {
         let window = builder.build().map_err(|e| e.to_string())?;
         let mut canvas = window.into_canvas().build().map_err(|e| e.to_string())?;
         canvas.set_logical_size(width, height).map_err(|e| e.to_string())?;
-        Ok(ZoomWindow { canvas, width, height })
+        Ok(ZoomWindow { canvas, width, height, settings, key })
     }
 
     /// The SDL window id the frontends route events by.
@@ -87,6 +117,8 @@ impl ZoomWindow {
         if to != percent {
             let _ = self.canvas.window_mut().set_size(self.width * to / 100, self.height * to / 100);
         }
+        // a size dragged to is not kept, only one the keys chose
+        self.settings.set(&self.key, &to.to_string());
     }
 
     /// Draw the picture with `f`, in its own coordinates, and show it.
@@ -189,6 +221,15 @@ mod tests {
         assert_eq!((step(50, Zoom::Out), step(200, Zoom::In)), (50, 200));
         assert_eq!((step(30, Zoom::Out), step(260, Zoom::In)), (30, 260), "dragged past the ends");
         assert_eq!(step(70, Zoom::Reset), 100);
+    }
+
+    #[test]
+    fn a_saved_size_is_a_percentage_within_the_steps() {
+        assert_eq!(saved_percent(None), 100);
+        assert_eq!(saved_percent(Some("60")), 60);
+        assert_eq!(saved_percent(Some("75 %")), 75, "between two steps, by hand");
+        assert_eq!(saved_percent(Some("small")), 100);
+        assert_eq!((saved_percent(Some("5")), saved_percent(Some("900"))), (50, 200));
     }
 
     #[test]

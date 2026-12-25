@@ -199,7 +199,8 @@ symbols from the assemblers' listings and maps.
 
 The terminal systems run in raw mode and pass Ctrl-C through to the guest. **Ctrl-D exits**; so does
 closing the Kaypro window. In any window, Cmd with `+`, `-` or `0` on macOS (left Alt elsewhere)
-zooms in, out or back to full size.
+zooms in, out or back to full size, and each kind of window opens next time at the size you left
+it (`~/.config/emu/settings` is where that is kept).
 
 ## The Raytheon 703
 

@@ -309,7 +309,7 @@ mod window {
 
     impl PanelWindow8e {
         pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, display: Pdp8PanelDisplay) -> Result<Self, String> {
-            let win = ZoomWindow::new(video, title, (WINDOW_W, WINDOW_H), false)?;
+            let win = ZoomWindow::new(video, title, "panel8e", (WINDOW_W, WINDOW_H), false)?;
             Ok(PanelWindow8e { view: PanelView8e::new(display), win })
         }
 

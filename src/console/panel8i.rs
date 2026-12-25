@@ -482,7 +482,7 @@ mod window {
 
     impl PanelWindow8i {
         pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, display: Pdp8PanelDisplay) -> Result<Self, String> {
-            let mut win = ZoomWindow::new(video, title, (WINDOW_W, WINDOW_H), false)?;
+            let mut win = ZoomWindow::new(video, title, "panel8i", (WINDOW_W, WINDOW_H), false)?;
             // the lamps' glow draws with alpha
             win.canvas().set_blend_mode(BlendMode::BLEND);
             Ok(PanelWindow8i { view: PanelView8i::new(display), win })
