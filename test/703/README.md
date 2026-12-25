@@ -84,8 +84,45 @@ Things worth knowing at the console:
   -- the thirty pages ahead of Appendix A, which are not transcribed. Read them
   rather than guessing; that is where the comma came from.
 
-`test/703/listings/loader.bin` builds too, but it does not stand alone: it is written to
-call a resident X-RAY through the jump table at `44`/`46`. See item 2 below.
+## Loading a program under X-RAY
+
+    make -C test ray703-xray-test
+
+The relocating loader is a program for X-RAY: it calls X-RAY's `DOIO` and
+`STAT` at `44` and `46`, and X-RAY's `IL`, `CL` and `ET` enter it through the
+three jumps at the top of the word page, `7FD`-`7FF`. A session, with the
+tapes going through the teletype's own reader:
+
+    python3 tools/asm703.py prog.asm --object prog.obj
+    python3 tools/reload703.py prog.obj --punch prog.tape
+    ./target/debug/emu -s ray703 -r roms/703/xray.bin --debug /tmp/emu.sock
+
+- `AL` reads the loader's tape, `roms/703/loader.tape`, and **halts** when it
+  is in, for the operator to stop the reader; `run` at the debug port goes on.
+- `IL` clears the storage map and loads modules into 800-FFF; `CL` loads more
+  behind them and fills the references between them.
+- `ET` prints each name and its address, a left arrow behind one not yet
+  defined.
+- `T` and a space runs the program, or prints the undefined names and `MS` and
+  halts; `run` then goes back to X-RAY. A program ends with a jump to 40, and
+  `T` and a space runs it again.
+
+**Type the directive first and start the tape after it**, `tape 1 FILE` at
+the debug port: while a tape is running the teletype sends its frames instead
+of the keyboard's, and X-RAY at its prompt reads them as typing. A file with
+nothing in it stops the reader.
+
+The loader reads ahead. By the time it has a module's END it has asked for
+one more record, which it waits for and drops, so a tape carries a BELL (`87`)
+behind every module for it to take and one more that is the end of file.
+Raytheon's math library tape is punched that way and `--punch` writes the
+same. An END address of zero means none, so a program cannot start at its own
+word 0.
+
+The 1968 loader takes the math library off the museum's tape too, all
+twenty-seven modules, and the 1,505 words and seventy-three names it makes of
+them are the ones `reload703.py` does. That tape is not in this repository, so
+the harness, `../run_ray703_xray_test.py`, links two modules of its own.
 
 ## Raytheon's diagnostics
 
@@ -244,18 +281,10 @@ of disk and mag-tape driver have nothing printed to check them against.
 
 Roughly in the order that unblocks the most.
 
-### 1. Run the loader and X-RAY together
+### 1. Drive X-RAY's other commands
 
-They do not overlap: X-RAY occupies `018`–`3B9` and the loader `545`–`7FF`.
-And the loader's opening equates are X-RAY's system jump table — `DOIO` at
-`44`, `STAT` at `46` — so the loader is *written* to call into a resident
-X-RAY. Loading both into one core image and starting X-RAY is the obvious next
-milestone, and it is the first thing in this project that would exercise two
-transcribed programs against each other.
-
-### 2. Drive X-RAY's other commands
-
-`D` works. The rest of the command set has not been tried, and a wrong word in
+`D`, `AL`, `T`, `IL`, `CL` and `ET` work. `P`, `H `, `BB`, `DA`, `ID` and `IO`
+have not been tried, and a wrong word in
 a routine nothing has executed is still a wrong word. Driving each command is
 the cheapest remaining check on the transcription: a single `D` executes 262
 distinct words against 195 for the boot alone.
@@ -266,7 +295,7 @@ gives every directive's input format. Directives are two characters, all
 arguments are hexadecimal, and every one must be preceded by a line feed and
 followed by a carriage return.
 
-### 3. Emulator gaps
+### 2. Emulator gaps
 
 - **Raytheon's punch and reader test, 390444B, is not run.** It is a program
   for X-RAY's I/O entries -- `JSX` through 42, 44 and 46 with a file table,
@@ -286,7 +315,7 @@ followed by a carriage return.
   (`tape`, `savetape`); `ray703-ptb -r` is the one way onto the high speed
   reader from the command line.
 
-### 4. More listings
+### 3. More listings
 
 Bitsavers has the Symbolic Program Editor (DN 390941E, with a full assembly
 listing in the same format and the same clean print), the I/O Monitor (DN

@@ -54,6 +54,19 @@ framed as an absolute tape's are -- 8A, a count of 94, the record, 8D --
 with whatever is punched between records, a legend or a BELL, to be passed
 over; `--library` takes a tape either way.
 
+The loader reads a record ahead: when it comes to a module's END it has
+already asked for the record after, waits for it and drops it. So a tape has
+a BELL (87) after every module for it to take, and one more at the end that
+it reads as the end of file, which is how the math library's tape is punched.
+`--punch` writes a tape that way from the modules named, to be read by X-RAY's
+IL and CL directives:
+
+    reload703.py main.obj part.obj --punch program.tape
+
+To the 1968 loader an END of zero means the module has no execution address,
+so a program for it cannot start at its own first word. `entry` here is that
+word's address either way.
+
 The records: a zero marker, ninety-two bytes of text and a checksum which is
 the byte sum folded, (sum >> 8) + sum. The marker and the checksum are the
 record's framing and never reach the code stream -- GETCARD leaves the byte
@@ -70,6 +83,7 @@ import sys
 RECORD = 94
 WORD_PAGE = 2048
 BYTE_PAGE = 1024
+BELL = b'\x87'
 
 
 class LoadError(Exception):
@@ -121,6 +135,19 @@ def unframe(frames):
 def name(text):
     """A name as the text has it: eight characters, the eighth bit set."""
     return bytes(c & 0x7f for c in text).decode('ascii', 'replace').rstrip()
+
+
+def punch(modules):
+    """A paper tape of modules, each the records --object writes: the frames
+    `unframe` takes off, a BELL behind each module and one for the end."""
+    tape = bytearray(100)
+    for data in modules:
+        for _ in records(data):
+            pass                # refuses what is not records
+        for i in range(0, len(data), RECORD):
+            tape += b'\x8a' + RECORD.to_bytes(2, 'big') + data[i:i + RECORD] + b'\x8d' + bytes(4)
+        tape += BELL + bytes(20)
+    return bytes(tape + BELL)
 
 
 def relo11(word, base):
@@ -406,7 +433,8 @@ def read_map(path):
 
 def main():
     ap = argparse.ArgumentParser(description='reference loader for 703 relocatable object text')
-    ap.add_argument('object', help='the module, as asm703.py --object writes it')
+    ap.add_argument('object', nargs='+', help='the module, as asm703.py --object writes it; '
+                                              'several only with --punch')
     ap.add_argument('--base', default='0', help='word address to place the module at, or '
                                                 'one for each of its segments, commas between')
     ap.add_argument('--map', help='write the placed module as "addr word" lines')
@@ -419,8 +447,27 @@ def main():
                          'from this word address on and fill the references between them')
     ap.add_argument('--image', help='with --library, write a core image from word 0')
     ap.add_argument('--symbols', help='with --library, write the names as "addr name" lines')
+    ap.add_argument('--punch', metavar='TAPE',
+                    help='write the modules as a paper tape for the 1968 loader')
     args = ap.parse_args()
 
+    if args.punch:
+        modules = []
+        for path in args.object:
+            with open(path, 'rb') as f:
+                modules.append(f.read())
+        try:
+            tape = punch(modules)
+        except LoadError as e:
+            print(f'{args.punch}: {e}', file=sys.stderr)
+            return 1
+        with open(args.punch, 'wb') as f:
+            f.write(tape)
+        print(f'{args.punch}: {len(modules)} modules, {len(tape)} frames')
+        return 0
+    if len(args.object) > 1:
+        ap.error('several modules only with --punch')
+    args.object = args.object[0]
     with open(args.object, 'rb') as f:
         data = f.read()
     if args.library:

@@ -46,6 +46,8 @@ Needs python3 only: this harness drives the emulator over its debug port (`tools
 
 ## 703 disassembler
 
+`make -C test ray703-xray-test` (`test/run_ray703_xray_test.py`) is the 1968 operating session, on the two transcribed listings and nothing else: X-RAY's `AL` reads the relocating loader's tape off the teletype's reader, `IL` and `CL` load two modules `asm703.py` wrote, each referring to the other, `ET` prints the map before and after the second is there, and `T ` first refuses the program (`MS`) and then runs it. It holds the loader in core to its listing, the placed program to `tools/reload703.py`, and the printout to the loader's front matter. The program computes in its own page while X-RAY prints for it, which is the end-to-end check on what interrupt entry does with `EXR`. It runs in CI; `XRAY_CONTROL=checksum`, `=bell`, `=unlinked` and `=answer` are its negative controls.
+
 The 703's disassembler has a harness on the same port, against two references it shares no code with: `make -C test ray703-dis-test` (`test/run_ray703_dis_test.py`) boots each 1968 listing as a core image made from its printed object column and requires every instruction card's word to disassemble to the card's own mnemonic — 1,162 cards between the loader and X-RAY, Raytheon's names rather than ours — and then disassembles all 65,536 words and requires `tools/asm703.py` to assemble each text back to its word, less the fields the core ignores. It also holds the client's symbols to a listing `asm703.py` writes for the demo and to a map in aslink's format. It runs in CI; `DIS_CONTROL=rename` and `=rename-words` are its negative controls.
 
 ## 703: Raytheon's diagnostics

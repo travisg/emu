@@ -15,6 +15,7 @@ the source card. This pulls the three useful things back out of it.
     --asm FILE    the source cards alone, as something asm703.py can assemble
     --obj FILE    the printed object code, as "addr word" lines
     --core FILE   the same, as a flat core image the emulator can run
+    --tape FILE   the same, as the absolute tape X-RAY's AL directive reads
     --check       verify the listing against itself and report
 
 `--check` is the reason the transcript keeps redundant columns. Three separate
@@ -680,8 +681,8 @@ CORE_ENTRY = 0x040
 JMP_TO_ENTRY = 0x1000 | CORE_ENTRY
 
 
-def emit_core(cards, out):
-    """Write a flat big-endian core image straight from the printed object.
+def printed_core(cards):
+    """The words the listing prints, by address.
 
     No assembler is involved: every card that generated a word printed its own
     absolute address next to it, so the listing already *is* a core image.
@@ -702,6 +703,12 @@ def emit_core(cards, out):
             for pos, value in c.bytes:
                 word |= value << (8 if pos == 0 else 0)
             core[c.addr] = word
+    return core
+
+
+def emit_core(cards, out):
+    """Write a flat big-endian core image straight from the printed object."""
+    core = printed_core(cards)
     core.setdefault(0, JMP_TO_ENTRY)
     image = bytearray()
     for word in range(max(core) + 1):
@@ -893,6 +900,7 @@ def main():
     ap.add_argument('--asm', help='write the source cards here')
     ap.add_argument('--obj', help='write "addr word" lines here')
     ap.add_argument('--core', help='write a flat big-endian core image, runnable as -s ray703 -r')
+    ap.add_argument('--tape', help="write a Raytheon absolute tape, for X-RAY's AL directive")
     ap.add_argument('--check', action='store_true', help='report on consistency')
     ap.add_argument('--verify', action='store_true',
                     help='assemble the extracted source and diff it against the '
@@ -922,11 +930,17 @@ def main():
         with open(args.core, 'wb') as f:
             n = emit_core(cards, f)
         print(f'{args.core}: {n} words')
+    if args.tape:
+        core = printed_core(cards)
+        tape = asm703.absolute_tape(core, min(core))
+        with open(args.tape, 'wb') as f:
+            f.write(tape)
+        print(f'{args.tape}: {len(tape)} frames')
     if args.fix_references:
         fix_references(cards)
         return 0
 
-    if args.check or not (args.asm or args.obj or args.core or args.verify):
+    if args.check or not (args.asm or args.obj or args.core or args.tape or args.verify):
         check(cards, problems)
     if args.verify:
         return 1 if verify(cards, read_xref(paths)) else 0

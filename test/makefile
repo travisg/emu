@@ -129,7 +129,7 @@ MKDISC703    := ../tools/mkdisc703.py
 RAY703_ROMS  := ../roms/703
 RAY703_DISKS := ../disks
 
-.PHONY: ray703 ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-test ray703-basic-test ray703-disc-test ray703-boot-test ray703-dis-test ray703-asm-test ray703-diag-test ray703-math-test ray703-fortran-test ray703-sym-test ray703-disasm ray703-disasm-test ray703-listings ray703-verify ray703-boot-disc ray703-blank-disc
+.PHONY: ray703 ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-test ray703-basic-test ray703-disc-test ray703-boot-test ray703-dis-test ray703-asm-test ray703-diag-test ray703-math-test ray703-fortran-test ray703-sym-test ray703-disasm ray703-disasm-test ray703-listings ray703-verify ray703-xray-test ray703-boot-disc ray703-blank-disc
 
 ray703: ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-listings
 
@@ -183,11 +183,11 @@ $(RAY703_ROMS)/tape.tape: 703/tape.asm $(ASM703)
 # printed its own absolute address beside it, so a listing already *is* a core
 # image and no assembler is on the path: xraylist.py --core writes one out.
 # The loader does not stand alone (it calls a resident X-RAY), so its image
-# stays beside its listing.
+# stays beside its listing, and its tape goes with X-RAY, whose AL reads it.
 XRAYLIST    := python3 ../tools/xraylist.py
 LISTINGS    := 703/listings
 
-ray703-listings: $(RAY703_ROMS)/xray.bin $(LISTINGS)/loader.bin
+ray703-listings: $(RAY703_ROMS)/xray.bin $(LISTINGS)/loader.bin $(RAY703_ROMS)/loader.tape
 
 $(RAY703_ROMS)/xray.bin: $(LISTINGS)/390779_XRAY_listing.txt ../tools/xraylist.py
 	@mkdir -p $(RAY703_ROMS)
@@ -195,6 +195,10 @@ $(RAY703_ROMS)/xray.bin: $(LISTINGS)/390779_XRAY_listing.txt ../tools/xraylist.p
 
 $(LISTINGS)/loader.bin: $(LISTINGS)/390682C_RelocatingLoader_listing.txt ../tools/xraylist.py
 	$(XRAYLIST) $< --core $@
+
+$(RAY703_ROMS)/loader.tape: $(LISTINGS)/390682C_RelocatingLoader_listing.txt ../tools/xraylist.py ../tools/asm703.py
+	@mkdir -p $(RAY703_ROMS)
+	$(XRAYLIST) $< --tape $@
 
 # Re-assemble a transcript and diff it against the object code the 1968
 # assembler printed, word for word. This is the check the listing cannot do for
@@ -230,6 +234,11 @@ ray703-blank-disc:
 
 ray703-test: ray703-demo
 	./run_ray703_demo_test.py
+
+# Needs only python3: X-RAY and the relocating loader, from the listings,
+# loading, linking and running a program off the teletype's tape reader.
+ray703-xray-test: ray703-listings
+	./run_ray703_xray_test.py
 
 ray703-basic-test: ray703-basic
 	./run_ray703_basic_test.sh

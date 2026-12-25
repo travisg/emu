@@ -95,6 +95,11 @@ jobs:
     - name: Verify the transcribed listings
       run: make -C test ray703-verify
 
+    # The same two listings run: X-RAY loads the relocating loader off tape,
+    # which loads, links and starts a program. Needs only python3.
+    - name: 703 X-RAY and loader test
+      run: make -C test ray703-xray-test
+
     # The disassemblers: the 703's against the 1968 listings' mnemonics and
     # a round trip of every word through asm703.py, over the debug port.
     - name: 703 disassembler test
