@@ -57,6 +57,8 @@ pub mod vt100_view;
 pub mod vt100_window;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod windows;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod zoom;
 
 pub use paper::Paper;
 

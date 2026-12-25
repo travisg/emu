@@ -11,6 +11,12 @@ Options and behavior common to every machine. Each machine has a file of its own
 
 - The console puts the terminal in raw mode and passes Ctrl-C through to the guest. **Ctrl-D exits cleanly** (or close the SDL window for kaypro).
 
+## Window size
+
+**Cmd with `+` and `-` on macOS, left Alt with them elsewhere, zooms the window with the focus**, from 50% to 200% in steps, and with `0` puts it back to its own size (`src/console/zoom.rs`). Every window has it: the panels, the teletypes, the paper tapes, the VT100 and the Kaypro's screen. The guest never sees the keys. A window always opens at 100%.
+
+The picture is drawn whole at its own size and scaled, on the display's own pixels, so on a Retina display a panel at 50% loses no detail. The VT100's window can be dragged to a size as well.
+
 ## The launcher
 
 **`--launch` (`-L`) is a menu** (`src/launcher/`): three columns, each with its own cursor: the machines; for the one selected, every file found for each of its modes, and each config file in `configs/` that names it; and its options — its window tokens, its spare serial ports (each off, `pty` or `tcp:0`, and `window` on a line whose option says it takes one; a port is offered once the one before it is plugged in, since `--serial` fills them in turn), `--fast-io` and `--no-throttle`. Left/right and Tab go between the columns.

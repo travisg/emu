@@ -274,6 +274,52 @@ mod tests {
         assert_eq!(differ(&w.pixels(), &fb_px), 0, "paper");
         let inked = fb_px.chunks(3).filter(|p| *p != [PAPER_BG.r, PAPER_BG.g, PAPER_BG.b]).count();
         assert!(inked > 300, "only {inked} pixels of ink: the page did not print");
+
+        a_zoomed_window_is_the_whole_picture(&sdl, &video);
+    }
+
+    /// Zoomed, a window is the whole picture at the new size, and a click
+    /// is still in the picture's coordinates. Called from the test above.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_zoomed_window_is_the_whole_picture(sdl: &sdl2::Sdl, video: &sdl2::VideoSubsystem) {
+        use crate::console::zoom::{Zoom, ZoomWindow};
+        use sdl2::event::Event;
+        use sdl2::mouse::MouseButton;
+        let (red, blue) = (Color::RGB(200, 0, 0), Color::RGB(0, 0, 200));
+        let mut win = ZoomWindow::new(video, "zoom", (400, 200), false).unwrap();
+        for _ in 0..5 {
+            win.zoom(Zoom::Out);
+        }
+        assert_eq!(win.canvas().window().size(), (200, 100));
+        let mut pump = sdl.event_pump().unwrap();
+        pump.poll_iter().for_each(drop);
+        // the left half red and the right blue
+        win.draw(|c| {
+            Surface::clear(c, red);
+            Surface::fill_rect(c, 200, 0, 200, 200, blue);
+        });
+        let id = win.id();
+        // read as shown, not as the picture's coordinates would have it
+        win.canvas().set_logical_size(0, 0).unwrap();
+        let px = win.canvas().read_pixels(None, sdl2::pixels::PixelFormatEnum::RGB24).unwrap();
+        win.canvas().set_logical_size(400, 200).unwrap();
+        assert_eq!(px.len(), 200 * 100 * 3);
+        let at = |x: usize, y: usize| px[(y * 200 + x) * 3..][..3].to_vec();
+        assert_eq!((at(0, 0), at(98, 99)), (vec![200, 0, 0], vec![200, 0, 0]));
+        assert_eq!((at(101, 0), at(199, 99)), (vec![0, 0, 200], vec![0, 0, 200]));
+
+        let (mouse_btn, timestamp) = (MouseButton::Left, 0);
+        sdl.event()
+            .unwrap()
+            .push_event(Event::MouseButtonDown { timestamp, window_id: id, which: 0, mouse_btn, clicks: 1, x: 150, y: 40 })
+            .unwrap();
+        let click = pump.poll_iter().find_map(|e| match e {
+            Event::MouseButtonDown { x, y, .. } => Some((x, y)),
+            _ => None,
+        });
+        assert_eq!(click, Some((300, 80)));
+        win.zoom(Zoom::Reset);
+        assert_eq!(win.canvas().window().size(), (400, 200));
     }
 
     fn tx_keys() -> std::sync::mpsc::Sender<u8> {

@@ -600,15 +600,13 @@ impl PanelView {
 #[cfg(not(target_arch = "wasm32"))]
 mod window {
     use super::{PanelDisplay, PanelView, WINDOW_H, WINDOW_W};
+    use crate::console::zoom::ZoomWindow;
     use sdl2::keyboard::Keycode;
     use sdl2::mouse::MouseButton;
-    use sdl2::render::Canvas;
-    use sdl2::video::Window;
 
     pub(crate) struct PanelWindow {
-        id: u32,
         view: PanelView,
-        canvas: Canvas<Window>,
+        win: ZoomWindow,
     }
 
     impl PanelWindow {
@@ -617,25 +615,23 @@ mod window {
             title: &str,
             display: PanelDisplay,
         ) -> Result<Self, String> {
-            let window = video
-                .window(title, WINDOW_W, WINDOW_H)
-                .position_centered()
-                .build()
-                .map_err(|e| e.to_string())?;
-            let mut canvas = window.into_canvas().accelerated().build().map_err(|e| e.to_string())?;
+            let mut win = ZoomWindow::new(video, title, (WINDOW_W, WINDOW_H), false)?;
             // the lamp glow halos draw with alpha
-            canvas.set_blend_mode(sdl2::render::BlendMode::BLEND);
-            Ok(PanelWindow { id: canvas.window().id(), view: PanelView::new(display), canvas })
+            win.canvas().set_blend_mode(sdl2::render::BlendMode::BLEND);
+            Ok(PanelWindow { view: PanelView::new(display), win })
         }
 
         /// The SDL window id the frontend routes events by.
         pub(crate) fn window_id(&self) -> u32 {
-            self.id
+            self.win.id()
+        }
+
+        pub(crate) fn win(&mut self) -> &mut ZoomWindow {
+            &mut self.win
         }
 
         pub(crate) fn render(&mut self) {
-            self.view.render(&mut self.canvas);
-            self.canvas.present();
+            self.win.draw(|c| self.view.render(c));
         }
 
         pub(crate) fn click(&mut self, x: i32, y: i32, button: MouseButton) {

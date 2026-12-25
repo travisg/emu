@@ -31,18 +31,16 @@ use super::sdl::control_code;
 use super::surface::Framebuffer;
 use super::vt100::Screen;
 use super::vt100_view::ScreenView;
+use super::zoom::ZoomWindow;
 use sdl2::keyboard::{Keycode, Mod};
 use sdl2::pixels::PixelFormatEnum;
-use sdl2::render::Canvas;
-use sdl2::video::Window;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 pub(crate) struct Vt100Window {
-    id: u32,
     tx: Sender<u8>,
     view: ScreenView,
-    canvas: Canvas<Window>,
+    win: ZoomWindow,
     fb: Framebuffer,
     start: Instant,
     caps_lock: bool,
@@ -56,19 +54,11 @@ impl Vt100Window {
         keys: Sender<u8>,
         caps_lock: bool,
     ) -> Result<Self, String> {
-        let window = video
-            .window(&format!("{title} VT100"), ScreenView::WIDTH, ScreenView::HEIGHT)
-            .position_centered()
-            .resizable()
-            .build()
-            .map_err(|e| e.to_string())?;
-        let mut canvas = window.into_canvas().accelerated().build().map_err(|e| e.to_string())?;
-        canvas.set_logical_size(ScreenView::WIDTH, ScreenView::HEIGHT).map_err(|e| e.to_string())?;
+        let win = ZoomWindow::new(video, &format!("{title} VT100"), (ScreenView::WIDTH, ScreenView::HEIGHT), true)?;
         Ok(Vt100Window {
-            id: canvas.window().id(),
             tx: keys,
             view: ScreenView::new(screen),
-            canvas,
+            win,
             fb: Framebuffer::new(ScreenView::WIDTH, ScreenView::HEIGHT),
             start: Instant::now(),
             caps_lock,
@@ -76,7 +66,11 @@ impl Vt100Window {
     }
 
     pub(crate) fn window_id(&self) -> u32 {
-        self.id
+        self.win.id()
+    }
+
+    pub(crate) fn win(&mut self) -> &mut ZoomWindow {
+        &mut self.win
     }
 
     /// The window was uncovered or resized: draw it again.
@@ -97,15 +91,15 @@ impl Vt100Window {
         self.view.tick(self.start.elapsed().as_millis() as u64);
         if self.view.take_redraw() {
             self.view.render(&mut self.fb);
-            let creator = self.canvas.texture_creator();
+            let creator = self.win.canvas().texture_creator();
             let Ok(mut tex) = creator.create_texture_static(PixelFormatEnum::RGBA32, ScreenView::WIDTH, ScreenView::HEIGHT)
             else {
                 return;
             };
             let _ = tex.update(None, &self.fb.pixels, ScreenView::WIDTH as usize * 4);
-            self.canvas.clear();
-            let _ = self.canvas.copy(&tex, None, None);
-            self.canvas.present();
+            self.win.draw(|c| {
+                let _ = c.copy(&tex, None, None);
+            });
         }
     }
 

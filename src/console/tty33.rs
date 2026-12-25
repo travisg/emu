@@ -28,23 +28,23 @@
 use super::paper_view::{PaperView, INK, PAPER_BG};
 use super::sdl::control_code;
 use super::tty33_font as font;
+use super::zoom::ZoomWindow;
 use super::TtyDisplay;
 use sdl2::keyboard::{Keycode, Mod};
 use sdl2::pixels::PixelFormatEnum;
 use sdl2::rect::Rect;
-use sdl2::render::{BlendMode, Canvas, Texture, TextureCreator};
-use sdl2::video::{Window, WindowContext, WindowPos};
+use sdl2::render::{BlendMode, Texture, TextureCreator};
+use sdl2::video::{WindowContext, WindowPos};
 use std::sync::mpsc::Sender;
 
 /// Glyphs per row in the texture atlas grid (64 glyphs, 8x8).
 const ATLAS_PER_ROW: usize = 8;
 
 pub(crate) struct TtyWindow {
-    id: u32,
     /// Keystrokes to the machine -- the same channel the terminal feeds.
     tx: Sender<u8>,
     view: PaperView,
-    canvas: Canvas<Window>,
+    win: ZoomWindow,
 }
 
 impl TtyWindow {
@@ -60,29 +60,32 @@ impl TtyWindow {
             None => (format!("{title} Teletype"), 0, console_keys),
             Some((n, keys)) => (format!("{title} Teletype {n}"), n, keys),
         };
-        let mut window =
-            video.window(&name, PaperView::WIDTH, PaperView::HEIGHT).position_centered().build().map_err(|e| e.to_string())?;
+        let mut win = ZoomWindow::new(video, &name, (PaperView::WIDTH, PaperView::HEIGHT), false)?;
         // each terminal's paper down and across from the last, so none
         // lands squarely on another
         if n > 0 {
+            let window = win.canvas().window_mut();
             let (x, y) = window.position();
             let step = 32 * n as i32;
             window.set_position(WindowPos::Positioned(x + step), WindowPos::Positioned(y + step));
         }
-        let canvas = window.into_canvas().accelerated().build().map_err(|e| e.to_string())?;
-        Ok(TtyWindow { id: canvas.window().id(), tx, view: PaperView::new(display.paper), canvas })
+        Ok(TtyWindow { tx, view: PaperView::new(display.paper), win })
     }
 
     /// The SDL window id the frontend routes events by.
     pub(crate) fn window_id(&self) -> u32 {
-        self.id
+        self.win.id()
+    }
+
+    pub(crate) fn win(&mut self) -> &mut ZoomWindow {
+        &mut self.win
     }
 
     /// The texture creator the font texture must be built against; owned by
     /// the caller because a `Texture` borrows its creator, so neither can
     /// live in this struct (the same shape as `SdlFrontend`'s atlas).
-    pub(crate) fn texture_creator(&self) -> TextureCreator<WindowContext> {
-        self.canvas.texture_creator()
+    pub(crate) fn texture_creator(&mut self) -> TextureCreator<WindowContext> {
+        self.win.canvas().texture_creator()
     }
 
     /// The typewheel atlas as a texture: white glyphs with the rasterizer's
@@ -119,6 +122,11 @@ impl TtyWindow {
         Ok(tex)
     }
 
+    /// The window was uncovered or rescaled: draw it again.
+    pub(crate) fn invalidate(&mut self) {
+        self.view.invalidate();
+    }
+
     /// Redraw when the page or the view of it changed.
     pub(crate) fn render_if_needed(&mut self, font_tex: &Texture) {
         if self.view.take_redraw() {
@@ -127,19 +135,19 @@ impl TtyWindow {
     }
 
     fn render(&mut self, font_tex: &Texture) {
-        self.canvas.set_draw_color(PAPER_BG);
-        self.canvas.clear();
-        let canvas = &mut self.canvas;
-        self.view.glyphs(|g, x, y| {
-            let src = Rect::new(
-                ((g % ATLAS_PER_ROW) * font::GLYPH_W) as i32,
-                ((g / ATLAS_PER_ROW) * font::GLYPH_H) as i32,
-                font::GLYPH_W as u32,
-                font::GLYPH_H as u32,
-            );
-            let _ = canvas.copy(font_tex, src, Rect::new(x, y, font::GLYPH_W as u32, font::GLYPH_H as u32));
+        self.win.draw(|canvas| {
+            canvas.set_draw_color(PAPER_BG);
+            canvas.clear();
+            self.view.glyphs(|g, x, y| {
+                let src = Rect::new(
+                    ((g % ATLAS_PER_ROW) * font::GLYPH_W) as i32,
+                    ((g / ATLAS_PER_ROW) * font::GLYPH_H) as i32,
+                    font::GLYPH_W as u32,
+                    font::GLYPH_H as u32,
+                );
+                let _ = canvas.copy(font_tex, src, Rect::new(x, y, font::GLYPH_W as u32, font::GLYPH_H as u32));
+            });
         });
-        self.canvas.present();
     }
 
     /// Roll the platen: wheel up (positive y) is back into the scrollback.
@@ -151,8 +159,8 @@ impl TtyWindow {
     /// The window's pixels, RGB, for the test that holds them to a
     /// framebuffer's.
     #[cfg(test)]
-    pub(crate) fn pixels(&self) -> Vec<u8> {
-        self.canvas.read_pixels(None, PixelFormatEnum::RGB24).unwrap()
+    pub(crate) fn pixels(&mut self) -> Vec<u8> {
+        self.win.canvas().read_pixels(None, PixelFormatEnum::RGB24).unwrap()
     }
 
     /// SDL text input: the printable characters, upcased -- the Model 33

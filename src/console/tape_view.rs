@@ -253,16 +253,15 @@ impl TapeView {
 mod window {
     use super::{TapeDevice, TapeView};
     use crate::console::sdl::{choose_file, choose_new_file};
+    use crate::console::zoom::ZoomWindow;
     use crate::console::{TapeCommand, TapeControl, TapeDisplay};
-    use sdl2::render::Canvas;
-    use sdl2::video::{Window, WindowPos};
+    use sdl2::video::WindowPos;
     use std::path::PathBuf;
     use std::sync::mpsc::{self, Receiver, TryRecvError};
 
     pub(crate) struct TapeWindow {
-        id: u32,
         view: TapeView,
-        canvas: Canvas<Window>,
+        win: ZoomWindow,
         control: TapeControl,
         /// A chooser up for a device, and where its answer arrives. One at
         /// a time: clicks are ignored while it is up.
@@ -271,21 +270,17 @@ mod window {
 
     impl TapeWindow {
         pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, display: TapeDisplay) -> Result<Self, String> {
-            let mut window = video
-                .window(&format!("{title} Paper Tape"), TapeView::WIDTH, TapeView::HEIGHT)
-                .position_centered()
-                .build()
-                .map_err(|e| e.to_string())?;
+            let mut win =
+                ZoomWindow::new(video, &format!("{title} Paper Tape"), (TapeView::WIDTH, TapeView::HEIGHT), false)?;
+            let window = win.canvas().window_mut();
             // left of the panel and the paper, which are centered
             let (x, y) = window.position();
             window.set_position(WindowPos::Positioned((x - 440).max(0)), WindowPos::Positioned(y));
-            let mut canvas = window.into_canvas().accelerated().build().map_err(|e| e.to_string())?;
             // the head line draws with alpha
-            canvas.set_blend_mode(sdl2::render::BlendMode::BLEND);
+            win.canvas().set_blend_mode(sdl2::render::BlendMode::BLEND);
             Ok(TapeWindow {
-                id: canvas.window().id(),
                 view: TapeView::new(display.deck),
-                canvas,
+                win,
                 control: display.control,
                 chooser: None,
             })
@@ -293,7 +288,11 @@ mod window {
 
         /// The SDL window id the frontend routes events by.
         pub(crate) fn window_id(&self) -> u32 {
-            self.id
+            self.win.id()
+        }
+
+        pub(crate) fn win(&mut self) -> &mut ZoomWindow {
+            &mut self.win
         }
 
         pub(crate) fn invalidate(&mut self) {
@@ -305,8 +304,7 @@ mod window {
         pub(crate) fn frame(&mut self) {
             self.poll_chooser();
             if self.view.needs_redraw() {
-                self.view.render(&mut self.canvas);
-                self.canvas.present();
+                self.win.draw(|c| self.view.render(c));
             }
         }
 

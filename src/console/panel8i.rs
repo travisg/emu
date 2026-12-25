@@ -471,32 +471,33 @@ impl PanelView8i {
 #[cfg(not(target_arch = "wasm32"))]
 mod window {
     use super::{PanelView8i, Pdp8PanelDisplay, WINDOW_H, WINDOW_W};
+    use crate::console::zoom::ZoomWindow;
     use sdl2::mouse::MouseButton;
-    use sdl2::render::{BlendMode, Canvas};
-    use sdl2::video::Window;
+    use sdl2::render::BlendMode;
 
     pub(crate) struct PanelWindow8i {
-        id: u32,
         view: PanelView8i,
-        canvas: Canvas<Window>,
+        win: ZoomWindow,
     }
 
     impl PanelWindow8i {
         pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, display: Pdp8PanelDisplay) -> Result<Self, String> {
-            let window = video.window(title, WINDOW_W, WINDOW_H).position_centered().build().map_err(|e| e.to_string())?;
-            let mut canvas = window.into_canvas().build().map_err(|e| e.to_string())?;
+            let mut win = ZoomWindow::new(video, title, (WINDOW_W, WINDOW_H), false)?;
             // the lamps' glow draws with alpha
-            canvas.set_blend_mode(BlendMode::BLEND);
-            Ok(PanelWindow8i { id: canvas.window().id(), view: PanelView8i::new(display), canvas })
+            win.canvas().set_blend_mode(BlendMode::BLEND);
+            Ok(PanelWindow8i { view: PanelView8i::new(display), win })
         }
 
         pub(crate) fn window_id(&self) -> u32 {
-            self.id
+            self.win.id()
+        }
+
+        pub(crate) fn win(&mut self) -> &mut ZoomWindow {
+            &mut self.win
         }
 
         pub(crate) fn render(&mut self) {
-            self.view.render(&mut self.canvas);
-            self.canvas.present();
+            self.win.draw(|c| self.view.render(c));
         }
 
         pub(crate) fn click(&mut self, x: i32, y: i32, button: MouseButton) {

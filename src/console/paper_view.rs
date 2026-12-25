@@ -59,6 +59,12 @@ impl PaperView {
         std::mem::take(&mut self.needs_redraw)
     }
 
+    /// Draw again though nothing changed: the window was uncovered or
+    /// rescaled.
+    pub fn invalidate(&mut self) {
+        self.needs_redraw = true;
+    }
+
     /// Where `dy` notches would leave the platen: up (positive) is back
     /// into the scrollback, three lines a notch, pinned at either end.
     fn rolled(&self, dy: i32) -> usize {

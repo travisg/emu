@@ -42,6 +42,7 @@
 //! already-ticking loop, so the C++ `SDL_PushEvent(SDL_QUIT)` wake-up hack in
 //! `ConsoleSDL::Stop` has no equivalent here.
 
+use super::zoom::{Filtered, ZoomKeys, ZoomWindow};
 use super::{Bell, ConsoleFrontend, DiskImage, Display, DriveBayDisplay, DriveBaySnapshot, VideoBuffer, DRIVE_BAYS};
 use crate::dev::wd1793::drive_letter;
 use sdl2::audio::{AudioQueue, AudioSpecDesired};
@@ -407,7 +408,7 @@ pub struct SdlFrontend {
     sdl: sdl2::Sdl,
     /// Kept alive for the text-input state.
     video_subsystem: sdl2::VideoSubsystem,
-    canvas: Canvas<Window>,
+    win: ZoomWindow,
     /// Last frame's LED counters, to diff against.
     prev_bay: DriveBaySnapshot,
     /// A file chooser up for a drive, and where its answer arrives. One
@@ -429,12 +430,7 @@ impl SdlFrontend {
         };
         let sdl = sdl2::init()?;
         let video_subsystem = sdl.video()?;
-        let window = video_subsystem
-            .window(title, WINDOW_W, WINDOW_H)
-            .position_centered()
-            .build()
-            .map_err(|e| e.to_string())?;
-        let canvas = window.into_canvas().accelerated().build().map_err(|e| e.to_string())?;
+        let win = ZoomWindow::new(&video_subsystem, title, (WINDOW_W, WINDOW_H), false)?;
         video_subsystem.text_input().start();
         let beeper = Beeper::open(&sdl)
             .map_err(|e| eprintln!("SdlFrontend: no audio ({e}); the keyboard's bell is silent"))
@@ -447,7 +443,7 @@ impl SdlFrontend {
             drives,
             sdl,
             video_subsystem,
-            canvas,
+            win,
             prev_bay: DriveBaySnapshot::default(),
             chooser: None,
             heard: bell.rings(),
@@ -496,43 +492,43 @@ impl SdlFrontend {
         // snapshot the frame under the lock, then draw without holding it
         let frame: Vec<u8> = self.video.with_ram(|ram| ram.to_vec());
 
-        self.canvas.set_draw_color(CABINET);
-        self.canvas.clear();
-        self.canvas.set_draw_color(BLACK);
-        let _ = self.canvas.fill_rect(Rect::new(SCREEN_X, 0, SCREEN_W, SCREEN_H));
-        for y in 0..ROWS {
-            for x in 0..COLUMNS {
-                let c = frame.get(y * ROW_STRIDE + x).copied().unwrap_or(0);
-                self.draw_char(font, x as i32, y as i32, c);
-            }
-        }
-
         let now = self.drives.state.snapshot();
-        for drive in 0..DRIVE_BAYS {
-            let duty = led_duty(&now, &self.prev_bay, drive);
-            let mounted = self.drives.state.mounted(drive);
-            self.draw_drive(font, drive, mounted.as_deref(), duty);
-        }
+        self.win.draw(|canvas| {
+            canvas.set_draw_color(CABINET);
+            canvas.clear();
+            canvas.set_draw_color(BLACK);
+            let _ = canvas.fill_rect(Rect::new(SCREEN_X, 0, SCREEN_W, SCREEN_H));
+            for y in 0..ROWS {
+                for x in 0..COLUMNS {
+                    let c = frame.get(y * ROW_STRIDE + x).copied().unwrap_or(0);
+                    Self::draw_char(canvas, font, x as i32, y as i32, c);
+                }
+            }
+            for drive in 0..DRIVE_BAYS {
+                let duty = led_duty(&now, &self.prev_bay, drive);
+                let mounted = self.drives.state.mounted(drive);
+                Self::draw_drive(canvas, font, drive, mounted.as_deref(), duty);
+            }
+        });
         self.prev_bay = now;
-        self.canvas.present();
     }
 
     /// One drive: bezel, slot (with a jacket edge showing if a disk is
     /// in), the door lever, the LED, the letter, and the name below.
-    fn draw_drive(&mut self, font: &mut Texture, drive: usize, mounted: Option<&Path>, duty: f32) {
+    fn draw_drive(canvas: &mut Canvas<Window>, font: &mut Texture, drive: usize, mounted: Option<&Path>, duty: f32) {
         let face = face_rect(drive);
         let (x, y) = (face.x(), face.y());
-        self.canvas.set_draw_color(BEZEL_RIM);
-        let _ = self.canvas.fill_rect(face);
-        self.canvas.set_draw_color(BEZEL);
-        let _ = self.canvas.fill_rect(Rect::new(x + 2, y + 2, FACE_W - 4, FACE_H - 4));
+        canvas.set_draw_color(BEZEL_RIM);
+        let _ = canvas.fill_rect(face);
+        canvas.set_draw_color(BEZEL);
+        let _ = canvas.fill_rect(Rect::new(x + 2, y + 2, FACE_W - 4, FACE_H - 4));
 
         let slot = Rect::new(x + SLOT_INSET, y + SLOT_Y, FACE_W - 2 * SLOT_INSET as u32, SLOT_H);
-        self.canvas.set_draw_color(SLOT);
-        let _ = self.canvas.fill_rect(slot);
+        canvas.set_draw_color(SLOT);
+        let _ = canvas.fill_rect(slot);
         if mounted.is_some() {
-            self.canvas.set_draw_color(JACKET);
-            let _ = self.canvas.fill_rect(Rect::new(slot.x() + 2, slot.y() + 1, slot.width() - 4, SLOT_H - 2));
+            canvas.set_draw_color(JACKET);
+            let _ = canvas.fill_rect(Rect::new(slot.x() + 2, slot.y() + 1, slot.width() - 4, SLOT_H - 2));
         }
 
         let cx = x + FACE_W as i32 / 2;
@@ -543,14 +539,14 @@ impl SdlFrontend {
         } else {
             Rect::new(cx - LEVER_LEN as i32 / 2, cy - LEVER_W as i32 / 2, LEVER_LEN, LEVER_W)
         };
-        self.canvas.set_draw_color(LEVER);
-        let _ = self.canvas.fill_rect(lever);
+        canvas.set_draw_color(LEVER);
+        let _ = canvas.fill_rect(lever);
 
-        self.canvas.set_draw_color(mix(LED_OFF, LED_ON, duty));
-        let _ = self.canvas.fill_rect(Rect::new(x + LED_X, y + LED_Y, LED_W, LED_H));
+        canvas.set_draw_color(mix(LED_OFF, LED_ON, duty));
+        let _ = canvas.fill_rect(Rect::new(x + LED_X, y + LED_Y, LED_W, LED_H));
 
         let letter = drive_letter(drive) as u8;
-        self.draw_glyph_at(font, x + FACE_W as i32 - 24, y + FACE_H as i32 - 22, letter, LABEL);
+        Self::draw_glyph_at(canvas, font, x + FACE_W as i32 - 24, y + FACE_H as i32 - 22, letter, LABEL);
 
         let label = label_for(mounted);
         let color = if mounted.is_some() { LABEL } else { LABEL_DIM };
@@ -558,13 +554,13 @@ impl SdlFrontend {
         let mut lx = cx - w / 2;
         let ly = label_y(drive);
         for &c in label.as_bytes() {
-            self.draw_glyph_at(font, lx, ly, c, color);
+            Self::draw_glyph_at(canvas, font, lx, ly, c, color);
             lx += CELL_W as i32;
         }
     }
 
     /// A screen cell at column `x`, row `y`.
-    fn draw_char(&mut self, font: &mut Texture, x: i32, y: i32, c: u8) {
+    fn draw_char(canvas: &mut Canvas<Window>, font: &mut Texture, x: i32, y: i32, c: u8) {
         // blank cells: nothing to draw over the cleared background
         if c == 0x20 || c == 0x00 || c == 0xff {
             return;
@@ -573,20 +569,20 @@ impl SdlFrontend {
         let (px, py) = (SCREEN_X + x * CELL_W as i32, y * CELL_H as i32);
         let inverse = c & 0x80 != 0;
         if inverse {
-            self.canvas.set_draw_color(PHOSPHOR);
-            let _ = self.canvas.fill_rect(Rect::new(px, py, CELL_W, CELL_H));
+            canvas.set_draw_color(PHOSPHOR);
+            let _ = canvas.fill_rect(Rect::new(px, py, CELL_W, CELL_H));
         }
         let color = if inverse { BLACK } else { PHOSPHOR };
-        self.draw_glyph_at(font, px, py, c, color);
+        Self::draw_glyph_at(canvas, font, px, py, c, color);
     }
 
     /// A glyph from the machine's own character generator at a pixel
     /// position, for the screen and the bay's labels.
-    fn draw_glyph_at(&mut self, font: &mut Texture, px: i32, py: i32, c: u8, color: Color) {
-        self.draw_glyph(font, Rect::new(px, py, CELL_W, TEXT_H), c & 0x7f, color);
+    fn draw_glyph_at(canvas: &mut Canvas<Window>, font: &mut Texture, px: i32, py: i32, c: u8, color: Color) {
+        Self::draw_glyph(canvas, font, Rect::new(px, py, CELL_W, TEXT_H), c & 0x7f, color);
     }
 
-    fn draw_glyph(&mut self, font: &mut Texture, dst: Rect, idx: u8, color: Color) {
+    fn draw_glyph(canvas: &mut Canvas<Window>, font: &mut Texture, dst: Rect, idx: u8, color: Color) {
         let idx = idx as i32;
         let src = Rect::new(
             (idx % ATLAS_GLYPHS_PER_ROW as i32) * GLYPH_W as i32,
@@ -595,7 +591,7 @@ impl SdlFrontend {
             GLYPH_H,
         );
         font.set_color_mod(color.r, color.g, color.b);
-        let _ = self.canvas.copy(font, src, dst);
+        let _ = canvas.copy(font, src, dst);
     }
 
     /// A click on a drive: the disk comes out, and the chooser goes up for
@@ -651,7 +647,7 @@ impl SdlFrontend {
 
 impl ConsoleFrontend for SdlFrontend {
     fn run(&mut self, shutdown: Arc<AtomicBool>) {
-        let creator = self.canvas.texture_creator();
+        let creator = self.win.canvas().texture_creator();
         let mut font = match self.build_font_atlas(&creator) {
             Ok(f) => f,
             Err(e) => {
@@ -674,6 +670,7 @@ impl ConsoleFrontend for SdlFrontend {
         // guest first touches video ram
         self.render(&mut font);
 
+        let mut zoom_keys = ZoomKeys::default();
         println!("SdlFrontend: entering event loop");
         loop {
             if shutdown.load(Ordering::SeqCst) {
@@ -682,6 +679,14 @@ impl ConsoleFrontend for SdlFrontend {
             }
 
             for event in pump.poll_iter() {
+                match zoom_keys.filter(&event) {
+                    Filtered::Pass => {}
+                    Filtered::Drop => continue,
+                    Filtered::Zoom(_, zoom) => {
+                        self.win.zoom(zoom);
+                        continue;
+                    }
+                }
                 match event {
                     Event::Quit { .. } => {
                         println!("SdlFrontend: quit event received");

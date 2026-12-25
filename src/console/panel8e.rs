@@ -299,30 +299,30 @@ impl PanelView8e {
 #[cfg(not(target_arch = "wasm32"))]
 mod window {
     use super::{Pdp8PanelDisplay, PanelView8e, WINDOW_H, WINDOW_W};
+    use crate::console::zoom::ZoomWindow;
     use sdl2::mouse::MouseButton;
-    use sdl2::render::Canvas;
-    use sdl2::video::Window;
 
     pub(crate) struct PanelWindow8e {
-        id: u32,
         view: PanelView8e,
-        canvas: Canvas<Window>,
+        win: ZoomWindow,
     }
 
     impl PanelWindow8e {
         pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, display: Pdp8PanelDisplay) -> Result<Self, String> {
-            let window = video.window(title, WINDOW_W, WINDOW_H).position_centered().build().map_err(|e| e.to_string())?;
-            let canvas = window.into_canvas().build().map_err(|e| e.to_string())?;
-            Ok(PanelWindow8e { id: canvas.window().id(), view: PanelView8e::new(display), canvas })
+            let win = ZoomWindow::new(video, title, (WINDOW_W, WINDOW_H), false)?;
+            Ok(PanelWindow8e { view: PanelView8e::new(display), win })
         }
 
         pub(crate) fn window_id(&self) -> u32 {
-            self.id
+            self.win.id()
+        }
+
+        pub(crate) fn win(&mut self) -> &mut ZoomWindow {
+            &mut self.win
         }
 
         pub(crate) fn render(&mut self) {
-            self.view.render(&mut self.canvas);
-            self.canvas.present();
+            self.win.draw(|c| self.view.render(c));
         }
 
         pub(crate) fn click(&mut self, x: i32, y: i32, button: MouseButton) {

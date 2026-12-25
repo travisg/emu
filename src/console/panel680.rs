@@ -263,30 +263,30 @@ impl PanelView680 {
 #[cfg(not(target_arch = "wasm32"))]
 mod window {
     use super::{AltairPanelDisplay, PanelView680, WINDOW_H, WINDOW_W};
+    use crate::console::zoom::ZoomWindow;
     use sdl2::mouse::MouseButton;
-    use sdl2::render::Canvas;
-    use sdl2::video::Window;
 
     pub(crate) struct PanelWindow680 {
-        id: u32,
         view: PanelView680,
-        canvas: Canvas<Window>,
+        win: ZoomWindow,
     }
 
     impl PanelWindow680 {
         pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, display: AltairPanelDisplay) -> Result<Self, String> {
-            let window = video.window(title, WINDOW_W, WINDOW_H).position_centered().build().map_err(|e| e.to_string())?;
-            let canvas = window.into_canvas().build().map_err(|e| e.to_string())?;
-            Ok(PanelWindow680 { id: canvas.window().id(), view: PanelView680::new(display), canvas })
+            let win = ZoomWindow::new(video, title, (WINDOW_W, WINDOW_H), false)?;
+            Ok(PanelWindow680 { view: PanelView680::new(display), win })
         }
 
         pub(crate) fn window_id(&self) -> u32 {
-            self.id
+            self.win.id()
+        }
+
+        pub(crate) fn win(&mut self) -> &mut ZoomWindow {
+            &mut self.win
         }
 
         pub(crate) fn render(&mut self) {
-            self.view.render(&mut self.canvas);
-            self.canvas.present();
+            self.win.draw(|c| self.view.render(c));
         }
 
         pub(crate) fn click(&mut self, x: i32, y: i32, button: MouseButton) {

@@ -198,7 +198,8 @@ the snapshot and a changed card refuses the restore. `tools/emudbg.py` is the cl
 symbols from the assemblers' listings and maps.
 
 The terminal systems run in raw mode and pass Ctrl-C through to the guest. **Ctrl-D exits**; so does
-closing the Kaypro window.
+closing the Kaypro window. In any window, Cmd with `+`, `-` or `0` on macOS (left Alt elsewhere)
+zooms in, out or back to full size.
 
 ## The Raytheon 703
 

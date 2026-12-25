@@ -37,6 +37,7 @@ use crate::console::sdl::Beeper;
 use crate::console::tape_view::TapeWindow;
 use crate::console::tty33::TtyWindow;
 use crate::console::vt100_window::Vt100Window;
+use crate::console::zoom::{Filtered, ZoomKeys, ZoomWindow};
 use sdl2::event::{Event, WindowEvent};
 use sdl2::keyboard::{Keycode, Mod};
 use sdl2::mouse::MouseButton;
@@ -68,6 +69,16 @@ impl PanelWindow {
             PanelWindow::Altair680(w) => w.window_id(),
             PanelWindow::Pdp8i(w) => w.window_id(),
             PanelWindow::Pdp8e(w) => w.window_id(),
+        }
+    }
+
+    fn win(&mut self) -> &mut ZoomWindow {
+        match self {
+            PanelWindow::Ray703(w) => w.win(),
+            PanelWindow::Altair8800(w) => w.win(),
+            PanelWindow::Altair680(w) => w.win(),
+            PanelWindow::Pdp8i(w) => w.win(),
+            PanelWindow::Pdp8e(w) => w.win(),
         }
     }
 
@@ -185,6 +196,15 @@ impl WindowsFrontend {
         })
     }
 
+    /// The window with this id, whichever kind it is.
+    fn window(&mut self, id: u32) -> Option<&mut ZoomWindow> {
+        let panels = self.panels.iter_mut().map(|p| p.win());
+        let ttys = self.ttys.iter_mut().map(|t| t.win());
+        let tape = self.tape.iter_mut().map(|t| t.win());
+        let vt100 = self.vt100.iter_mut().map(|(v, _)| v.win());
+        panels.chain(ttys).chain(tape).chain(vt100).find(|w| w.id() == id)
+    }
+
     fn event_loop(&mut self, shutdown: &Arc<AtomicBool>) {
         let mut pump = match self.sdl.event_pump() {
             Ok(p) => p,
@@ -198,7 +218,7 @@ impl WindowsFrontend {
         // live in this scope and the texture is passed into each render --
         // the same shape as SdlFrontend's atlas. One of each to a window:
         // a texture belongs to the renderer that made it.
-        let creators: Vec<_> = self.ttys.iter().map(|t| t.texture_creator()).collect();
+        let creators: Vec<_> = self.ttys.iter_mut().map(|t| t.texture_creator()).collect();
         let fonts = match self.ttys.iter().zip(&creators).map(|(t, c)| t.build_font(c)).collect::<Result<Vec<_>, _>>() {
             Ok(f) => f,
             Err(e) => {
@@ -207,6 +227,7 @@ impl WindowsFrontend {
             }
         };
 
+        let mut zoom_keys = ZoomKeys::default();
         println!("WindowsFrontend: entering event loop");
         loop {
             if shutdown.load(Ordering::SeqCst) {
@@ -215,6 +236,16 @@ impl WindowsFrontend {
             }
 
             for event in pump.poll_iter() {
+                match zoom_keys.filter(&event) {
+                    Filtered::Pass => {}
+                    Filtered::Drop => continue,
+                    Filtered::Zoom(id, zoom) => {
+                        if let Some(w) = self.window(id) {
+                            w.zoom(zoom);
+                        }
+                        continue;
+                    }
+                }
                 match event {
                     Event::Quit { .. } => {
                         println!("WindowsFrontend: quit event received");
@@ -232,9 +263,11 @@ impl WindowsFrontend {
                         win_event: WindowEvent::Exposed | WindowEvent::SizeChanged(..) | WindowEvent::Resized(..),
                         ..
                     } => {
-                        // the VT100 and the tapes draw only when they
-                        // change, so a window uncovered or rescaled is
-                        // drawn again
+                        // all but the panels draw only when they change,
+                        // so a window uncovered or rescaled is drawn again
+                        if let Some(t) = self.ttys.iter_mut().find(|t| t.window_id() == window_id) {
+                            t.invalidate();
+                        }
                         if let Some((v, _)) = self.vt100.as_mut().filter(|(v, _)| v.window_id() == window_id) {
                             v.invalidate();
                         }
