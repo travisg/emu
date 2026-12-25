@@ -135,11 +135,10 @@
 ;   processor up through PICK before idle can run again.  A wake that
 ;   finds no task's frame to switch from leaves RESCHD up for the tick.
 ;
-; * THE SMB LEAD.  The entry sequence does not reload EXR, so a service
-;   routine's first memory reference resolves in the page of whatever it
-;   interrupted.  Every service routine therefore opens with SMB before
-;   it touches anything.  (The named core test:
-;   interrupt_entry_leaves_exr_for_the_service_routines_first_reference.)
+; * THE SMB LEAD.  Every service routine opens with SMB of its own page.
+;   The entry sequence loads EXR with that page already, so the lead
+;   repeats it and could go.  (The named core test:
+;   interrupt_entry_loads_exr_with_the_service_routines_page.)
 ;
 ; * KICK IS NOT RE-ENTRANT, like every 703 subroutine -- one static link
 ;   slot -- and is guarded by its call sites: tasks call it only under
@@ -767,8 +766,8 @@ START           MSK
 ; else may live between the two labels.
 ISRBEG          EQU     $
 
-SCHED           SMB     S2SAVA          ; the SMB lead: EXR still holds the
-                STW     S2SAVA          ; interrupted task's page
+SCHED           SMB     S2SAVA          ; the SMB lead
+                STW     S2SAVA
                 STX     S2SAVX
 
 ; Count the tick against every sleeping task, and do it before the defer

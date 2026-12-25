@@ -125,7 +125,7 @@ Easy to break, in ways no boot will show:
 
 - **`SUB`/`SBC` on the 6800 and 6809 must reach the V helpers with the operand un-negated**, because `set_v1`/`set_v2` read its own high bit. `Op::Cmp` is the shape to copy.
 - **The 703 numbers bits from the most significant**: bit 0 is the top bit, in every field description and every comment quoting the manual.
-- **The 703's `EXR` is a byte page number, and interrupt entry does not reload it**, so a service routine that can be entered from another page leads with `SMB`. `docs/ray703.md` has the rest of what trips people up there.
+- **The 703's `EXR` is a byte page number, reloaded from the program counter after every memory reference and on interrupt entry**, so a page selection holds for exactly one reference. `docs/ray703.md` has the rest of what trips people up there.
 - **A branch to self is how the 703 waits for I/O**; it is an infinite loop only with no interrupt that could end it. The 6800 and 6809 follow the same rule.
 - **The PDP-8 is octal everywhere**, the debug port, the console and config files included.
 

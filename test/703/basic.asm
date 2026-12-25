@@ -7,15 +7,9 @@
 ; the machine around it -- the interrupt block, the interrupt-driven
 ; console teletype on the demo.asm model, the workspace, and the layout
 ; of the core's sections.  bcore.asm's header lists what the core expects
-; a wrapper to provide, and the program-wide ground rules.  The rules
-; that are this driver's own:
+; a wrapper to provide, and the program-wide ground rules.  The rule
+; that is this driver's own:
 ;
-;  - The level 0 service routine leads with SMB, because the interrupt
-;    entry sequence saves EXR without reloading it (3-3): its first
-;    memory reference resolves in the page of whatever it interrupted.
-;    Only the first one needs it, since that reference reloads EXR from
-;    the program counter like any other.  (T.SERV's own comment says why
-;    the lead is kept with the whole program in one page.)
 ;  - Keys typed while the previous line is still being processed are
 ;    dropped (Ctrl-C excepted), as they were on the iron; anything driving
 ;    this program from a script must pace its typing on the guest's own
@@ -212,15 +206,8 @@ T.GETD          EXIT    T.GETL
 ; still printing and this is its completion.  Only the hardware's PC and
 ; status are saved automatically; ACR and IXR are this routine's problem.
 ;
-; The SMB in front of the first store is the service-routine lead every
-; interruptible layout needs: the interrupt entry sequence saves EXR but
-; does not reload it (3-3), so the routine's first memory reference
-; resolves in the page of whatever it interrupted.  With the whole program
-; in one page the interrupted page is always this one, but the lead is
-; what keeps the routine correct wherever a layout puts the code, and it
-; is the shape brex.asm's executive holds its service routines to.  Only
-; the first reference needs it: the store reloads EXR from the program
-; counter the way every memory reference does.
+; The SMB in front of the first store selects the page the interrupt entry
+; sequence has selected already, and could go.
 T.SERV          SMB     T.SAVEA
                 STW     T.SAVEA
                 STX     T.SAVEX

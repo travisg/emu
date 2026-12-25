@@ -231,13 +231,10 @@ routines that never call one another (`RETSAVE` in the loader).
 
 The entry saves the program counter and the status and nothing else, so a
 service routine saves ACR and IXR itself, puts them back, and leaves with
-`INR` and its level. The entry does not reselect the page either: the
-routine's first memory reference is made in the page of whatever was
-interrupted, so a routine that can be entered from another page leads with
-a selection.
+`INR` and its level. The entry selects the routine's own page, and `INR`
+puts back whatever the interrupted program had selected.
 
-    SERV    SMB     SAVEA
-            STW     SAVEA
+    SERV    STW     SAVEA
             STX     SAVEX
             ...
             LDW     SAVEA

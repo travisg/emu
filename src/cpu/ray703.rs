@@ -377,7 +377,10 @@ impl Cpu703 {
     }
 
     /// The fixed hardware sequence: save PC and status, force global mode,
-    /// transfer to the linkage address (3-3).
+    /// transfer to the linkage address (3-3). The 703 manual says nothing of
+    /// EXR here; the 704's technical manual has the service routine's page
+    /// copied into it as the PC is loaded (4-401), and X-RAY, a 703 program,
+    /// saves ACR with a direct STW as its service routine's first word.
     fn enter_interrupt(&mut self, bus: &mut dyn Bus, level: usize) {
         let base = (level as u16) * INT_BLOCK_WORDS;
         self.write_word(bus, base, self.pcr);
@@ -386,6 +389,7 @@ impl Cpu703 {
         self.levels[level].active = true;
         self.global = true;
         self.pcr = self.read_word(bus, base + 1) & 0x7fff;
+        self.reload_exr();
     }
 
     /// INR: restore and return the level to Idle (2-6). A signal that arrived
@@ -2118,56 +2122,45 @@ mod tests {
         assert!(!cpu.levels[3].active, "the level is back to Idle");
     }
 
-    /// The entry sequence saves EXR in the status word but does not reload
-    /// it, so the service routine's first memory reference -- a bare JMP or
-    /// JSX included -- resolves in the page of the code it interrupted. Only
-    /// that reference: it reloads EXR from the program counter as any memory
-    /// reference does, and everything after it addresses the routine's own
-    /// page. A service routine that can be entered from another page must
-    /// therefore lead with SML/SMU, a generic the entry cannot split -- the
-    /// saved status carries the selection and INR restores it.
+    /// The entry sequence saves EXR in the status word and loads it with the
+    /// service routine's own page (704 technical manual 4-401), so the
+    /// routine's first memory reference resolves there whatever page it
+    /// interrupted. X-RAY's service routine opens on a bare STW and depends
+    /// on it; one that leads with SML/SMU does the same.
     #[test]
-    fn interrupt_entry_leaves_exr_for_the_service_routines_first_reference() {
-        // the interrupted program runs at word 0x1000 (byte page 4); the
-        // level 3 service routine at 0x200 is STW 0x050 / STW 0x051
+    fn interrupt_entry_loads_exr_with_the_service_routines_page() {
+        // the interrupted program runs at word 0x1000 (byte page 4) with a
+        // page selection made and not yet used; the level 3 service routine
+        // at 0x200 is STW 0x050 / INR 3
         let (mut cpu, mut bus) = boot_at(0x1000, &[0x0100]);
         bus.load(0x0d << 1, &0x0200u16.to_be_bytes());
         bus.load(0x200 << 1, &0x7050u16.to_be_bytes());
-        bus.load(0x201 << 1, &0x7051u16.to_be_bytes());
-        cpu.exr = 4;
+        bus.load(0x201 << 1, &0x0013u16.to_be_bytes());
+        cpu.exr = 6;
         cpu.acr = 0xbeef;
         cpu.levels[3].enabled = true;
         bus.int_lines = 1 << 3;
 
         run_steps(&mut cpu, &mut bus, 1); // entry
-        assert_eq!(cpu.exr, 4, "entry saves EXR but does not change it");
+        assert_eq!(cpu.exr, 0, "the page of 0x200");
         run_steps(&mut cpu, &mut bus, 1); // STW 0x050
-        assert_eq!(
-            word(&mut bus, 0x1050),
-            0xbeef,
-            "the first reference resolves in the interrupted page"
-        );
-        assert_eq!(word(&mut bus, 0x0050), 0, "not in the routine's own");
-        run_steps(&mut cpu, &mut bus, 1); // STW 0x051
-        assert_eq!(
-            word(&mut bus, 0x0051),
-            0xbeef,
-            "the second is back in the routine's page"
-        );
+        assert_eq!(word(&mut bus, 0x0050), 0xbeef);
+        assert_eq!(word(&mut bus, 0x1050), 0, "nothing strayed into the interrupted page");
+        assert_eq!(word(&mut bus, 0x1850), 0, "nor into the one it had selected");
+        run_steps(&mut cpu, &mut bus, 1); // INR
+        assert_eq!(cpu.exr, 6, "the interrupted program's selection still stands");
 
-        // the discipline: the same routine led by SML 0 stores where it
-        // means to, whatever page it interrupted
-        let (mut cpu, mut bus) = boot_at(0x1000, &[0x0100]);
-        bus.load(0x0d << 1, &0x0200u16.to_be_bytes());
-        bus.load(0x200 << 1, &0x0080u16.to_be_bytes()); // SML 0
-        bus.load(0x201 << 1, &0x7050u16.to_be_bytes());
-        cpu.exr = 4;
+        // a routine in another page than word page 0
+        let (mut cpu, mut bus) = boot(&[0x0100]);
+        bus.load(0x0d << 1, &0x1c00u16.to_be_bytes());
+        bus.load(0x1c00 << 1, &0x7050u16.to_be_bytes());
         cpu.acr = 0xbeef;
         cpu.levels[3].enabled = true;
         bus.int_lines = 1 << 3;
-        run_steps(&mut cpu, &mut bus, 3); // entry, SML, STW
-        assert_eq!(word(&mut bus, 0x0050), 0xbeef);
-        assert_eq!(word(&mut bus, 0x1050), 0, "nothing strayed into the interrupted page");
+        run_steps(&mut cpu, &mut bus, 1); // entry
+        assert_eq!(cpu.exr, 7, "a byte page number");
+        run_steps(&mut cpu, &mut bus, 1);
+        assert_eq!(word(&mut bus, 0x1850), 0xbeef);
     }
 
     /// "An interrupt signal sent from an external device is ignored" while the

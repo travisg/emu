@@ -69,8 +69,8 @@ This file is what a change here needs. The rest of the reference is in
 ## The rules
 
 Each is stated once in `rex.asm`'s header, which is the reference; the
-machine facts they rest on -- the interrupt blocks, EXR, the entry sequence
-that does not reload it -- are in `../docs/ray703.md`.
+machine facts they rest on -- the interrupt blocks, EXR, the entry
+sequence -- are in `../docs/ray703.md`.
 
 Interrupts and the switch:
 
@@ -78,8 +78,6 @@ Interrupts and the switch:
   holding the service routines and the switch: a tick there either
   interrupted the driver or found a switch half made, and both want the
   same answer.
-- Every service routine **leads with `SMB`**, because the entry sequence
-  does not reload EXR.
 - **`SWTCH` is for tasks** -- a service routine that called it would walk
   away from its own `INR` and leave its level Active for good, which
   silently holds off every level at or below it.

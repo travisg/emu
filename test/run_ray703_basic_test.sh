@@ -135,10 +135,9 @@ run_session() {
     type_at_ready 13 'PRINT 6*7;"OK"'
 
     # Keys struck while a program runs. Each one interrupts the interpreter
-    # wherever it happens to be -- pages 1 and 2, running a program -- and
-    # the service routine's first store resolves in that page unless it
-    # leads with SMB, landing on live code instead of on T.SAVEA. Ctrl-C
-    # then breaks back to READY and the evaluator has to still work.
+    # wherever it happens to be, running a program, and the service routine
+    # has to give it back its registers. Ctrl-C then breaks back to READY
+    # and the evaluator has to still work.
     type_at_ready 14 'NEW'
     type_at_ready 15 '10 GOTO 10'
     type_at_ready 16 'RUN'
