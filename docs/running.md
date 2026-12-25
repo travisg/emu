@@ -9,7 +9,7 @@ Options and behavior common to every machine. Each machine has a file of its own
 - `-l/--limit` bounds the run by *instruction* count (the name is historical); use it for non-interactive/automated runs. A limit of N executes N−1 instructions.
 - `-t/--trace` writes one line of register state per instruction to a file — the fastest way to see what a machine is doing. It logs PC and registers but deliberately never the opcode: peeking would be a memory read that an untraced run doesn't make, which on a device register would change what the guest sees.
 
-- The console puts the terminal in raw mode and passes Ctrl-C through to the guest. **Ctrl-D exits cleanly** (or close the SDL window for kaypro).
+- The console puts the terminal in raw mode and passes every key through to the guest, Ctrl-C and Ctrl-D included. **Ctrl-] and then Ctrl-D exits cleanly**: Ctrl-] opens the emulator's own console (`docs/debug-port.md`), and Ctrl-D at its prompt ends the emulator as it ends a shell. A machine whose keyboard is a window (the Kaypro, a `tty` or `vt100` machine) takes every key typed in the window, and its console is on the terminal it was started from. Closing any window exits too (Cmd-Q on macOS). Input that is not a terminal has no console; it ends the run when it ends, except on the Kaypro, which does not read it.
 
 ## Window size
 

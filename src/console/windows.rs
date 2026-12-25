@@ -14,15 +14,16 @@
 //! cannot each be a frontend the way the Kaypro's screen is: this frontend
 //! owns the context, builds each window the [`Display`] carries, and
 //! routes events to them by the `window_id` SDL stamps on every input
-//! event. Closing any window -- or Ctrl-D into one -- shuts the whole
-//! machine down, as closing the Kaypro's one window does.
+//! event. Closing any window shuts the whole machine down, as closing
+//! the Kaypro's one window does; every key in one is the machine's.
 //!
 //! Without a window for the console -- the 703's teletype, an Altair's
 //! VT100 -- it stays on the terminal: the ordinary raw-mode
 //! [`TerminalFrontend`] runs on a second thread, feeding the same
 //! keystroke channel. With one, the window is the console and the terminal
-//! thread runs in idle mode -- raw, silent, only Ctrl-D/EOF still acted on
-//! -- so the documented exit path holds whichever windows are up. The
+//! thread runs in idle mode -- raw, silent, only the emulator's own
+//! console behind Ctrl-] and the end of input still acted on -- so the
+//! documented exit path holds whichever windows are up. The
 //! 703's other teletypes' windows have keyboards of their own and change
 //! nothing here. A VT100's bell is the Kaypro window's beeper.
 
@@ -39,7 +40,7 @@ use crate::console::tty33::TtyWindow;
 use crate::console::vt100_window::Vt100Window;
 use crate::console::zoom::{Filtered, ZoomKeys, ZoomWindow};
 use sdl2::event::{Event, WindowEvent};
-use sdl2::keyboard::{Keycode, Mod};
+use sdl2::keyboard::Keycode;
 use sdl2::mouse::MouseButton;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -275,13 +276,6 @@ impl WindowsFrontend {
                             t.invalidate();
                         }
                     }
-                    Event::KeyDown { keycode: Some(Keycode::D), keymod, .. }
-                        if keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD) =>
-                    {
-                        // whichever window it landed in
-                        println!("ctrl-d hit, exiting");
-                        return;
-                    }
                     Event::MouseButtonDown { window_id, x, y, mouse_btn, .. } => {
                         if let Some(p) = self.panels.iter_mut().find(|p| p.window_id() == window_id) {
                             p.click(x, y, mouse_btn);
@@ -352,7 +346,7 @@ impl ConsoleFrontend for WindowsFrontend {
     fn run(&mut self, shutdown: Arc<AtomicBool>) {
         // The terminal runs on its own thread either way: feeding the
         // keystroke channel when it is the console, or in idle mode --
-        // still raw, still the Ctrl-D exit -- when a window is. Its 100 ms
+        // still raw, still the emulator's console -- when a window is. Its 100 ms
         // poll notices the shutdown flag, and its RawMode guard restores
         // termios when its run() returns.
         let mut terminal = if self.console_window {

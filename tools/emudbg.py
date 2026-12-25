@@ -21,8 +21,8 @@ As a library:
     emu.kill(); emu.wait_exit()
 
 `spawn` starts the emulator halted with a socket in a temporary directory,
-connects, and holds the child's stdin open for its whole life (the terminal
-frontend reads EOF as ctrl-d). `Emu(path)` attaches to one already running.
+connects, and holds the child's stdin open for its whole life (the end of
+its input ends the run). `Emu(path)` attaches to one already running.
 Every command method returns the reply parsed, raises `DebugError` on an
 `err`, and the machine's own events -- stops, the exit -- land in `events`;
 guest output accumulates in `output`, with `wait_for_output` and
@@ -35,9 +35,10 @@ As a program:
     emudbg.py --spawn -- emu -s ray703 -r roms/703/basic.bin
 
 Interactive mode is a terminal on the guest: what you type goes to its
-keyboard and what it prints comes back, with the machine's events in
-brackets. Ctrl-] opens a `dbg>` prompt for one debugger command (an empty
-line returns to the guest); Ctrl-D leaves, the emulator running on.
+keyboard, Ctrl-D included, and what it prints comes back, with the
+machine's events in brackets. Ctrl-] opens a `dbg>` prompt for one debugger
+command (an empty line returns to the guest); Ctrl-D there leaves, the
+emulator running on.
 
 Two commands are the client's own, in either mode, moving host files in
 and out of guest memory over `write` and `mem`: `load ADDR FILE` and
@@ -708,13 +709,13 @@ def _interactive(emu):
             if closed:
                 return
 
-    show(('[%s]\r\n[ctrl-] for a debugger command, ctrl-d to leave]\r\n' % emu.banner).encode())
+    show(('[%s]\r\n[ctrl-] for a debugger command, then ctrl-d to leave]\r\n' % emu.banner).encode())
     threading.Thread(target=pump, daemon=True).start()
     try:
         tty.setraw(fd)
         while True:
             c = os.read(fd, 1)
-            if not c or c == b'\x04':
+            if not c:
                 break
             if c == b'\x1d':
                 termios.tcsetattr(fd, termios.TCSADRAIN, saved)

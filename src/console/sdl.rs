@@ -37,11 +37,16 @@
 //! beeper sounded like is not in any document at hand, so the tone is
 //! invented.
 //!
+//! Every key in the window is the Kaypro's. The emulator's own console is
+//! on the terminal it was started from, behind Ctrl-] as everywhere
+//! ([`TerminalFrontend`], idle but for that), when there is one.
+//!
 //! The `sdl2` crate's context types are `!Send`, so main-thread confinement is
 //! enforced by the compiler; and the shutdown flag is polled inside the
 //! already-ticking loop, so the C++ `SDL_PushEvent(SDL_QUIT)` wake-up hack in
 //! `ConsoleSDL::Stop` has no equivalent here.
 
+use super::terminal::{Console, TerminalFrontend};
 use super::zoom::{Filtered, ZoomKeys, ZoomWindow};
 use super::{Bell, ConsoleFrontend, DiskImage, Display, DriveBayDisplay, DriveBaySnapshot, VideoBuffer, DRIVE_BAYS};
 use crate::dev::wd1793::drive_letter;
@@ -419,6 +424,8 @@ pub struct SdlFrontend {
     bell: Bell,
     heard: u32,
     beeper: Option<Beeper>,
+    /// The emulator's own console, for the terminal it was started from.
+    emu_console: Option<Console>,
 }
 
 impl SdlFrontend {
@@ -449,6 +456,7 @@ impl SdlFrontend {
             heard: bell.rings(),
             bell,
             beeper,
+            emu_console: None,
         })
     }
 
@@ -646,7 +654,36 @@ impl SdlFrontend {
 }
 
 impl ConsoleFrontend for SdlFrontend {
+    fn set_console(&mut self, console: Console) {
+        self.emu_console = Some(console);
+    }
+
     fn run(&mut self, shutdown: Arc<AtomicBool>) {
+        // The window is the machine's keyboard, so the terminal the
+        // emulator was started from is free to be its own console: an idle
+        // terminal, on a thread of its own as `WindowsFrontend`'s is. Only
+        // a real terminal is handed a console, so anything else on stdin
+        // is left unread.
+        let terminal = self.emu_console.take().map(|console| {
+            let mut terminal = TerminalFrontend::new_idle();
+            terminal.set_console(console);
+            let shutdown = Arc::clone(&shutdown);
+            std::thread::spawn(move || terminal.run(shutdown))
+        });
+
+        self.event_loop(&shutdown);
+
+        // joined before returning, so the terminal is restored before main
+        // prints its exit messages
+        shutdown.store(true, Ordering::SeqCst);
+        if let Some(t) = terminal {
+            let _ = t.join();
+        }
+    }
+}
+
+impl SdlFrontend {
+    fn event_loop(&mut self, shutdown: &Arc<AtomicBool>) {
         let creator = self.win.canvas().texture_creator();
         let mut font = match self.build_font_atlas(&creator) {
             Ok(f) => f,
@@ -709,11 +746,6 @@ impl ConsoleFrontend for SdlFrontend {
                         }
                     }
                     Event::KeyDown { keycode: Some(key), keymod, .. } => {
-                        if key == Keycode::D && keymod.intersects(CTRL) {
-                            println!("ctrl-d hit on SDL console, exiting");
-                            shutdown.store(true, Ordering::SeqCst);
-                            return;
-                        }
                         if let Some(c) = keyboard_code(key, keymod) {
                             if !self.send(c) {
                                 shutdown.store(true, Ordering::SeqCst);
@@ -784,6 +816,7 @@ mod tests {
     #[test]
     fn ctrl_letters_reach_the_guest() {
         assert_eq!(keyboard_code(Keycode::C, Mod::LCTRLMOD), Some(0x03));
+        assert_eq!(keyboard_code(Keycode::D, Mod::LCTRLMOD), Some(0x04));
         assert_eq!(keyboard_code(Keycode::S, Mod::RCTRLMOD), Some(0x13));
         assert_eq!(keyboard_code(Keycode::Z, Mod::LCTRLMOD), Some(0x1a));
         // ctrl-@ and ctrl-space are both the null

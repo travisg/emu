@@ -17,6 +17,10 @@
 //! command halted it. Only a real terminal has it -- a pipe's bytes all go
 //! to the guest, Ctrl-] included -- and until it is first opened it costs
 //! the machine nothing but a flag ([`Console::wake`]).
+//!
+//! Ctrl-D at the prompt ends the emulator, as it ends a shell: every key
+//! typed at the machine is the guest's, Ctrl-D included, so the way out
+//! is Ctrl-] and then Ctrl-D. A pipe's way out is its end.
 
 use super::ConsoleFrontend;
 use crate::debug::session::{DebugServer, Next, Session};
@@ -28,6 +32,8 @@ use std::sync::Arc;
 
 /// The key that opens the console: Ctrl-], telnet's escape.
 pub const CONSOLE_KEY: u8 = 0x1d;
+/// The key that ends the emulator from the console's prompt: Ctrl-D.
+const EXIT_KEY: u8 = 0x04;
 const PROMPT: &str = "emu> ";
 
 /// What the terminal needs to be the emulator's console: the port's side
@@ -48,6 +54,8 @@ enum Typed {
     Line(String),
     /// Ctrl-] or Ctrl-C: back to the guest.
     Leave,
+    /// Ctrl-D: end the emulator.
+    Exit,
 }
 
 /// The prompt's line editor: the line so far, the lines before it, and
@@ -108,6 +116,10 @@ impl Editor {
                 self.line.clear();
                 self.recalled = 0;
                 return Typed::Leave;
+            }
+            (_, EXIT_KEY) => {
+                echo.push_str("\r\n");
+                return Typed::Exit;
             }
             (_, 0x7f | 0x08) => {
                 if self.line.pop().is_some() {
@@ -197,8 +209,8 @@ impl Drop for RawMode {
 }
 
 pub struct TerminalFrontend {
-    /// `None` is the idle mode: when the 703's teletype lives in its own
-    /// window, the terminal stays only as an exit path.
+    /// `None` is the idle mode: when the machine's console lives in its
+    /// own window, the terminal stays only for the emulator's console.
     tx: Option<Sender<u8>>,
     raw: Option<RawMode>,
     console: Option<Console>,
@@ -226,7 +238,9 @@ impl TerminalFrontend {
             active: false,
         });
         open.active = true;
-        say(&format!("\r\n[emu console: Return goes back to the machine, help lists the commands]\r\n{PROMPT}"));
+        say(&format!(
+            "\r\n[emu console: Return goes back to the machine, Ctrl-D exits the emulator, help lists the commands]\r\n{PROMPT}"
+        ));
     }
 
     /// A key at the prompt.
@@ -241,6 +255,13 @@ impl TerminalFrontend {
             Typed::Edit => return,
             Typed::Leave => String::new(),
             Typed::Line(line) => line,
+            Typed::Exit => {
+                // what `kill` does; run() sees the flag on its next turn
+                if let Some(c) = &self.console {
+                    c.server.shutdown.store(true, Ordering::SeqCst);
+                }
+                return;
+            }
         };
         if line.trim().is_empty() {
             open.active = false;
@@ -264,10 +285,10 @@ impl TerminalFrontend {
         }
     }
 
-    /// The exit-path-only terminal: raw mode is still engaged -- typed
-    /// characters must neither echo nor be acted on by the line discipline,
-    /// the window is the teletype now -- but every byte except Ctrl-D/EOF
-    /// is discarded rather than forwarded.
+    /// The terminal of a machine whose console is in a window: raw mode is
+    /// still engaged -- typed characters must neither echo nor be acted on
+    /// by the line discipline -- but every byte is discarded rather than
+    /// forwarded, the console key aside, so it is still the way out.
     pub fn new_idle() -> Self {
         TerminalFrontend { tx: None, raw: RawMode::enable(), console: None, open: None, end_of_input_exits: true }
     }
@@ -319,12 +340,6 @@ impl ConsoleFrontend for TerminalFrontend {
                     continue;
                 }
                 println!("EOF on console, exiting");
-                shutdown.store(true, Ordering::SeqCst);
-                return;
-            }
-
-            if buf[0] == 0x4 {
-                println!("ctrl-d on console, exiting");
                 shutdown.store(true, Ordering::SeqCst);
                 return;
             }
@@ -410,5 +425,13 @@ mod tests {
             assert_eq!(last, Typed::Leave);
             assert_eq!(e.line, "");
         }
+    }
+
+    #[test]
+    fn ctrl_d_at_the_prompt_ends_the_emulator() {
+        let mut e = Editor::default();
+        assert_eq!(type_at(&mut e, b"\x04"), ("\r\n".into(), Typed::Exit));
+        // with a line half typed too
+        assert_eq!(type_at(&mut e, b"reg\x04"), ("reg\r\n".into(), Typed::Exit));
     }
 }

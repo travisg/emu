@@ -638,8 +638,7 @@ mod window {
             self.view.click(x, y, button == MouseButton::Right);
         }
 
-        /// A key pressed with this window focused. Ctrl-D is the
-        /// frontend's business and never arrives here. The arrows turn the
+        /// A key pressed with this window focused. The arrows turn the
         /// knob as they do on the web page, where Tab moves the focus.
         pub(crate) fn key_down(&mut self, key: Keycode) {
             let c = match key {

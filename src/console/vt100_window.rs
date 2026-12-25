@@ -109,8 +109,7 @@ impl Vt100Window {
         }
     }
 
-    /// A key pressed with this window focused. Ctrl-D is the frontend's
-    /// business and never arrives here.
+    /// A key pressed with this window focused.
     pub(crate) fn key_down(&mut self, key: Keycode, keymod: Mod) {
         let bytes = self.view.screen().with(|t| vt100_keyboard_code(key, keymod, t));
         for b in bytes {

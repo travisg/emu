@@ -26,6 +26,6 @@ Printable characters come from SDL text input; everything else is mapped by hand
 
 The keypad is deliberately not mapped: its keys send codes of their own too, but the stock table maps them to exactly the digits and punctuation on the caps, which is what text input already delivers. Also mapped: Tab, DEL (host Delete), shift-Return for the LINE FEED key, keypad Enter, and ctrl with a letter or bracket — without which no control code could reach the guest at all, and CP/M is driven by them.
 
-**Ctrl-D still exits the emulator** rather than reaching the guest, which is the one code a typist cannot send (the right arrow's 0x04 is unaffected).
+Every key in the window is the guest's. The emulator's own console is on the terminal it was started from, behind Ctrl-] (`docs/debug-port.md`), and Ctrl-D there or closing the window exits.
 
 The window is the keyboard's beeper as well: SIO channel B's transmit line goes only to the keyboard's bell (Theory of Operation, serial I/O), the rom rings it by sending a 4 for a `^G`, and any byte down that line sounds a short tone through SDL audio (`Bell`, rung on the CPU thread and heard each frame). The keyboard's firmware was never dumped, so what it made of other bytes is unknown, and the tone is invented; a host with no audio device says so once and the bell is silent.

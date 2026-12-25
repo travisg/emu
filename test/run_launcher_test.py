@@ -165,7 +165,7 @@ def exit_status(out):
 def terminal_case(name, emu_args, keys, workdir, log, launches, printed=None, startup=None):
     """Run one case: `keys` is a list of writes, paced apart. A launching
     case must print `printed` (and then `startup`, if given), show the
-    banner and leave on Ctrl-D."""
+    banner and leave by the emulator's console, Ctrl-] and then Ctrl-D."""
     log.write(('\n=== %s: emu %s ===\n' % (name, emu_args)).encode())
     p = Pty(bracketed(emu_args), workdir, log)
     try:
@@ -179,7 +179,13 @@ def terminal_case(name, emu_args, keys, workdir, log, launches, printed=None, st
             after = p.expect(line + b'\r\n', menu)
             if startup:
                 after = p.expect(startup, after)
-            p.expect(BANNER, after)
+            after = p.expect(BANNER, after)
+            # a ctrl-d is the guest's: the emulator is still there to open
+            # its console, where a ctrl-d ends it
+            p.send(b'\x04')
+            p.pump(0.3)
+            p.send(b'\x1d')
+            p.expect(b'[emu console', after)
             p.send(b'\x04')
         p.wait()
         before, after = settings(p.out)

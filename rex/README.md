@@ -30,8 +30,8 @@ make -C rex bootdisc           # rex/build/rex.img: the whole system on a platte
 ```
 
 That presses the disc controller's LOAD button on the platter, and REX
-comes up at its prompt. `HALT` shuts it down, and Ctrl-D leaves the
-emulator at any time.
+comes up at its prompt. `HALT` shuts it down, and Ctrl-] then Ctrl-D
+leaves the emulator at any time.
 
 `--fast-io` makes the teletype instant. Without it the Model 33 prints at
 its real ten characters a second, which is authentic and slow. Scheduling

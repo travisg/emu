@@ -124,9 +124,9 @@ pub trait ConsoleFrontend {
     #[cfg(not(target_arch = "wasm32"))]
     fn set_console(&mut self, _console: terminal::Console) {}
 
-    /// Whether the end of the terminal's input ends the run, as Ctrl-D
-    /// does. It does unless the machine is being driven by commands, which
-    /// say themselves when it ends: then a closed stdin is only a keyboard
+    /// Whether the end of the terminal's input ends the run. It does
+    /// unless the machine is being driven by commands, which say
+    /// themselves when it ends: then a closed stdin is only a keyboard
     /// nobody is at.
     fn set_end_of_input_exits(&mut self, _exits: bool) {}
 }

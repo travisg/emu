@@ -197,10 +197,10 @@ copy-on-write, and `savedisk` writes one out to a new file; the RC2014's card is
 the snapshot and a changed card refuses the restore. `tools/emudbg.py` is the client, and reads
 symbols from the assemblers' listings and maps.
 
-The terminal systems run in raw mode and pass Ctrl-C through to the guest. **Ctrl-D exits**; so does
-closing the Kaypro window. In any window, Cmd with `+`, `-` or `0` on macOS (left Alt elsewhere)
-zooms in, out or back to full size, and each kind of window opens next time at the size you left
-it (`~/.config/emu/settings` is where that is kept).
+The terminal systems run in raw mode and pass every key through to the guest, Ctrl-C and Ctrl-D
+included. **Ctrl-] and then Ctrl-D exits**; so does closing a window. In any window, Cmd with `+`,
+`-` or `0` on macOS (left Alt elsewhere) zooms in, out or back to full size, and each kind of window
+opens next time at the size you left it (`~/.config/emu/settings` is where that is kept).
 
 ## The Raytheon 703
 
@@ -223,9 +223,9 @@ make -C test ray703                                   # build the guests first
 ./target/debug/emu -s ray703-tty-tape -r roms/703/tapes/PTIOS.bin   # the museum's PTIOS, at ASSIGN I-O
 ```
 
-Ctrl-D exits. X-RAY wants **Ctrl-J before a command and Return after it** — its records open on a
-line feed and close on a carriage return, and it silently discards anything typed without the
-leading Ctrl-J.
+Ctrl-] and then Ctrl-D exits. X-RAY wants **Ctrl-J before a command and Return after it** — its
+records open on a line feed and close on a carriage return, and it silently discards anything typed
+without the leading Ctrl-J.
 
 The front panel from the manual's figure 5-1 opens in a window, and it works: the lamps are
 switch-indicators, so clicking one keys that bit into a register, and they glow at the duty cycle
@@ -237,7 +237,7 @@ A `tty` token moves the teletype off the terminal into a window of its own: 72 c
 Model 33's actual typewheel (an OFL-licensed recreation from photographs, in `fonts/`) on
 teletype paper, the mouse wheel rolling the platen back. Letters upcase as the real keyboard
 did, shift-Return is the LINE FEED key, Backspace sends RUBOUT, and the host terminal stays
-only as a Ctrl-D exit path.
+only for the emulator's own console behind Ctrl-].
 
 A `tape` token opens a window of the high speed reader's and punch's paper tapes, each climbing
 past its head as the machine reads or punches it: the reader's head near the top with the tape

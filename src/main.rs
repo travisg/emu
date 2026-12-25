@@ -133,7 +133,7 @@ fn usage(argv0: &str) -> String {
     }
     writeln!(out).unwrap();
     writeln!(out, "Devices keep real time at any --throttle rate.").unwrap();
-    writeln!(out, "Ctrl-D exits; Ctrl-C goes to the guest; on a terminal Ctrl-] is the emulator's console.").unwrap();
+    writeln!(out, "Ctrl-C and Ctrl-D go to the guest; on a terminal Ctrl-] is the emulator's console, and Ctrl-D there exits.").unwrap();
     out
 }
 

@@ -109,8 +109,8 @@ trap 'rm -f "$FIFO"' EXIT
 script -qfec "$EMU_BIN -s ray703 -r $ROM_FILE --no-throttle" "$LOG_FILE" < "$FIFO" >/dev/null 2>&1 &
 EMU_PID=$!
 
-# Hold the write end open for the emulator's whole life: closing it looks
-# like ctrl-d and shuts the machine down mid-test.
+# Hold the write end open for the emulator's whole life: script(1) types a
+# ctrl-d at the guest when it closes.
 exec 3>"$FIFO"
 
 FAILED=0
@@ -151,17 +151,20 @@ run_session() {
     wait_count 'BREAK AT 10' 1 || return 1
     type_at_ready 17 'PRINT 8*9;"KB"'
     type_at_ready 18 'BYE'
-    # Wait for the halt before the caller closes the pipe. Four characters
-    # take four tenths of a second to reach a teletype, and the ctrl-d that
-    # closing it looks like would shut the machine down with BYE still on
-    # its way in.
+    # Wait for the halt before the caller ends the run. Four characters
+    # take four tenths of a second to reach a teletype, and leaving now
+    # would shut the machine down with BYE still on its way in.
     wait_count 'stopping, Halted' 1 || return 1
     return 0
 }
 run_session || FAILED=1
 
-# Closing the write end is a ctrl-d, so the emulator exits even if the guest
-# never reached its HLT.
+# Leave through the emulator's console, Ctrl-] and then Ctrl-D: a ctrl-d at
+# the machine is the guest's, and script(1) answers a closed stdin with
+# exactly that. A guest that halted has taken the emulator with it and
+# nobody is reading the fifo, hence the ignored SIGPIPE.
+trap '' PIPE
+printf '\035\004' >&3 2>/dev/null || true
 exec 3>&-
 wait "$EMU_PID" || true
 

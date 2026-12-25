@@ -175,8 +175,7 @@ impl TtyWindow {
         }
     }
 
-    /// A key pressed with this window focused. Ctrl-D is the frontend's
-    /// business and never arrives here.
+    /// A key pressed with this window focused.
     pub(crate) fn key_down(&mut self, key: Keycode, keymod: Mod) {
         if let Some(b) = tty_keyboard_code(key, keymod) {
             let _ = self.tx.send(b);

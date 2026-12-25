@@ -60,18 +60,25 @@ trap 'rm -f "$FIFO"; rm -rf "$WORK"' EXIT
 DISC_IMG="$WORK/boot-disc.img"
 "$ROOT_DIR/tools/mkdisc703.py" "$DISC_IMG" --boot "$BOOT_BIN"
 
-# The fifo is held open for the emulator's whole life -- closing it looks
-# like ctrl-d -- but nothing is typed: the guest boots, prints and halts.
+# The fifo is held open for the emulator's whole life -- script(1) types a
+# ctrl-d at the guest when it closes -- but nothing is typed: the guest
+# boots, prints and halts.
 # --no-throttle: a machine runs at its own clock rate unless told otherwise,
 # and the harness wants the answer rather than the period.
 script -qfec "$EMU_BIN -s ray703-load -r $DISC_IMG --no-throttle" "$LOG_FILE" < "$FIFO" >/dev/null 2>&1 &
 EMU_PID=$!
 exec 3>"$FIFO"
 
-# The halt is waited for as well as the banner: closing the fifo on the
-# banner can reach the emulator before the guest's HLT does.
+# The halt is waited for as well as the banner: leaving on the banner can
+# reach the emulator before the guest's HLT does.
 wait_for '703 BOOT' && wait_for 'stopping, Halted' || true
 
+# Leave through the emulator's console, Ctrl-] and then Ctrl-D: a ctrl-d at
+# the machine is the guest's, and script(1) answers a closed stdin with
+# exactly that. A guest that halted has taken the emulator with it and
+# nobody is reading the fifo, hence the ignored SIGPIPE.
+trap '' PIPE
+printf '\035\004' >&3 2>/dev/null || true
 exec 3>&-
 wait "$EMU_PID" || true
 

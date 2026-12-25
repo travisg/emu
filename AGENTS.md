@@ -65,7 +65,7 @@ Run from the repo root: default ROM and disk paths are relative. ROM images are 
 
 - Every machine runs at its real clock rate by default. A scripted run wants `--no-throttle`; `--fast-io` is the separate switch that takes devices off their real timing.
 - `-l` counts instructions. `-t` never logs the opcode, since fetching it to print would be a read an untraced run doesn't make.
-- The terminal is in raw mode: Ctrl-C goes to the guest, **Ctrl-D exits**, Ctrl-] opens the emulator's own console.
+- The terminal is in raw mode: Ctrl-C and Ctrl-D go to the guest, Ctrl-] opens the emulator's own console, and **Ctrl-D there exits**. Closing a window exits too.
 - **Hold stdin open when spawning `emu`**: end of input ends the run, unless a config file's startup commands drive it.
 - **To see what a guest is doing, use the debug port** (`tools/emudbg.py -c CMD` for one-shot use) or a config file with `wait` commands, not a grep over terminal output.
 - A panel machine starts halted, as the real one did at power-on: press RUN (CONT on the PDP-8).
