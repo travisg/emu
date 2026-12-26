@@ -20,13 +20,23 @@ the file is kept, so a half-finished download or a wrong dump is caught here
 rather than as a machine that boots to garbage.
 
 A URL ending in "#member" names a file inside a zip to extract, which is how
-the 6809 BASIC image is published.
+the 6809 BASIC image is published. A server that cannot be reached, or goes
+quiet for fifteen seconds, is given up on, along with everything else the
+manifest has from it.
 
 An image already in place is verified, never overwritten: a mismatch is
 reported and the file left alone, because the copy on disk may be the good one
 and the manifest stale.
+
+--dry-run says what would be done for each image and does none of it. It
+hashes what is on disk and in the archive but never goes to the network, so
+"would download" is no promise that the URL answers.
+
+The exit status is 1 if any image is mismatched or could not be had -- in a
+dry run, if it has nowhere to come from.
 """
 
+import argparse
 import hashlib
 import io
 import os
@@ -41,6 +51,8 @@ from pathlib import Path
 MANIFEST = Path(__file__).resolve().parent / "rom-manifest.txt"
 ROOT = MANIFEST.parent.parent
 DEFAULT_ARCHIVE = "/storage/cloud/dropbox/tech_docs"
+# Seconds a server may go without answering, not a limit on a whole download.
+TIMEOUT = 15
 
 
 def sha256(path):
@@ -67,12 +79,17 @@ def read_manifest():
     return entries
 
 
-def fetch_from_archive(archive, relpath, dest, digest):
+def find_in_archive(archive, relpath, digest):
     src = Path(archive) / relpath
+    return src if src.is_file() and sha256(src) == digest else None
+
+
+def fetch_from_archive(archive, relpath, dest, digest):
+    src = find_in_archive(archive, relpath, digest)
+    if src is None:
+        return None
     # The archive keeps some entries as symlinks into the document tree, so
     # copy the contents rather than the link.
-    if not src.is_file():
-        return None
     shutil.copyfile(src, dest)
     if sha256(dest) == digest:
         return f"copied from {src}"
@@ -80,14 +97,29 @@ def fetch_from_archive(archive, relpath, dest, digest):
     return None
 
 
-def fetch_from_url(url, dest, digest):
+def is_unreachable(error):
+    """Whether it was the server that failed, and not one file on it."""
+    if isinstance(error, urllib.error.HTTPError):
+        return False
+    # urllib wraps the socket's error, and an FTP one twice, in text.
+    causes = (error, getattr(error, "reason", None), error.__cause__)
+    return any(isinstance(e, OSError) and not isinstance(e, urllib.error.URLError) for e in causes)
+
+
+def fetch_from_url(url, dest, digest, unreachable):
+    """Download `url`. `unreachable` is the servers given up on, added to here."""
     # The member may carry %20s: a manifest field cannot hold a space.
     url, _, member = url.partition("#")
     member = urllib.parse.unquote(member)
+    server = urllib.parse.urlsplit(url).netloc
+    if server in unreachable:
+        return None, f"not tried, {server} did not answer"
     try:
-        with urllib.request.urlopen(url) as response:
+        with urllib.request.urlopen(url, timeout=TIMEOUT) as response:
             body = response.read()
     except (urllib.error.URLError, OSError) as e:
+        if is_unreachable(e):
+            unreachable.add(server)
         return None, f"download failed: {e}"
 
     if member:
@@ -105,8 +137,13 @@ def fetch_from_url(url, dest, digest):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("-n", "--dry-run", action="store_true", help="say what would be fetched, and fetch nothing")
+    args = parser.parse_args()
+
     archive = os.environ.get("EMU_ROM_ARCHIVE", DEFAULT_ARCHIVE)
     missing = []
+    unreachable = set()
 
     for relpath, digest, url in read_manifest():
         dest = ROOT / relpath
@@ -118,12 +155,23 @@ def main():
                 missing.append(relpath)
             continue
 
+        if args.dry_run:
+            src = find_in_archive(archive, relpath, digest)
+            if src is not None:
+                print(f"would copy     {relpath} (from {src})")
+            elif url is not None:
+                print(f"would download {relpath} (from {url})")
+            else:
+                print(f"MISSING  {relpath}: not in the archive, and it has no URL")
+                missing.append(relpath)
+            continue
+
         dest.parent.mkdir(parents=True, exist_ok=True)
 
         how = fetch_from_archive(archive, relpath, dest, digest)
         why = None
         if how is None and url is not None:
-            how, why = fetch_from_url(url, dest, digest)
+            how, why = fetch_from_url(url, dest, digest, unreachable)
 
         if how is not None:
             print(f"fetched  {relpath} ({how})")
@@ -133,7 +181,7 @@ def main():
 
     if missing:
         print()
-        print(f"{len(missing)} image(s) not in place:")
+        print(f"{len(missing)} image(s) " + ("with nothing to fetch:" if args.dry_run else "not in place:"))
         for relpath in missing:
             print(f"  {relpath}")
         print()

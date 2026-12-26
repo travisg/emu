@@ -68,7 +68,8 @@ tools/fetch-roms.py      # into roms/ and disks/, verified against the manifest
 ```
 
 fetches them: from a local archive if `EMU_ROM_ARCHIVE` names one, otherwise from the source that
-publishes it. An image already there is checked and never overwritten.
+publishes it. An image already there is checked and never overwritten. `--dry-run` says what it
+would do and fetches nothing.
 
 The emulator looks for them under `roms/` and `disks/` relative to the **current directory**, so
 run it from the top of the checkout. `-h` lists each system with its default ROM and its variants, and `-r` overrides the ROM.
