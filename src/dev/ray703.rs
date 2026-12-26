@@ -532,9 +532,18 @@ const FN_PUNCH_OFF: u8 = 0x3;
 /// off: the 1968 driver's `DOT 12,14`.
 const FN_PUNCH: u8 = 0x6;
 
-/// The tape devices' status word (706 UM Table 5-17). Bits 0 and 1 are the
-/// opposite sense from the teletype's bit 0: true is *not* ready.
-const TAPE_STATUS_OFF_LINE: u16 = 0x8000;
+/// The tape devices' status word (706 UM Table 5-17): bit 0 `STATUS_SELECTED`
+/// and bit 7 `STATUS_IRQ` as the teletype has them, and bit 1 the device not
+/// ready.
+///
+/// The table calls bit 0 "Controller Not Ready", which for the line printer
+/// (5-8.4.4) is the controller busy. The text beside the table takes it the
+/// other way, "has not been selected" (5-6.7) and true on a disconnect
+/// (5-6.4.1), and no program at hand agrees with the text. The initial loader
+/// (DN 393260 cards 107-111) takes the reader it was booted from to be this
+/// one if the bit is set and the teletype's if not, and X-RAY's driver (DN
+/// 390779 card 661) waits for the bit to clear before it starts either
+/// device: with the text's sense neither gets a frame.
 const TAPE_STATUS_NOT_READY: u16 = 0x4000;
 
 /// Frames a second through the reader (706 UM 5-6.1).
@@ -701,16 +710,11 @@ impl TapeReader703 {
     /// 5-6.6), and PTIOS reads a tape with that DIN and no DOT.
     pub fn din(&mut self, function: u8) -> u16 {
         if function == FN_STATUS {
-            // Off line is both bits (5-6.4.1); on line, bit 1 is no
-            // character in the buffer to transfer.
-            let ready = if !self.running {
-                TAPE_STATUS_OFF_LINE | TAPE_STATUS_NOT_READY
-            } else if self.frame.is_none() {
-                TAPE_STATUS_NOT_READY
-            } else {
-                0
-            };
-            return ready | if self.irq { STATUS_IRQ } else { 0 };
+            // Not ready is no character in the buffer to transfer, and
+            // disconnected (5-6.4.1).
+            return (if self.running { STATUS_SELECTED } else { 0 })
+                | (if self.running && self.frame.is_some() { 0 } else { TAPE_STATUS_NOT_READY })
+                | (if self.irq { STATUS_IRQ } else { 0 });
         }
         if function & FN_TRANSFER == 0 {
             return 0;
@@ -916,13 +920,17 @@ impl TapePunch703 {
         }
     }
 
-    /// The status word; the punch has nothing else to read. Bit 4, tape
-    /// supply low, is never true: the reel here does not run out.
+    /// The status word; the punch has nothing else to read. Selected is a
+    /// frame being punched, as the teletype's is a character printing: the
+    /// motor's own function does not set it, X-RAY's status routine turning
+    /// the motor on (DN 390779 card 1544) and then waiting for the bit to be
+    /// clear. Bit 4, tape supply low, is never true: the reel here does not
+    /// run out.
     pub fn din(&mut self, function: u8) -> u16 {
         if function != FN_STATUS {
             return 0;
         }
-        (if self.on_line { 0 } else { TAPE_STATUS_OFF_LINE })
+        (if self.on_line && self.busy { STATUS_SELECTED } else { 0 })
             | (if self.motor && self.spin_up == 0 { 0 } else { TAPE_STATUS_NOT_READY })
             | (if self.irq { STATUS_IRQ } else { 0 })
     }
@@ -2085,26 +2093,27 @@ mod tests {
         reader.load_tape(vec![0x11]);
         reader.dot(0x3, 0);
         assert_eq!(reader.poll(READER_FRAME), 0);
-        assert_eq!(reader.din(FN_STATUS), 0xc000);
+        assert_eq!(reader.din(FN_STATUS), 0x4000);
     }
 
-    /// Table 5-17: off line is bits 0 and 1, on line with nothing read is
-    /// bit 1, and bit 7 is a frame the program has not yet taken.
+    /// Bit 0 is the reader selected, whatever 5-6.7 says of it (see
+    /// `TAPE_STATUS_NOT_READY`), bit 1 nothing read to transfer, and bit 7 a
+    /// frame the program has not yet taken.
     #[test]
-    fn the_readers_status_says_off_line_not_ready_and_interrupting() {
+    fn the_readers_status_says_selected_not_ready_and_interrupting() {
         let mut reader = TapeReader703::new(0);
         reader.load_tape(vec![0x11, 0x22]);
-        assert_eq!(reader.din(FN_STATUS), 0xc000, "never selected");
+        assert_eq!(reader.din(FN_STATUS), 0x4000, "never selected");
         reader.dot(FN_READ_FORWARD, 0);
-        assert_eq!(reader.din(FN_STATUS), 0x4000, "moving, nothing read yet");
+        assert_eq!(reader.din(FN_STATUS), 0xc000, "moving, nothing read yet");
         reader.poll(READER_FRAME);
-        assert_eq!(reader.din(FN_STATUS), 0x0100);
-        assert_eq!(reader.din(FN_STATUS), 0x0100, "asking twice changes nothing");
+        assert_eq!(reader.din(FN_STATUS), 0x8100);
+        assert_eq!(reader.din(FN_STATUS), 0x8100, "asking twice changes nothing");
         assert_eq!(reader.din(FN_TRANSFER | FN_READ_FORWARD), 0x11);
-        assert_eq!(reader.din(FN_STATUS), 0x4000);
+        assert_eq!(reader.din(FN_STATUS), 0xc000);
         reader.poll(READER_FRAME);
         reader.dot(FN_DISCONNECT, 0);
-        assert_eq!(reader.din(FN_STATUS), 0xc000, "5-6.4.1: bits 0 and 1 become true");
+        assert_eq!(reader.din(FN_STATUS), 0x4000, "disconnected");
     }
 
     /// `DIN 13,4` takes the frame and stops the tape; `DIN 13,5` with the
@@ -2117,7 +2126,7 @@ mod tests {
         reader.poll(READER_FRAME);
         assert_eq!(reader.din(FN_TRANSFER), 0x11);
         assert_eq!(reader.poll(READER_FRAME), 0, "stopped");
-        assert_eq!(reader.din(FN_STATUS), 0xc000);
+        assert_eq!(reader.din(FN_STATUS), 0x4000);
         assert_eq!(reader.din(FN_TRANSFER | FN_READ_FORWARD), 0, "nothing in the buffer, and the tape moves");
         assert_eq!(reader.poll(READER_FRAME), 1);
         assert_eq!(reader.din(FN_TRANSFER | FN_READ_FORWARD), 0x22);
@@ -2131,7 +2140,7 @@ mod tests {
         reader.dot(FN_READ_FORWARD, 0);
         reader.poll(READER_FRAME);
         reader.load_tape(vec![0x77]);
-        assert_eq!(reader.din(FN_STATUS), 0x4000, "the old tape's frame went with it, and its interrupt");
+        assert_eq!(reader.din(FN_STATUS), 0xc000, "the old tape's frame went with it, and its interrupt");
         reader.poll(READER_FRAME);
         assert_eq!(reader.din(FN_TRANSFER | FN_READ_FORWARD), 0x77);
     }
@@ -2198,22 +2207,23 @@ mod tests {
         }
     }
 
-    /// Table 5-17 for the punch: bit 0 off line, bit 1 the motor not up to
+    /// Table 5-17 for the punch: bit 0 a frame being punched, bit 1 the motor not up to
     /// speed, bit 7 the interrupt not serviced.
     #[test]
     fn the_punchs_status_follows_the_motor_and_the_select() {
         let mut punch = punch_at_host_speed();
-        assert_eq!(punch.din(FN_STATUS), 0xc000, "off line, motor off");
+        assert_eq!(punch.din(FN_STATUS), 0x4000, "off line, motor off");
         punch.dot(FN_PUNCH_ON, 0);
-        assert_eq!(punch.din(FN_STATUS), 0);
+        assert_eq!(punch.din(FN_STATUS), 0, "the motor alone selects nothing");
         assert_eq!(punch.poll(0), 0, "5-6.5.2: no interrupt for the motor");
         punch.dot(FN_PUNCH, 0x55);
+        assert_eq!(punch.din(FN_STATUS), 0x8000);
         punch.poll(0);
         assert_eq!(punch.din(FN_STATUS), 0x0100);
         punch.dot(FN_DISCONNECT, 0);
-        assert_eq!(punch.din(FN_STATUS), 0x8000, "5-6.5.1: a disconnect leaves the motor on");
+        assert_eq!(punch.din(FN_STATUS), 0, "5-6.5.1: a disconnect leaves the motor on");
         punch.dot(FN_PUNCH_OFF, 0);
-        assert_eq!(punch.din(FN_STATUS), 0xc000);
+        assert_eq!(punch.din(FN_STATUS), 0x4000);
     }
 
     /// The motor takes a second to come up, a frame sent with it off waits
@@ -2225,10 +2235,10 @@ mod tests {
         let frame = (CLOCK_HZ / 110) as u32;
         let mut punch = TapePunch703::new(0);
         punch.dot(FN_PUNCH, 0x01);
-        assert_eq!(punch.din(FN_STATUS), 0x4000, "not up to speed");
+        assert_eq!(punch.din(FN_STATUS), 0xc000, "not up to speed");
         assert_eq!(punch.poll(hz - 1), 0);
         assert_eq!(punch.poll(1), 0, "up to speed, the frame not yet punched");
-        assert_eq!(punch.din(FN_STATUS), 0);
+        assert_eq!(punch.din(FN_STATUS), 0x8000);
         assert_eq!(punch.poll(frame - 1), 0);
         assert_eq!(punch.poll(1), 1);
         punch.dot(FN_PUNCH, 0x02);

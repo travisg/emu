@@ -185,11 +185,7 @@ X-RAY under it:
 It punches the 256 frames 00 to FF, halts for the tape to be moved to the
 reader and compares what comes back. It passes on the teletype's own punch and
 reader, which X-RAY as listed gives it, and on the high speed ones, under an
-X-RAY assembled from the same cards with `NPCH` and `NPTR` set to `YES`. That
-build is changed in one word: before it starts a device the driver waits for
-bit 0 of its status to clear, and the 706 User's Manual's reader, which is the
-one emulated, keeps that bit set until it is started. The hardware of early
-1968 may have differed; nothing at hand says.
+X-RAY assembled from the same cards with `NPCH` and `NPTR` set to `YES`.
 `../run_ray703_punch_test.py` has the session.
 
 ## FORTRAN and the math library

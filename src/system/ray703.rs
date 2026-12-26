@@ -661,8 +661,8 @@ mod tests {
         let rom = scratch_file("tapes-dio", &[0x01, 0x00]);
         let mut sys = machine("", &rom).unwrap();
         sys.set_fast_io();
-        assert_eq!(sys.io_read16(0xc0), 0xc000, "punch: off line, motor off");
-        assert_eq!(sys.io_read16(0xd0), 0xc000, "reader: off line");
+        assert_eq!(sys.io_read16(0xc0), 0x4000, "punch: off line, motor off");
+        assert_eq!(sys.io_read16(0xd0), 0x4000, "reader: off line");
         sys.io_write16(0xce, 0x8a); // DOT 12,14
         assert_eq!(sys.poll_interrupt_lines(0), 1, "punched, on level 0");
         assert_eq!(sys.io_read16(0xc0), 0x0100);

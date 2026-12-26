@@ -25,16 +25,11 @@ drivers' shared-level service loop and gives units 5 and 4 the high speed
 punch and reader. No object code was printed for those cards, and this is
 what runs them.
 
-One word of that build is changed, the skip at 0E9. The driver waits there
-for bit 0 of the device's status to clear before it starts it, as it would
-for a teletype still busy. The reader in the 706 User's Manual (5-6.7), the
-one emulated, has bit 0 set until it is selected, and the driver is what
-would select it: as listed it waits for ever. Whether the reader of February
-1968 was another or the driver was never right, nothing at hand says.
+The driver holds the devices to bit 0 of their status: at 0E9 it waits for the
+bit to clear before it starts either one, having turned the punch's motor on.
 
-Negative controls, each of which must FAIL: PUNCH_CONTROL=frame (a frame of
-the punched tape changed before it is read) and =unpatched (the word at 0E9
-as listed).
+Negative control, which must FAIL: PUNCH_CONTROL=frame, a frame of the punched
+tape changed before it is read.
 """
 
 import concurrent.futures
@@ -56,12 +51,11 @@ DIAG_DIR = os.path.abspath(os.environ.get('DIAG_DIR', os.path.join(ROOT, 'roms',
 LISTING = os.path.join(HERE, '703', 'listings', '390779_XRAY_listing.txt')
 LOG_FILE = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(HERE, 'ray703_punch_test.log')
 CONTROL = os.environ.get('PUNCH_CONTROL', '')
-CONTROLS = ('frame', 'unpatched')
+CONTROLS = ('frame',)
 
 TAPE = '390444B.bin'
 # The words behind its halts: ready to punch, ready to read, and an error.
 START, TO_PUNCH, TO_READ, ERROR = 0x8be, 0x8cd, 0x8ea, 0x90d
-READY = 0xe9
 FRAMES = b'\x8a\x01\x00' + bytes(range(256)) + b'\x8d'
 
 
@@ -115,10 +109,6 @@ def run(name, workdir, log):
                 f.write(frames)
             emu.tape(reader, path)
 
-        if fast and CONTROL != 'unpatched':
-            if emu.memw(READY, 1) != [0x0820]:
-                raise Failed('no SAM at %04X' % READY)
-            emu.writew(READY, [0x0900])     # NOP, so the JMP behind it is taken
         emu.set_reg('PC', 0x40)
         session.until(prompt, 'starting X-RAY')
         session.directive('AL', fill)
