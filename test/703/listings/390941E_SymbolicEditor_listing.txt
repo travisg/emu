@@ -1,0 +1,1323 @@
+RAYTHEON 700 PROGRAMMING SYSTEMS -- SYMBOLIC PROGRAM EDITOR - BASIC
+DRAWING 390941, REVISION E, 06/15/70   ID CODE BNV   LABEL SYMEDB
+(assembled by SYM II; AUTHOR: GENE)
+
+Transcribed by hand from 390941E_SymbolicProgramEditor_Feb68.pdf, 400 dpi, PDF
+pages 32-63, printed as PAGE 2 through PAGE 33. PAGE 30 has its heading and
+nothing else.
+
+The sheet is the initial loader's (393260_InitialLoader_listing.txt): a
+four-digit address, the word, the card number and the card, SUBR's number on
+its second line, NOP as 0A10, a symbol table of names and values. The cards
+of an untaken conditional are left out with their TRUE and ENDC, so there are
+gaps in the card numbers. This assembly is SYSTEM IS BASIC, for X-RAY.
+
+The printer slashes the letter O and leaves the digit 0 plain. A comma and a
+period at the end of a comment are the same oval, and are commas here. On
+cards 450, 709, 947, 989 and 1026 it printed M as a closing bracket; those
+are M here, as the words beside them have it. Cards 290 and 300 end HIGH [
+and DIRECTIVE B, where the sense wants a question mark. The figure after SSW
+on card 1034 cannot be read. The misspellings are the author's.
+
+The card sequence field at the right margin (NVD00000 to NVE11340) is left
+out; its third letter is the revision a card came in with, B, D or E.
+
+================================================================
+PAGE 2      SYMBOLIC EDITOR BASIC REV E 06/15/70
+
+                   1  'SYMBOLIC EDITOR BASIC REV E 06/15/70
+         0000      2  NOTBASIC  EQU   0
+         0001      3  BASIC     EQU   1
+                   4  *   FOLLOWING CARDS ARE NOT A PERMANENT
+                   5  *   PART OF THE DECK AND ARE THEREFORE
+                   6  *   NOT SEQUENCED
+                   7  *=
+         0001      8  SYSTEM    IS    BASIC
+                   9            ORIG  X'80'
+         0000     10  ALPH      EQU   0
+         0009     11  READ      EQU   9
+         000B     12  REAK      EQU   X'B'
+         000E     13  WRIT      EQU   X'E'
+         0001     14  SYSI      EQU   1
+         0002     15  PRIN      EQU   2
+         0003     16  LIST      EQU   3
+         0004     17  BIN       EQU   4
+         0005     18  BOUT      EQU   5
+         0040     19  XRAY      EQU   X'40'
+         004E     20  RWND      EQU   X'4E'
+         005A     21  ULIM      EQU   X'5A'
+         0046     22  STAT      EQU   X'46'
+         0044     23  DOIO      EQU   X'44'
+         0042     24  OPEN      EQU   X'42'
+         0050     25  WEOF      EQU   X'50'
+    0080 90D8     26  PATCH     LDX   STGT
+    0081 8085     27            LDW   STP
+    0082 70D7     28            STW   STG
+    0083 11AF     29            JMP   G1
+    0084 C2C5     30  BE        D     'BE'
+    0085 00D8     31  STP       D     STGT
+    0086 8000     32  BIT0      D     X'8000'
+    0087 008D     33  CR        D     X'8D'
+    0088 000F     34  M4        D     X'F'
+    0089 CFD6     35  OV        D     'OV'
+    008A 001F     36  ONEF      D     X'1F'
+    008B D1BF     37  Q         D     X'D1BF'
+    008C 0097     38  INAD      D     INBF
+    008D 0028     39  WC        D     40
+    008E 048F     40  STGS      D     ENDE+1
+    008F A0A0     41  BK        D     X'A0A0'
+    0090 0002     42  TWO       D     2
+    0091 0003     43  THRE      D     3
+    0092 00E0     44  EZRO      D     X'E0'
+    0093 00DF     45  DF        D     X'DF'
+    0094 00FF     46  FF        D     X'FF'
+    0095 0000     47  II        D     0
+    0096 00A0     48  KK        D     X'00A0'
+    0097          49  INBF      RES   40
+    00BF FFFF     50  ENBF      D     X'FFFF'
+    00C0          51  FIT       RES   8
+    00C8          52  FIT2      RES   8
+    00D0 0000     53  PKNT      D     0
+    00D1 0000     54  SGSV      D     0
+    00D2 0000     55  ENSW      D     0
+    00D3 0000     56  ERSW      D     0
+
+================================================================
+PAGE 3      SYMBOLIC EDITOR BASIC REV E 06/15/70
+
+    00D4 0000     57  BIGE      D     0
+    00D5 0000     58  DBIG      D     0
+    00D6 0000     59  CTOG      D     0
+    00D7 0000     60  STG       D     0
+    00D8 0000     61  STGT      D     0
+    00D9 0000     62  BCP       D     0
+    00DA 0000     63  FSSW      D     0
+    00DB 0000     64  FIT5      D     0
+    00DC 0000     65  SKTR      D     0
+    00DD 0000     66  SDKT      D     0
+    00DE 0000     67  RFLG      D     0
+    00DF 0000     68  IFLG      D     0
+    00E0 0000     69  LOW       D     0
+    00E1 0000     70  HIGH      D     0
+    00E2 0000     71  STR       D     0
+    00E3 0000     72  POFLG     D     0
+    00E4 0000     73  ENS1      D     0
+
+================================================================
+PAGE 4      BEGINNING
+
+                  74  '         BEGINNING
+    00E5          75  START     RES   0
+    00E5 237F     76            JSX   RESET
+    00E6          77  STRT      RES   0
+                  78            TRUE  SYSTEM=BASIC
+    00E6 247B     79            JSX   OPEN2
+    00E7 0084     80            D     BE
+    00E8 03F6     81            D     ONE
+    00E9 003E     82            D     X'3E'             LIST UNIT
+                  83            ENDC
+    00EA 2044     87            JSX   DOIO,FIT2
+    00EB 80C8
+    00EC 2046     88            JSX   STAT,FIT2
+    00ED 80C8
+
+================================================================
+PAGE 5      READ AND PROCESS EDIT DIRECTIVE
+
+                  89  '         READ AND PROCESS EDIT DIRECTIVES
+                  90  *
+                  94            TRUE  SYSTEM=BASIC
+    00EE 2485     95            JSX   OPEN1
+    00EF 0097     96            D     INBF
+    00F0 008D     97            D     WC
+    00F1 001B     98            D     X'1B'
+                  99            ENDC
+    00F2 808E    100            LDW   STGS              BEGIN STRING AT
+    00F3 70D5    101            STW   DBIG              END OF EDITOR
+    00F4 B3F6    102            SUB   ONE
+    00F5 70D1    103            STW   SGSV
+    00F6 80D5    104  N5        LDW   DBIG              UP-SPACE POINTERS
+    00F7 70D7    105            STW   STG
+    00F8 23C5    106            JSX   SORD              READ A DIRECTIVE
+    00F9 23EC    107            JSX   GNC               GET 1ST CHAR
+    00FA 07AB    108            CLB   X'AB'             IS PLUS
+    00FB 0860    109            SEQ                     SIGN ?
+    00FC 113E    110            JMP   QRO               NO
+    00FD 80D7    111  N4        LDW   STG               ANY ROOM ?
+    00FE A08D    112            ADD   WC                IN CORE ?
+    00FF B05A    113            SUB   ULIM
+    0100 0820    114            SAM
+    0101 1147    115            JMP   FOGT              NO
+    0102 90D7    116            LDX   STG               YES, UP STRING
+    0103 0401    117            IXS   1                 POINTER
+    0104 0A10    118            NOP
+    0105 60D7    119            STX   STG
+    0106 23EC    120            JSX   GNC               WHAT DIRECTIVE ?
+    0107 07C5    121            CLB   'E'               END OF DIRECTIVES ?
+    0108 0870    122            SNE
+    0109 114E    123            JMP   GOG               YES
+    010A 07D8    124            CLB   'X'               NO,RETURN TO XRAY ?
+    010B 0870    125            SNE
+    010C 1040    126            JMP   XRAY              YES
+    010D 240C    127  N1        JSX   ISDG              NO,SHOULD BE DIGIT
+    010E 1110    128            JMP   $+2               YES,GOOD
+    010F 113E    129            JMP   QRO               NO,BAD
+    0110 23B2    130            JSX   PNUM              CONVERT IT,
+    0111 814D    131            LDW   VALU              PUT CONVERTED
+    0112 90D7    132            LDX   STG               DIGITS IN
+    0113 7800    133            STW * 0                 STRING,
+    0114 0401    134            IXS   1                 UP POINTER
+    0115 0A10    135            NOP
+    0116 60D7    136            STX   STG
+    0117 2415    137            JSX   ISBK              END OF DIRECTIVE
+    0118 1124    138            JMP   N2                YES
+    0119 80D6    139            LDW   CTOG              NO,HAVE WE READ
+    011A 0800    140            SAZ                     A COMMA YET ?
+    011B 113E    141            JMP   QRO               YES, BAD
+    011C 840B    142            LDW   CHR               NO, WHAT IS IT ?
+    011D 07AC    143            CLB   X'AC'             COMMA ?
+    011E 0860    144            SEQ
+    011F 113E    145            JMP   QRO               NO,BAD
+    0120 0140    146            CXA                     YES,SET COMMA
+    0121 70D6    147            STW   CTOG              TOGGLE
+
+================================================================
+PAGE 6      READ AND PROCESS EDIT DIRECTIVE
+
+    0122 23EC    148            JSX   GNC               GET A CHAR
+    0123 110D    149            JMP   N1                AND GO
+    0124 80D7    150  N2        LDW   STG               COMPUTE
+    0125 B0D5    151            SUB   DBIG              DIRECTIVE
+    0126 90D5    152            LDX   DBIG              FLAG AND
+    0127 C14C    153            ORI   NA                PLACE IT
+    0128 7800    154            STW * 0
+    0129 23C5    155  N3        JSX   SORD              READ A CORRECTION
+    012A 23EC    156            JSX   GNC               STATEMENT ?
+    012B 07AB    157            CLB   X'AB'             PLUS SGIN ?
+    012C 0870    158            SNE
+    012D 1132    159            JMP   N6                YES
+    012E 23D2    160            JSX   ISEN              NO, IS END REC ?
+    012F 229C    161            JSX   COMS              NO,COMPRESS AND STRING
+    0130 60D6    162            STX   CTOG              STE COMMA TOGGLE
+    0131 1129    163            JMP   N3                MORE
+    0132 80D6    164  N6        LDW   CTOG              COMMA TOGGLE SET ?
+    0133 0800    165            SAZ
+    0134 1136    166            JMP   $+2               YES
+    0135 113E    167            JMP   QRO               NO, BAD
+    0136 90D1    168            LDX   SGSV              END STRING
+    0137 0100    169            CLR                     BY ZEROING
+    0138 7800    170            STW * 0                 LAST LINK
+    0139 80D7    171            LDW   STG               RESET
+    013A 70D5    172            STW   DBIG              POINTERS
+    013B 0100    173            CLR                     RESET
+    013C 70D6    174            STW   CTOG              TOGGLE
+    013D 10FD    175            JMP   N4
+    013E         176  QRO       RES   0
+                 180            TRUE  SYSTEM=BASIC
+    013E 8476    181            LDW   AQ                STUFF
+    013F 70C8    182            STW   FIT2                    ERROR MESSAGE
+    0140 2044    183            JSX   DOIO,FIT2                 OUTPUT A Q
+    0141 80C8
+                 184            ENDC
+    0142 2046    185            JSX   STAT,FIT2
+    0143 80C8
+    0144 0100    186            CLR
+    0145 70D6    187            STW   CTOG
+    0146 10F6    188            JMP   N5                BEGINNING
+                 189  *
+    0147         190  FOGT      RES   0
+                 194            TRUE  SYSTEM=BASIC
+    0147 8477    195            LDW   AOV               STUFF
+    0148 70C8    196            STW   FIT2                    ERROR MESSAGE
+    0149 2044    197            JSX   DOIO,FIT2                 OUTPUT AN OV
+    014A 80C8
+                 198            ENDC
+    014B 1040    199            JMP   XRAY              MESSAGE, XRAY
+    014C 9A00    200  NA        D     X'9A00'
+    014D 0000    201  VALU      D     0
+
+================================================================
+PAGE 7      INPUT SOURCE TEXT
+
+                 202  '         INPUT SOURCE TEXT
+    014E 80D7    203  GOG       LDW   STG
+    014F B3F6    204            SUB   ONE
+    0150 70D7    205            STW   STG
+    0151 70D8    206            STW   STGT
+    0152 70D6    207            STW   CTOG
+    0153 0100    208            CLR
+    0154 70DD    209            STW   SDKT
+    0155 716C    210            STW   SUKT
+                 211            TRUE  SYSTEM=BASIC
+    0156 2485    212  R         JSX   OPEN1
+    0157 0097    213            D     INBF
+    0158 008D    214            D     WC
+    0159 0029    215            D     X'29'
+                 216            ENDC
+    015A 80D7    222  AGAN      LDW   STG               ADD OF NEXT STRING
+    015B A08D    223            ADD   WC                PLUS 40
+    015C B05A    224            SUB   ULIM
+    015D 0820    225            SAM                     OK THERE'S ROOM
+    015E 116D    226            JMP   EDIT              NO ROOM
+    015F 23C5    227            JSX   SORD              GET A RECORD
+    0160 916C    228            LDX   SUKT
+    0161 0401    229            IXS   1
+    0162 0A10    230            NOP
+    0163 616C    231            STX   SUKT
+    0164 23EC    232            JSX   GNC               PICK UP 1ST CHAR
+    0165 23D2    233            JSX   ISEN              IS END REC? SET ENSW
+    0166 229C    234            JSX   COMS              COMPRESS AND STRING
+    0167 80D2    235            LDW   ENSW
+    0168 70E4    236            STW   ENS1
+    0169 0800    237            SAZ
+    016A 116D    238            JMP   EDIT              END OF SOURCE
+    016B 115A    239            JMP   AGAN
+    016C 0000    240  SUKT      D     0
+
+================================================================
+PAGE 8      EDIT
+
+                 241  '         EDIT
+    016D         242  EDIT      RES   0
+    016D 90D1    243            LDX   SGSV              ZERO THE LAST
+    016E 0100    244            CLR                     LINK
+    016F 7800    245            STW * 0
+    0170 908E    246            LDX   STGS              BEGINNING OF
+    0171 0100    247  E         CLR                     DIRECTIVES,
+    0172 70DE    248            STW   RFLG              RESET REPLACE
+    0173 70DF    249            STW   IFLG              AND INSERT FLAGS,
+    0174 8800    250            LDW * 0                 A DIRECTIVE ?
+    0175 0A48    251            SRC   8
+    0176 079A    252            CLB   X'9A'
+    0177 0860    253            SEQ
+    0178 11A7    254            JMP   CK                NO,FIND ONE
+    0179 8801    255            LDW * 1                 YES,GET LOW
+    017A 70E0    256            STW   LOW               REFERENCE,
+    017B F16C    257            CMW   SUKT              IN RANGE OF
+    017C 0890    258            SLE                     SOURCE ?
+    017D 11A7    259            JMP   CK                NO
+    017E 8800    260            LDW * 0                 YES,INSERT
+    017F 0702    261            CLB   2                 TYPE DIR ?
+    0180 0860    262            SEQ
+    0181 1195    263            JMP   DLRP              NO,DELETE-REPLACE
+    0182 80DD    264  INST      LDW   SDKT              IS LOW IN
+    0183 F0E0    265            CMW   LOW               RANGE ?
+    0184 0890    266            SLE
+    0185 11A7    267            JMP   CK                NO
+    0186 60DF    268            STX   IFLG              YES, SET INSERT FLAG
+    0187 0100    269            CLR                     ZERO HIGH
+    0188 70E1    270            STW   HIGH              REFERENCE,
+    0189 0140    271            CXA                     POINT BCP AT
+    018A A090    272            ADD   TWO               INFO TO BE
+    018B 70D9    273            STW   BCP               INSERTED,
+    018C 80E0    274            LDW   LOW               IS PLUS ZERO
+    018D 0800    275            SAZ                     TYPE INSERT ?
+    018E 11AE    276            JMP   GIN               NO,MAKE INSERT,
+                 277  *                                 YES,+0 INSERT,
+    018F 80D8    278            LDW   STGT              MAKE THE INSERT
+    0190 70E2    279            STW   STR               STRING THE 1ST
+    0191 9085    280            LDX   STP               STRING,
+    0192 80D9    281            LDW   BCP
+    0193 7800    282            STW * 0
+    0194 11D3    283            JMP   G4
+                 284  *
+                 285  *
+    0195 8802    286  DLRP      LDW * 2                 PICK UP HIGH
+    0196 70E1    287            STW   HIGH              REFERENCE,
+    0197 80E0    288            LDW   LOW               IS LOW LESS THAN
+    0198 F0E1    289            CMW   HIGH              OR EQUAL TO
+    0199 0890    290            SLE                     HIGH [
+    019A 11A7    291            JMP   CK                NO, BAD
+    019B 0140    292            CXA                     POINT BCP AT
+    019C A091    293            ADD   THRE              INFO TO BE
+    019D 70D9    294            STW   BCP               INSERTED
+    019E F0D5    295            CMW   DBIG              IS LAST DIRECTIVE ?
+    019F 0840    296            SLS
+
+================================================================
+PAGE 9      EDIT
+
+    01A0 11AE    297            JMP   GIN               YES, MUST BE DELETE
+    01A1 8803    298            LDW * 3                 NO
+    01A2 0A48    299            SRC   8                 IS NEXT AN EDIT
+    01A3 079A    300            CLB   X'9A'             DIRECTIVE B,
+    01A4 0860    301            SEQ
+    01A5 60DE    302            STX   RFLG              NO, MUST BE REPLACE
+    01A6 11AE    303            JMP   GIN               YES
+                 304  *
+    01A7 0140    305  CK        CXA                     MOVE THROUGH
+    01A8 A3F6    306  CK1       ADD   ONE               DIRECTIVES TO
+    01A9 F0D5    307  CK2       CMW   DBIG              THE NEXT LOGICAL
+    01AA 0840    308            SLS                     ONE,
+    01AB 1206    309            JMP   POUT              FINISHED
+    01AC 0130    310            CAX
+    01AD 1171    311            JMP   E
+
+================================================================
+PAGE 10     GIN   SOURCE STATEMENT STRINGS
+
+                 312  '         GIN   SOURCE STATEMENT STRINGS
+    01AE         313  GIN       RES   0
+    01AE 1080    314            JMP   PATCH
+    01AF 8801    315  G1        LDW * 1                 STATEMENT NUMBER,
+    01B0 F0E0    316            CMW   LOW               LOOP TILL LOW REF
+    01B1 0840    317            SLS                     IS FOUND,
+    01B2 11B6    318            JMP   G2
+                 319  *
+    01B3 60D7    320            STX   STG
+    01B4 9800    321            LDX * 0
+    01B5 11AF    322            JMP   G1
+                 323  *
+    01B6 0880    324  G2        SGR
+    01B7 11CC    325            JMP   EQUL              FOUND IT,
+    01B8 80DF    326            LDW   IFLG              ARE ABOVE IT,
+    01B9 0800    327            SAZ                     INSERTING ?
+    01BA 1204    328            JMP   G9                YES,ERROR,SKIP IT,
+    01BB 80DD    329            LDW   SDKT              NO,IN RANGE ?
+    01BC F0E1    330            CMW   HIGH
+    01BD 0890    331            SLE
+    01BE 11CA    332            JMP   G3                NO,GET MORE
+    01BF 8801    333  FS1       LDW * 1
+    01C0 0840    334            SLS                     NOT THERE ?
+    01C1 1204    335            JMP   G9                MISSED IT,GO ON
+    01C2 F0E1    336            CMW   HIGH
+    01C3 0870    337            SNE
+    01C4 11C7    338            JMP   $+3
+    01C5 9800    339            LDX * 0
+    01C6 11BF    340            JMP   FS1
+    01C7 8800    341            LDW * 0                 NEW BEGINNING FOR
+    01C8 9085    342            LDX   STP               SOURCE STRING
+    01C9 7800    343            STW * 0
+    01CA 80D9    344  G3        LDW   BCP
+    01CB 11A9    345            JMP   CK2
+                 346  *
+    01CC 80E1    347  EQUL      LDW   HIGH              INSERTING ?
+    01CD 0800    348            SAZ
+    01CE 11DA    349            JMP   G5                NO
+    01CF 8800    350  INSR      LDW * 0                 YES
+    01D0 70E2    351            STW   STR               STRING IT IN
+    01D1 80D9    352            LDW   BCP
+    01D2 7800    353            STW * 0
+    01D3 0130    354  G4        CAX                     LOOK FOR END
+    01D4 8800    355            LDW * 0                 OF STRING,
+    01D5 0800    356            SAZ
+    01D6 11D3    357            JMP   G4
+    01D7 80E2    358            LDW   STR               FOUND IT
+    01D8 7800    359            STW * 0
+    01D9 11A7    360            JMP   CK                DONE
+    01DA 80DE    361  G5        LDW   RFLG
+    01DB 0800    362            SAZ
+    01DC 11F0    363            JMP   RPLC              YES,REPLACE
+    01DD 816C    364            LDW   SUKT              NO
+    01DE F0E1    365            CMW   HIGH
+    01DF 0880    366            SGR
+    01E0 11EC    367            JMP   G6                NO
+
+================================================================
+PAGE 11     GIN   SOURCE STATEMENT STRINGS
+
+    01E1 8801    368  FS2       LDW * 1
+    01E2 F0E1    369            CMW   HIGH
+    01E3 0870    370            SNE
+    01E4 11E7    371            JMP   $+3
+    01E5 9800    372            LDX * 0
+    01E6 11E1    373            JMP   FS2
+    01E7 8800    374            LDW * 0                 DELETE
+    01E8 90D7    375            LDX   STG
+    01E9 7800    376            STW * 0
+    01EA 80D9    377  G7        LDW   BCP
+    01EB 11A9    378            JMP   CK2               DONE
+    01EC 90D7    379  G6        LDX   STG               DELETE OVERLAP,
+    01ED 0100    380            CLR                     DELETE TO END OF
+    01EE 7800    381            STW * 0                 SOURCE STRING,
+    01EF 11EA    382            JMP   G7
+                 383  *
+    01F0 80E1    384  RPLC      LDW   HIGH              IS HIGH REFERENCE
+    01F1 F16C    385            CMW   SUKT              IN RANGE ?
+    01F2 0890    386            SLE
+    01F3 1200    387            JMP   G8                NO
+    01F4 8801    388  FS3       LDW * 1
+    01F5 F0E1    389            CMW   HIGH
+    01F6 0870    390            SNE
+    01F7 11FA    391            JMP   $+3
+    01F8 9800    392            LDX * 0
+    01F9 11F4    393            JMP   FS3
+    01FA 8800    394            LDW * 0                 STRING TO THE
+    01FB 70E2    395            STW   STR               NEW TEXT,
+    01FC 90D7    396            LDX   STG
+    01FD 80D9    397            LDW   BCP
+    01FE 7800    398            STW * 0
+    01FF 11D3    399            JMP   G4
+    0200 90D7    400  G8        LDX   STG               ATTACH NEW TEXT
+    0201 80D9    401            LDW   BCP               TO END OF SOURCE
+    0202 7800    402            STW * 0                 TEXT,
+    0203 11A8    403            JMP   CK1
+                 404  *
+    0204 80D9    405  G9        LDW   BCP
+    0205 11A8    406            JMP   CK1
+
+================================================================
+PAGE 12     PUNCH OUT
+
+                 407  '         PUNCH OUT
+         0206    408  POUT      EQU   $
+                 409            TRUE  SYSTEM=BASIC
+    0206 2485    410            JSX   OPEN1
+    0207 0097    411            D     INBF
+    0208 008D    412            D     WC
+    0209 005E    413            D     X'5E'
+    020A 247B    414            JSX   OPEN2
+    020B 0095    415            D     II
+    020C 0090    416            D     TWO
+    020D 005E    417            D     X'5E'             FUNCTION CODE AND LOGICAL UNIT NUMBER
+                 418            ENDC
+                 430            TRUE  SYSTEM=BASIC
+    020E 5005    431            LDB   5                 SEE WHAT BOUT IS ASSIGNED TO
+    020F 07E0    432            CLB   X'E0'
+                 433            ENDC
+    0210 0860    434            SEQ                     BOUT=TTY ?
+    0211 1216    435            JMP   POUT1             NO, HSP
+    0212 0100    436            CLR                     YES
+    0213 70E3    437            STW   POFLG
+    0214 2420    438            JSX   PAUS,2
+    0215 8002
+    0216 80CE    439  POUT1     LDW   FIT2+6            SET SPECIAL
+    0217 C086    440            ORI   BIT0              FORMAT
+    0218 70CE    441            STW   FIT2+6            BIT
+    0219 80DA    442            LDW   FSSW              IS 1ST TIME ?
+    021A 0800    443            SAZ                     YES
+    021B 1246    444            JMP   A                 NO
+    021C 70DC    445            STW   SKTR              ZERO STATE, COUNT
+    021D 60DA    446            STX   FSSW              TURN OFF 1ST SW,
+                 450            TRUE  SYSTEM=BASIC
+    021E 5005    451            LDB   5                 CHECK BOUT UNIT
+    021F 0AA4    452            SRL R 4
+    0220 0709    453            CLB   9                 DO WE HAVE CASSETTES
+    0221 0860    454            SEQ                     YES
+    0222 122A    455            JMP   BOUTPT            BYPASS REWIND
+    0223 0100    456            CLR
+    0224 065D    457            LLB   X'5D'             SETUP FIOT FOR REWIND
+    0225 70C2    458            STW   FIT+2             SET FIOT
+    0226 2044    459            JSX   DOIO,FIT          REWIND THE LITTLE DEVIL
+    0227 80C0
+    0228 2046    460            JSX   STAT,FIT
+    0229 80C0
+                 461            ENDC
+                 462            TRUE  SYSTEM=BASIC
+    022A 5005    463  BOUTPT    LDB   5                 GET BOUT UNIT
+    022B 0AA4    464            SRL R 4                 FORMAT IT
+    022C 741E    465            STW   PTFLG             SET PAPERTAPE FLAG
+    022D 070E    466            CLB   X'E'              HARDWARE DEVICE CODE FOR TTY
+    022E 0870    467            SNE
+    022F 1233    468            JMP   PAS
+    0230 070D    469            CLB   X'D'              HARDWARE DEVICE CODE FOR HS READER
+                 470            ENDC
+    0231 0860    481            SEQ
+    0232 1243    482            JMP   POUT2             NO
+    0233 0100    483  PAS       CLR                     YES, SET FLAG TO ZERO
+
+================================================================
+PAGE 13     PUNCH OUT
+
+    0234 741E    484            STW   PTFLG
+                 485            TRUE  SYSTEM=BASIC
+    0235 2441    486            JSX   FILL,ZROW
+    0236 8479
+    0237 2485    487            JSX   OPEN1             STUFF FIOT WITH APPROPRIATE DATA
+    0238 0097    488            D     INBF              BUFFER
+    0239 008D    489            D     WC                WORD COUNT
+    023A 005E    490            D     X'5E'             LOGICAL UNIT
+    023B 2044    491            JSX   DOIO,FIT
+    023C 80C0
+                 492            ENDC
+                 500            TRUE  SYSTEM=BASIC
+    023D 247B    501            JSX   OPEN2
+    023E 0087    502            D     CR
+    023F 03F6    503            D     ONE
+    0240 005E    504            D     X'5E'
+    0241 2044    505            JSX   DOIO,FIT2
+    0242 80C8
+                 506            ENDC
+    0243 808F    507  POUT2     LDW   BK
+    0244 7095    508            STW   II
+    0245 312C    509            STB   KK
+    0246 80D8    510  A         LDW   STGT              PICK UP BEGINNING
+    0247 70D7    511            STW   STG               OF TEXT TO PUNCH,
+                 512  *
+                 513  *         GET A RECORD
+    0248 0800    514  GAR       SAZ                     END OF STRING ?
+    0249 124B    515            JMP   $+2               NO
+    024A 1261    516            JMP   FINE              YES
+    024B 0130    517            CAX                     IS LINK TO
+    024C 8800    518            LDW * 0                 NEXT STRING,
+    024D 70D7    519            STW   STG               SAVE IT
+    024E 0100    520            CLR                     RESET END RECORD
+    024F 70D3    521            STW   ERSW              SWITCH,
+    0250 0402    522            IXS   2                 FIND TEXT
+    0251 0A10    523            NOP
+    0252 6300    524            STX   XSV
+    0253 2441    525            JSX   FILL,BK
+    0254 808F
+    0255 2303    526            JSX   DCOM              EXPAND TEXT REC, PUNCH
+    0256 808C    527            LDW   INAD
+    0257 0911    528            SLA   1
+    0258 70D4    529            STW   BIGE
+    0259 23EC    530            JSX   GNC
+    025A 23D2    531            JSX   ISEN
+    025B 80D2    532            LDW   ENSW
+    025C 0800    533            SAZ
+    025D 1261    534            JMP   FINE
+    025E 80D7    535            LDW   STG
+    025F 1248    536            JMP   GAR
+    0260 0000    537  TSAV      D     0
+                 538  *
+                 539  *         FINISH
+    0261 80E4    540  FINE      LDW   ENS1
+    0262 0800    541            SAZ
+    0263 1274    542            JMP   DONE              YES
+
+================================================================
+PAGE 14     PUNCH OUT
+
+    0264 80D5    543  F1        LDW   DBIG              RESET TEXT
+    0265 70D7    544            STW   STG               POINTER,
+    0266 70D8    545            STW   STGT
+    0267 816C    546            LDW   SUKT              SET TEXT COUNTERS
+    0268 A3F6    547            ADD   ONE
+    0269 80E3    548            LDW   POFLG
+    026A 0800    549            SAZ
+    026B 126F    550            JMP   $+4
+    026C 70DD    551            STW   SDKT
+    026D 2420    552            JSX   PAUS,3            TUTN OFF PUNCH
+    026E 8003
+    026F 0100    553            CLR
+    0270 70D3    554            STW   ERSW
+    0271 70C6    555            STW   FIT+6
+    0272 03C3    556            DOT   X'C',3            TURN OFF HSP
+    0273 1156    557            JMP   R                 READ IN MORE SOURCE
+                 558  *
+         0274    559  DONE      EQU   $
+    0274 2046    560            JSX   STAT,FIT
+    0275 80C0
+    0276 2050    561            JSX   WEOF,FIT
+    0277 80C0
+    0278 2046    562            JSX   STAT,FIT
+    0279 80C0
+    027A 841E    563            LDW   PTFLG
+    027B 0800    564            SAZ                     IS BOUT PAPER TAPE
+                 565            TRUE  SYSTEM=BASIC
+    027C 127F    566            JMP   $+3               NO
+                 567            ENDC
+                 572            TRUE  SYSTEM=BASIC
+    027D 2441    573            JSX   FILL,ZROW         LEADER CALL-ZERO BUFFER
+    027E 8479
+    027F 2485    574            JSX   OPEN1
+    0280 0097    575            D     INBF
+    0281 008D    576            D     WC
+    0282 005E    577            D     X'5E'
+    0283 2044    578            JSX   DOIO,FIT
+    0284 80C0
+                 579            ENDC
+    0285 2046    580            JSX   STAT,FIT
+    0286 80C0
+                 584            TRUE  SYSTEM=BASIC
+    0287 5005    585            LDB   5                 GET BOUT
+    0288 0AA4    586            SRL R 4
+    0289 0709    587            CLB   9                 IS IT CASSESSETTES
+    028A 0860    588            SEQ                     YES
+    028B 1291    589            JMP   $+6               DON'T REWIND PAPERTAPE
+    028C 0100    590            CLR
+    028D 065D    591            LLB   X'5D'             SEND FUNCTION CODE
+    028E 70C2    592            STW   FIT+2             STUFF FIOT
+    028F 2044    593            JSX   DOIO,FIT          REWIND
+    0290 80C0
+                 594            ENDC
+    0291 2046    595            JSX   STAT,FIT
+    0292 80C0
+    0293 80E3    596            LDW   POFLG
+
+================================================================
+PAGE 15     PUNCH OUT
+
+    0294 0800    597            SAZ
+    0295 1299    598            JMP   $+4
+    0296 2420    599            JSX   PAUS,3            TUTN OFF PUNCH
+    0297 8003
+    0298 03C3    600            DOT   X'C',3            TURN OFF HSP
+    0299 237F    601            JSX   RESET
+    029A 10E6    602            JMP   STRT              EDIT MORE ?
+
+================================================================
+PAGE 16     SUBROUTINE TO COMPRESS BLANKS,
+
+                 603  '         SUBROUTINE TO COMPRESS BLANKS,
+                 604  *         AND STRING SOURCE RECORD IN MEM,
+                 605  *
+    029B 0000
+    029C 629B    606  COMS      SUBR
+    029D 80D7    607            LDW   STG               WORD ADD OF NEXT LOC
+    029E A3F6    608            ADD   ONE               IN STRING
+    029F 0130    609            CAX                     PUT RECORD
+    02A0 816C    610            LDW   SUKT              COUNT IN
+    02A1 7800    611            STW * 0                 STRING
+    02A2 0140    612            CXA
+    02A3 A3F6    613            ADD   ONE
+    02A4 0911    614            SLA   1                 MAKE BYTE ADD
+    02A5 72DA    615            STW   MOV+3             STORE IN MOVE COMMD,
+    02A6 808C    616            LDW   INAD              WORD ADD OF IN BUFF
+    02A7 0911    617            SLA   1                 MAKE BYTE ADD PUT IN
+    02A8 70D4    618            STW   BIGE              BUFF POINTER,
+    02A9 0130    619            CAX
+    02AA 62D9    620            STX   MOV+2             SET MOVE COMMD,
+    02AB 60D9    621  PKUP      STX   BCP               ANOTHER BUFF POINTER
+    02AC 5800    622            LDB * 0                 PICK UP A CHAR,
+    02AD 07FF    627            CLB   X'FF'             IS END OF
+    02AE 0870    628            SNE                     BUFF?
+    02AF 12E4    629            JMP   ENRC              YES
+    02B0 07A0    630            CLB   ' '               NO, IS BLANK ?
+    02B1 0860    631            SEQ
+    02B2 0401    632            IXS   1                 NO
+    02B3 12B5    633            JMP   PSET              YES,PROCESS THEM
+    02B4 12AB    634            JMP   PKUP              GET ANOTHER CHAR,
+    02B5 60D9    635  PSET      STX   BCP               SET POINTER AT BLANKS
+    02B6 0401    636  KBKS      IXS   1
+    02B7 0A10    637            NOP
+    02B8 5800    638            LDB * 0                 PICK UP NEXT CHAR,
+    02B9 07FF    643            CLB   X'FF'             IS END OF BUFF ?
+    02BA 0870    644            SNE
+    02BB 12E4    645            JMP   ENRC              YES
+    02BC 07A0    646            CLB   ' '               NO, IS BLANK
+    02BD 0870    647            SNE
+    02BE 12B6    648            JMP   KBKS              YES
+    02BF 0140    649  ER        CXA                     NO,PUT POSITION IN ACR
+    02C0 6300    650            STX   XSV               SAVE POSITION,
+    02C1 B0D9    651            SUB   BCP               TO GET BLANK COUNT
+    02C2 A093    652            ADD   DF                ENCODE BLANK COUNT
+    02C3 F094    653  EXTR      CMW   FF                IS CODE TO LARGE
+    02C4 0880    654            SGR                     FOR ONE BYTE ?
+    02C5 12D1    655            JMP   EXT               NO
+    02C6 7301    656            STW   ASV               YES,MORE ENCODING
+    02C7 8094    657            LDW   FF
+    02C8 90D9    658            LDX   BCP
+    02C9 3800    659            STB * 0
+    02CA 0401    660            IXS   1
+    02CB 0A10    661            NOP
+    02CC 60D9    662            STX   BCP
+    02CD 8301    663            LDW   ASV
+    02CE E094    664            AND   FF
+    02CF A092    665            ADD   EZRO
+
+================================================================
+PAGE 17     SUBROUTINE TO COMPRESS BLANKS,
+
+    02D0 12C3    666            JMP   EXTR
+    02D1 90D9    667  EXT       LDX   BCP               PUT CODED BLANK COUNT -
+    02D2 3800    668            STB * 0                 IN BUFFER,
+    02D3 0140    669            CXA                     COMPUTE BYTE LENGTH OF -
+    02D4 B0D4    670            SUB   BIGE              CHAR'S AND BLANKS,
+    02D5 A3F6    671            ADD   ONE
+    02D6 72D8    672            STW   MOV+1
+    02D7 2456    673  MOV       JSX   MOVE,0,0,0        MOV COMMD
+    02D8 0000
+    02D9 0000
+    02DA 8000
+    02DB 80D3    674            LDW   ERSW              END RECORD SWITCH
+    02DC 0800    675            SAZ                     SET?
+    02DD 12E8    676            JMP   EOUT              YES
+    02DE 82DA    677            LDW   MOV+3             NO,COMPUTE NEW ADDRESS
+    02DF A2D8    678            ADD   MOV+1             TO MOVE TO
+    02E0 72DA    679            STW   MOV+3
+    02E1 9300    680            LDX   XSV               PICK-UP BUFF POINTER
+    02E2 60D4    681            STX   BIGE              RESET
+    02E3 12AA    682            JMP   PKUP-1            GET SOMORE
+    02E4 60D3    683  ENRC      STX   ERSW              END OF RECORD SECTION
+    02E5 80D9    684            LDW   BCP               COMP.LAST GROUP TO
+    02E6 B0D4    685            SUB   BIGE              MOVE,NO TRAILING
+    02E7 12D5    686            JMP   MOV-2             BLANKS,
+    02E8 82DA    687  EOUT      LDW   MOV+3             COMP TOTAL BYTE
+    02E9 A2D8    688            ADD   MOV+1             COUNT OF STRING
+    02EA B3F6    689            SUB   ONE
+    02EB 0830    690            SAO                     END OF WORD BOUNDRY?
+    02EC 12F9    691            JMP   FLBK              NO
+    02ED 0901    692  LKCP      SRA   1                 YES,COMP WORD
+    02EE A3F6    693            ADD   ONE               ADDRESS OF STRING
+    02EF 90D7    694            LDX   STG               LINK,
+    02F0 7800    695            STW * 0                 PLACE IN FRONT OF STRING
+    02F1 60D1    696            STX   SGSV
+    02F2 70D7    697            STW   STG
+    02F3 0130    698            CAX
+    02F4 0100    699            CLR
+    02F5 7800    700            STW * 0
+    02F6 70D3    701            STW   ERSW              END REC SWITCH
+    02F7 929B    702            EXIT  COMS
+    02F8 2800
+    02F9 A3F6    703  FLBK      ADD   ONE               FILL OUT
+    02FA 0130    704            CAX                     LAST
+    02FB 808F    705            LDW   BK                WORD
+    02FC 3800    706            STB * 0                 WITH A
+    02FD 82DA    707            LDW   MOV+3             BLANK,
+    02FE A2D8    708            ADD   MOV+1
+    02FF 12ED    709            JMP   LKCP
+    0300 0000    710  XSV       D     0
+    0301 0000    711  ASV       D     0
+
+================================================================
+PAGE 18     DE-COMPRESS TEXT
+
+                 712  '         DE-COMPRESS TEXT
+                 713  *         PLACE IN PUNCH BUFFER
+                 714  *         PUNCH OUT
+    0302 0000
+    0303 6302    715  DCOM      SUBR
+    0304 808C    716            LDW   INAD              BYTE ADDRESS
+    0305 0911    717            SLA   1                 OF BUFFER
+    0306 7336    718            STW   NOV+3             IN MOVE COMMAND,
+    0307 8300    719            LDW   XSV               BYTE ADDRESS OF
+    0308 0911    720            SLA   1                 TEXT,
+    0309 0130    721            CAX
+    030A 0100    722            CLR
+    030B 734B    723            STW   BLKT
+    030C 5800    724  III       LDB * 0                 LOOK FOR BLANKS
+    030D 0A45    725            SRC   5                 CODE,
+    030E 0707    726            CLB   X'7'
+    030F 0860    727            SEQ
+    0310 131A    728            JMP   JJJ               FOUND A CHAR,
+    0311 0A55    729            SLC   5                 FOUND BLANKS
+    0312 E08A    730            AND   ONEF              DECODE,
+    0313 A3F6    731            ADD   ONE               THIS IS BLANK
+    0314 A34B    732            ADD   BLKT              COUNT
+    0315 734B    733            STW   BLKT
+    0316 0100    734            CLR
+    0317 0401    735            IXS   1
+    0318 0A10    736            NOP
+    0319 130C    737            JMP   III               LOOK AGAIN,
+    031A 8336    738  JJJ       LDW   NOV+3             BUFFER ADDRESS
+    031B A34B    739            ADD   BLKT              PLUS BLANKS,
+    031C 7336    740            STW   NOV+3             AS NEW LOC TO MOVE TO,
+    031D 6335    741            STX   NOV+2             FROM
+    031E 0401    742  KKK       IXS   1                 PICK UP
+    031F 0A10    743            NOP
+    0320 0100    744            CLR
+    0321 5800    745            LDB * 0                 NEXT CHAR,
+    0322 079A    746            CLB   X'9A'             A DIRECTIVE ?
+    0323 0870    747            SNE                     SIGN ?
+    0324 1329    748            JMP   PCH               YES,END OF RECORD
+    0325 0700    749            CLB   0                 NO,IS IT A STRING
+    0326 0840    750            SLS                     ADDRESS?
+    0327 1329    751            JMP   PCH               YES,END OF RECORD
+    0328 132B    752            JMP   $+3               NO
+    0329 60D3    753  PCH       STX   ERSW              YES
+    032A 132F    754            JMP   PUN
+    032B 0A45    755            SRC   5
+    032C 0707    756            CLB   X'7'              IS IT A BLANK ?
+    032D 0860    757            SEQ
+    032E 131E    758            JMP   KKK               NO,NEXT CHAR,
+    032F 0140    759  PUN       CXA                     YES
+    0330 B335    760            SUB   NOV+2             COMPUTE
+    0331 7334    761            STW   NOV+1             MOVE COUNT
+    0332 6300    762            STX   XSV
+    0333 2456    763  NOV       JSX   MOVE,0,0,0
+    0334 0000
+    0335 0000
+    0336 8000
+
+================================================================
+PAGE 19     DE-COMPRESS TEXT
+
+    0337 9300    764            LDX   XSV               COMPUTE NEXT
+    0338 8336    765            LDW   NOV+3             LOC IN BUFFER
+    0339 A334    766            ADD   NOV+1             TO MOVE
+    033A 7336    767            STW   NOV+3             TO,
+    033B 80D3    768            LDW   ERSW              WAS IT END
+    033C 0800    769            SAZ                     OF RECORD ?
+    033D 133F    770            JMP   $+2               YES
+    033E 130A    771            JMP   III-2             NO,LOOK AT NEXT CHAR,
+    033F 8336    772            LDW   NOV+3             COMPUTR
+    0340 A3F6    773            ADD   ONE
+    0341 0901    774            SRA   1                 PUNCH
+    0342 B08C    775            SUB   INAD              COUNT
+    0343 70D0    776            STW   PKNT
+    0344 234E    777            JSX   PO
+    0345 80DC    778            LDW   SKTR              INCREMENT
+    0346 A3F6    779            ADD   ONE               STATEMENT COUNTER
+    0347 70DC    780            STW   SKTR
+    0348 2389    781            JSX   R10               CONVERT IT,
+    0349 9302    782            EXIT  DCOM
+    034A 2800
+    034B 0000    783  BLKT      D     0
+    034C 0000    784  ZERO      D     0
+    034D 0000
+    034E 634D    785  PO        SUBR
+    034F 841E    786            LDW   PTFLG
+    0350 0800    787            SAZ
+    0351 1358    788            JMP   PO1
+                 792            TRUE  SYSTEM=BASIC
+    0352 247B    793            JSX   OPEN2
+    0353 0095    794            D     II
+    0354 0090    795            D     TWO
+    0355 005E    796            D     X'5E'
+    0356 2044    797            JSX   DOIO,FIT2
+    0357 80C8
+                 798            ENDC
+    0358 2046    799  PO1       JSX   STAT,FIT2
+    0359 80C8
+                 800            TRUE  SYSTEM=BASIC
+    035A 2485    801            JSX   OPEN1
+    035B 0097    802            D     INBF
+    035C 00D0    803            D     PKNT
+    035D 005E    804            D     X'5E'
+    035E 2044    805            JSX   DOIO,FIT
+    035F 80C0
+                 806            ENDC
+    0360 2046    810            JSX   STAT,FIT
+    0361 80C0
+    0362 80E3    811            LDW   POFLG
+    0363 0800    812            SAZ                     BOUT=TTY ?
+    0364 1367    813            JMP   PAL               NO
+    0365 934D    814  LEAV      EXIT  PO                YES
+    0366 2800
+    0367 08E0    815  PAL       SS2                     WANT LIST ?
+    0368 1365    816            JMP   LEAV              NO
+    0369 837C    817            LDW   X003E             YES, CHANGE FIOT LUN
+    036A 70C2    818            STW   FIT+2             TO LIST DEVICE
+
+================================================================
+PAGE 20     DE-COMPRESS TEXT
+
+    036B 80D0    823            LDW   PKNT
+    036C A090    824            ADD   TWO
+    036D 70D0    825            STW   PKNT
+    036E 80DC    826            LDW   SKTR
+    036F A3F6    827            ADD   ONE
+    0370 2389    828            JSX   R10
+                 832            TRUE  SYSTEM=BASIC
+    0371 8478    833            LDW   AII
+    0372 70C0    834            STW   FIT
+    0373 2044    835            JSX   DOIO,FIT
+    0374 80C0
+                 836            ENDC
+    0375 2046    837            JSX   STAT,FIT
+    0376 80C0
+    0377 837D    838            LDW   X005E             CHANGE IT BACK
+    0378 70C2    839            STW   FIT+2             TO BOUT
+    0379 1365    844            JMP   LEAV
+                 845  *
+    037A 03F0    846  X3F0      D     X'3F0'
+    037B 0130    847  X130      D     X'130'
+    037C 003E    848  X003E     D     X'3E'
+    037D 005E    849  X005E     D     X'5E'
+    037E 2000    850  X2000     D     X'2000'
+
+================================================================
+PAGE 21     RESET
+
+                 851  '         RESET
+    037F 0100    852  RESET     CLR
+    0380 70CE    853            STW   FIT2+6
+    0381 716C    854            STW   SUKT
+    0382 70D1    855            STW   SGSV
+    0383 70D3    856            STW   ERSW
+    0384 70DA    857            STW   FSSW
+    0385 70D6    858            STW   CTOG
+    0386 60E3    859            STX   POFLG
+    0387 1800    860            JMP * 0
+
+================================================================
+PAGE 22     CONVERT BINARY TO ASCII
+
+                 861  '         CONVERT BINARY TO ASCII
+    0388 0000
+    0389 6388    862  R10       SUBR
+    038A 2398    863            JSX   RM10
+    038B 0000    864  UNIT      D     0
+    038C 2398    865            JSX   RM10
+    038D 0000    866  TENS      D     0
+    038E 2398    867            JSX   RM10
+    038F 0000    868  HUND      D     0
+    0390 571F    869            LDB   HUND+1
+    0391 312A    870            STB   II
+    0392 571B    871            LDB   TENS+1
+    0393 312B    872            STB   II+1
+    0394 5717    873            LDB   UNIT+1
+    0395 312C    874            STB   KK
+    0396 9388    875            EXIT  R10
+    0397 2800
+    0398 7301    876  RM10      STW   ASV
+    0399 0800    877            SAZ
+    039A 139D    878            JMP   $+3
+    039B 808F    879            LDW   BK
+    039C 13AD    880            JMP   LVK
+    039D 0901    881            SRA   1
+    039E A301    882            ADD   ASV
+    039F 7260    883            STW   TSAV
+    03A0 0904    884            SRA   4
+    03A1 A260    885            ADD   TSAV
+    03A2 0904    886            SRA   4
+    03A3 A260    887            ADD   TSAV
+    03A4 A3F6    888            ADD   ONE
+    03A5 0904    889            SRA   4
+    03A6 7260    890            STW   TSAV
+    03A7 0A13    891            SLL   3
+    03A8 A260    892            ADD   TSAV
+    03A9 A260    893            ADD   TSAV
+    03AA 0110    894            CMP
+    03AB A301    895            ADD   ASV
+    03AC C3B0    896            ORI   FORM
+    03AD 7800    897  LVK       STW * 0
+    03AE 8260    898            LDW   TSAV
+    03AF 1801    899            JMP * 1
+    03B0 A0B0    900  FORM      D     X'A0B0'
+
+================================================================
+PAGE 23     CONVERT ASCII TO BINARY
+
+                 901  '         CONVERT ASCII TO BINARY
+    03B1 0000
+    03B2 63B1    902  PNUM      SUBR
+    03B3 0100    903            CLR                     TO CONTAIN
+    03B4 714D    904            STW   VALU              THE BINARY VALUE
+    03B5 240C    905  NUM2      JSX   ISDG              IS DIGIT ?
+    03B6 13B9    906            JMP   NUM1              YES
+    03B7 93B1    907            EXIT  PNUM              NO, RETURN
+    03B8 2800
+    03B9 840B    908  NUM1      LDW   CHR
+    03BA E088    909            AND   M4
+    03BB 740B    910            STW   CHR
+    03BC 814D    911            LDW   VALU
+    03BD 0913    912            SLA   3
+    03BE A14D    913            ADD   VALU
+    03BF A14D    914            ADD   VALU
+    03C0 A40B    915            ADD   CHR
+    03C1 714D    916            STW   VALU
+    03C2 23EC    917            JSX   GNC               GET NEXT CHAR,
+    03C3 13B5    918            JMP   NUM2
+
+================================================================
+PAGE 24     READ A SOURCE RECORD
+
+                 919  '         READ A SOURCE RECORD
+                 920  *
+    03C4 0000
+    03C5 63C4    921  SORD      SUBR
+    03C6 2441    922            JSX   FILL,BK           FILL BUFFER W/ BLANKS
+    03C7 808F
+    03C8 2044    923            JSX   DOIO,FIT
+    03C9 80C0
+    03CA 2046    924            JSX   STAT,FIT
+    03CB 80C0
+    03CC 808C    925            LDW   INAD                  BUF WORD ADD
+    03CD 0911    926            SLA   1                 INTO
+    03CE 70D4    927            STW   BIGE              BYTE ADD
+    03CF 93C4    928            EXIT  SORD
+    03D0 2800
+
+================================================================
+PAGE 25     IDENTIFY END RECORDS
+
+                 929  '         IDENTIFY END RECORDS
+    03D1 0000
+    03D2 63D1    930  ISEN      SUBR                    CHECK FOR END STST,
+    03D3 0100    931            CLR
+    03D4 70D2    932            STW   ENSW
+    03D5 2415    933            JSX   ISBK              IS IT BLANK?
+    03D6 13D8    934            JMP   $+2               YES, COULD BE
+    03D7 13E7    935            JMP   GO                NO
+    03D8 23F8    936            JSX   DEBK              NO TAB OVER
+    03D9 07C5    937            CLB   'E'               ISIT E
+    03DA 0860    938            SEQ
+    03DB 13E7    939            JMP   GO                NO,NOPOSSABLE END
+    03DC 23EC    940            JSX   GNC               YES,POSSABLE
+    03DD 07CE    941            CLB   'N'               ISIT N
+    03DE 0860    942            SEQ
+    03DF 13E7    943            JMP   GO                NO
+    03E0 23EC    944            JSX   GNC               YES
+    03E1 07C4    945            CLB   'D'               IS IT D
+    03E2 0860    946            SEQ
+    03E3 13E7    947            JMP   GO                NO
+    03E4 23EC    948            JSX   GNC               YES
+    03E5 2415    949            JSX   ISBK              IS IT BLANK
+    03E6 13E9    950            JMP   ES                YES, SET END SWITCH
+    03E7 93D1    951  GO        EXIT  ISEN              NO, GO
+    03E8 2800
+    03E9 70D2    952  ES        STW   ENSW
+    03EA 13E7    953            JMP   GO
+
+================================================================
+PAGE 26     GNC, GET NEXT CHARCTER
+
+                 954  '         GNC, GET NEXT CHARCTER
+                 955  *
+    03EB 0000
+    03EC 63EB    956  GNC       SUBR
+    03ED 90D4    957            LDX   BIGE              LOC OF ADD OF BYTE
+    03EE 0100    958            CLR
+    03EF 5800    959            LDB * 0                 GET NEXT CHAR
+    03F0 740B    960            STW   CHR
+    03F1 0401    961            IXS   1                 INCREMENT
+    03F2 0A10    962            NOP
+    03F3 60D4    963            STX   BIGE
+    03F4 93EB    964            EXIT  GNC
+    03F5 2800
+    03F6 0001    965  ONE       D     1
+
+================================================================
+PAGE 27     DEBLNK,SCAN OVER BLANKS
+
+                 966  '         DEBLNK,SCAN OVER BLANKS
+                 967  *                      JSX   DEBK
+    03F7 0000
+    03F8 63F7    968  DEBK      SUBR
+    03F9 2415    969            JSX   ISBK              IS IT BLANK ?
+    03FA 13FD    970            JMP   $+3               YES
+    03FB 93F7    971            EXIT  DEBK              NO
+    03FC 2800
+    03FD 23EC    972            JSX   GNC
+    03FE 13F9    973            JMP   DEBK+1
+
+================================================================
+PAGE 28     ISIT SUBROUTINE
+
+                 974  '         ISIT SUBROUTINE
+                 975  *         ENTRY POINTS  ISLT,IS THIS CHAR, A LETTER
+                 976  *                       ISDG,IS THIS CHAR, A DIGIT
+                 977  *                       ISBK,IS THIS CHAR, BLANK
+                 978  *               CALL WITH, JSX  ENTRY POINT
+                 979  *               RETURNS   (MATCH)
+                 980  *                         (NO MATCH)
+                 981  *
+    03FF 7301    982  ISLT      STW   ASV               SAVE ACR
+    0400 840B    983            LDW   CHR               GET THIS CHAR
+    0401 07C0    984            CLB   X'C0'             LOWER LIMIT OF
+    0402 0880    985            SGR                     LTRS
+    0403 1407    986            JMP   NOMH
+    0404 07DA    987            CLB   'Z'               UPPER LIMIT OF
+    0405 0880    988            SGR                     LTRS
+    0406 1409    989            JMP   MH
+    0407 0401    990  NOMH      IXS   1                 SET RETURN
+    0408 0A10    991            NOP
+    0409 8301    992  MH        LDW   ASV               RESTORE ACR
+    040A 1800    993            JMP * 0                 LEAVE
+    040B 0000    994  CHR       D     0
+                 995  *
+    040C 7301    996  ISDG      STW   ASV               SAVE ACR
+    040D 840B    997            LDW   CHR               GET THIS CHAR
+    040E 07AF    998            CLB   '/'               LOWER LIMIT OF
+    040F 0880    999            SGR                     DIGITS
+    0410 1407   1000            JMP   NOMH
+    0411 07B9   1001            CLB   '9'               UPPER LIMIT OF
+    0412 0890   1002            SLE                     DIGITS
+    0413 1407   1003            JMP   NOMH
+    0414 1409   1004            JMP   MH
+                1005  *
+    0415 7301   1006  ISBK      STW   ASV               SAVE ACR
+    0416 840B   1007            LDW   CHR
+    0417 07A0   1008            CLB   ' '
+    0418 0870   1009            SNE
+    0419 1409   1010            JMP   MH
+                1011            TRUE  SYSTEM=BASIC
+    041A 078D   1012            CLB   X'8D'             IS IT A CARRIAGE RETURN
+    041B 0870   1013            SNE
+    041C 1409   1014            JMP   MH
+                1015            ENDC
+    041D 1407   1016            JMP   NOMH
+                1017  *
+    041E 0000   1018  PTFLG     D     0
+                1019  *
+
+================================================================
+PAGE 29     PAUSE  SUBROUTINE
+
+                1020  '         PAUSE  SUBROUTINE
+    041F 0000
+    0420 641F   1021  PAUS      SUBR
+    0421 8800   1022            LDW * 0                 PICK UP N
+    0422 943D   1023  REPTK     LDX   FLASHER           FLASH BITS TO IRX (F0F0)
+    0423 0A14   1024            SLL   4                 SHIFT A TO RECEIVE FLASH BITS
+    0424 0A64   1025            SRC D 4                 SHIFT FLASH BITS IN WITH N
+    0425 743F   1026            STW   ASVG              SAVE IT FOR THE MOMENT
+    0426 843D   1027            LDW   FLASHER           PICK UP FLASHER BITS
+    0427 0A54   1028            SLC   4                 SHIFT THEM TO ALTERNATE
+    0428 743D   1029            STW   FLASHER
+    0429 843F   1030            LDW   ASVG              PICK UP SAVED A-REG
+    042A 943E   1031            LDX   LPCNTK            ONE MILI-SECOND COUNT TO X
+    042B 0501   1032            DXS   1                 DECREMENT IT AND TEST
+    042C 142B   1033            JMP   $-1               NOT ZERO, AGAIN
+    042D 08F0   1034            SS3                     CK FOR SSW [?]
+    042E 143A   1035            JMP   PAUS2             TOGGLE
+    042F 0800   1036            SAZ                     IS A=0,DRPRESSED A CLEAR,
+    0430 1422   1037            JMP   REPTK             DO IT AGAIN
+    0431 843D   1038  PAUS1     LDW   FLASHER           NON ZERO DATA TO A
+    0432 0800   1039            SAZ                     A ZERO (HAS HE RELEASED CLEAR BUTTON)
+    0433 1435   1040            JMP   $+2               YES, RETURN
+    0434 1431   1041            JMP   $-3               NO, WAIT FOR HIM
+    0435 943E   1042            LDX   LPCNTK             HALF SEC DELAY
+    0436 0501   1043            DXS   1
+    0437 1436   1044            JMP   $-1
+    0438 941F   1045            EXIT  PAUS,1
+    0439 2801
+    043A 08F0   1046  PAUS2     SS3
+    043B 143A   1047            JMP   $-1
+    043C 1431   1048            JMP   PAUS1
+    043D F0F0   1049  FLASHER   DATA  X'F0F0'
+    043E 7FFF   1050  LPCNTK    D     X'7FFF'
+    043F 0000   1051  ASVG      D     0
+                1052  *
+    0440 0000
+    0441 6440   1053  FILL      SUBR                    FILL THE
+    0442 808C   1054            LDW   INAD              BUFFER
+    0443 7452   1055            STW   XCN               WITH
+    0444 9800   1056            LDX * 0                 WHATEVER
+    0445 8800   1057            LDW * 0
+    0446 9453   1058            LDX   T9
+    0447 6454   1059  RESK      STX   CNTK
+    0448 9452   1060            LDX   XCN
+    0449 7800   1061            STW * 0
+    044A 0401   1062            IXS   1
+    044B 0A10   1063            NOP
+    044C 6452   1064            STX   XCN
+    044D 9454   1065            LDX   CNTK
+    044E 0501   1066            DXS   1
+    044F 1447   1067            JMP   RESK
+    0450 9440   1068            EXIT  FILL,1
+    0451 2801
+    0452 0000   1069  XCN       D     0
+    0453 0027   1070  T9        D     39
+    0454 0000   1071  CNTK      D     0
+
+================================================================
+PAGE 30     PAUSE  SUBROUTINE
+
+================================================================
+PAGE 31     MOVE SUBROU
+
+                1072  '                             MOVE SUBROUTINE ,BYTES
+                1073  *                               MOVE  N,FROMADD,TOADD
+                1074  *                                   OR
+                1075  *                               JSX   MOVE,N,FROMADD,TOAD
+                1076  *         THIS WILL MAKE OVERLAPPING MOVES IN THE
+                1077  *         HIGH-TO-LOW CORE DIRECTION
+                1078  *
+    0455 0000
+    0456 6455   1079  MOVE      SUBR
+    0457 8801   1080            LDW * 1                 FETCH SOURCE ADDRESS
+    0458 7472   1081            STW   FROM              STORE IT
+    0459 8802   1082            LDW * 2                 FETCH TARGET ADDRESS
+    045A E473   1083            AND   MO                TURN OFF BIT ZERO
+    045B 7475   1084            STW   TO                STORE IT ITS NEG ALREADY
+    045C 8800   1085            LDW * 0
+    045D 0810   1086            SAP
+    045E 1470   1087            JMP   OUT
+    045F 0130   1088            CAX
+                1089  *
+                1090  *
+    0460 0501   1091  MLOP      DXS   1                 IS COUNT NEG YET
+    0461 1463   1092            JMP   $+2               NO, CONTINUE MOVE
+    0462 1470   1093            JMP   OUT               YES
+    0463 6474   1094            STX   N                 PUT IT BACK
+    0464 9472   1095            LDX   FROM              SOURCE POINTER
+    0465 5800   1096            LDB * 0                 GET CONTENTS
+    0466 0401   1097            IXS   1
+    0467 0A10   1098            NOP
+    0468 6472   1099            STX   FROM
+    0469 9475   1100            LDX   TO                TARGET POINTER
+    046A 3800   1101            STB * 0                 MOVE WORD
+    046B 0401   1102            IXS   1
+    046C 0A10   1103            NOP
+    046D 6475   1104            STX   TO
+    046E 9474   1105            LDX   N
+    046F 1460   1106            JMP   MLOP              AGAIN
+    0470 9455   1107  OUT       EXIT  MOVE,3
+    0471 2803
+    0472 0000   1108  FROM      DATA  0
+    0473 7FFF   1109  MO        D     X'7FFF'
+    0474 0000   1110  N         D     0
+    0475 0000   1111  TO        D     0
+                1112            TRUE  SYSTEM=BASIC
+                1113  *  ADDRESS'S OF FOLLOWING CONSTANTS
+    0476 008B   1114  AQ        D     Q
+    0477 0089   1115  AOV       D     OV
+    0478 0095   1116  AII       D     II
+    0479 0000   1117  ZROW      D     0
+    047A 0000
+    047B 647A   1118  OPEN2     SUBR
+    047C 8800   1119            LDW * 0                 STUFF
+    047D 70C8   1120            STW   FIT2                   BUFFER ADDRESS
+    047E 8801   1121            LDW * 1                 STUFF
+    047F 70C9   1122            STW   FIT2+1                 WORD COUNT
+    0480 8802   1123            LDW * 2                 STUFF
+    0481 70CA   1124            STW   FIT2+2                 FUNCTION CODE AND LOGICAL UNIT
+
+================================================================
+PAGE 32     MOVE SUBROU
+
+    0482 947A   1125            EXIT  OPEN2,3           DONE
+    0483 2803
+    0484 0000
+    0485 6484   1126  OPEN1     SUBR
+    0486 8800   1127            LDW * 0
+    0487 70C0   1128            STW   FIT
+    0488 8801   1129            LDW * 1
+    0489 70C1   1130            STW   FIT+1
+    048A 8802   1131            LDW * 2
+    048B 70C2   1132            STW   FIT+2
+    048C 9484   1133            EXIT  OPEN1,3
+    048D 2803
+                1134            ENDC
+    048E        1135  ENDE      RES   0
+         00E5   1136            END   START
+
+NO ERRORS
+
+================================================================
+PAGE 33     SYMBOL TABLE
+
+    A         0246   AGAN      015A   AII       0478   ALPH      0000
+    AOV       0477   AQ        0476   ASV       0301   ASVG      043F
+    BASIC     0001   BCP       00D9   BE        0084   BIGE      00D4
+    BIN       0004   BIT0      0086   BK        008F   BLKT      034B
+    BOUT      0005   BOUTPT    022A   CHR       040B   CK        01A7
+    CK1       01A8   CK2       01A9   CNTK      0454   COMS      029C
+    CR        0087   CTOG      00D6   DBIG      00D5   DCOM      0303
+    DEBK      03F8   DF        0093   DLRP      0195   DOIO      0044
+    DONE      0274   E         0171   EDIT      016D   ENBF      00BF
+    ENDE      048E   ENRC      02E4   ENS1      00E4   ENSW      00D2
+    EOUT      02E8   EQUL      01CC   ER        02BF   ERSW      00D3
+    ES        03E9   EXT       02D1   EXTR      02C3   EZRO      0092
+    F1        0264   FF        0094   FILL      0441   FINE      0261
+    FIT       00C0   FIT2      00C8   FIT5      00DB   FLASHER   043D
+    FLBK      02F9   FOGT      0147   FORM      03B0   FROM      0472
+    FS1       01BF   FS2       01E1   FS3       01F4   FSSW      00DA
+    G1        01AF   G2        01B6   G3        01CA   G4        01D3
+    G5        01DA   G6        01EC   G7        01EA   G8        0200
+    G9        0204   GAR       0248   GIN       01AE   GNC       03EC
+    GO        03E7   GOG       014E   HIGH      00E1   HUND      038F
+    IFLG      00DF   II        0095   III       030C   INAD      008C
+    INBF      0097   INSR      01CF   INST      0182   ISBK      0415
+    ISDG      040C   ISEN      03D2   ISLT      03FF   JJJ       031A
+    KBKS      02B6   KK        0096   KKK       031E   LEAV      0365
+    LIST      0003   LKCP      02ED   LOW       00E0   LPCNTK    043E
+    LVK       03AD   M4        0088   MH        0409   MLOP      0460
+    MO        0473   MOV       02D7   MOVE      0456   N         0474
+    N1        010D   N2        0124   N3        0129   N4        00FD
+    N5        00F6   N6        0132   NA        014C   NOMH      0407
+    NOTBASIC  0000   NOV       0333   NUM1      03B9   NUM2      03B5
+    ONE       03F6   ONEF      008A   OPEN      0042   OPEN1     0485
+    OPEN2     047B   OUT       0470   OV        0089   PAL       0367
+    PAS       0233   PATCH     0080   PAUS      0420   PAUS1     0431
+    PAUS2     043A   PCH       0329   PKNT      00D0   PKUP      02AB
+    PNUM      03B2   PO        034E   PO1       0358   POFLG     00E3
+    POUT      0206   POUT1     0216   POUT2     0243   PRIN      0002
+    PSET      02B5   PTFLG     041E   PUN       032F   Q         008B
+    QRO       013E   R         0156   R10       0389   READ      0009
+    REAK      000B   REPTK     0422   RESET     037F   RESK      0447
+    RFLG      00DE   RM10      0398   RPLC      01F0   RWND      004E
+    SDKT      00DD   SGSV      00D1   SKTR      00DC   SORD      03C5
+    START     00E5   STAT      0046   STG       00D7   STGS      008E
+    STGT      00D8   STP       0085   STR       00E2   STRT      00E6
+    SUKT      016C   SYSI      0001   SYSTEM    0001   T9        0453
+    TENS      038D   THRE      0091   TO        0475   TSAV      0260
+    TWO       0090   ULIM      005A   UNIT      038B   VALU      014D
+    WC        008D   WEOF      0050   WRIT      000E   X003E     037C
+    X005E     037D   X130      037B   X2000     037E   X3F0      037A
+    XCN       0452   XRAY      0040   XSV       0300   ZERO      034C
+    ZROW      0479

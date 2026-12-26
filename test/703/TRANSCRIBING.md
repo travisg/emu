@@ -365,3 +365,19 @@ sideways (`pdfimages -png`, then `convert -rotate 90`).
 - Untaken conditionals are left out with their `TRUE` and `ENDC`, so whole
   sections of card numbers are gone (125-182).
 - The tail is a symbol table of names and values, four to a line.
+
+### Symbolic Program Editor - Basic (DN 390941, revision E, 06/15/70)
+
+`390941E_SymbolicProgramEditor_Feb68.pdf`, 63 pages at 400 dpi: prose, the
+worked example and flowcharts on 1-30, the divider on 31, and **pages 32-63 are
+the listing, PAGE 2 through PAGE 33**, sideways as the initial loader's are and
+on the same sheet. PAGE 30 has a heading and no cards.
+
+- The cleanest print of the four; whole pages read at half size. The faults are
+  the machine's: `M` printed as `]` on five cards, a dropout down the comments of
+  PAGE 29, and `NVx nnnnn` at the right, the card sequence, left out.
+- The document's prose is of February 1968 and its tapes are rev. B; the listing
+  is of June 1970 and is not what is on them.
+- Working from the page to one line a card, `0109 114E 123 |JMP|GOG|YES`, and
+  setting the columns with a script afterwards, was quick and lost nothing: all
+  971 words and 197 symbols verified as first typed.

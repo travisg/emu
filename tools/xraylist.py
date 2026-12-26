@@ -153,7 +153,7 @@ LATER_NOP = 0x0a10
 FLANKED = re.compile(rf'^\s*{FLANK}\s')
 COMPACT = re.compile(r'^(?P<lead>\s*)(?P<first>[0-9A-F]{4})(?:\s(?P<obj>[0-9A-F]{4}))?'
                      r'(?=\s|$)(?P<rest>.*)$')
-WORD_COLUMN = 8
+WORD_COLUMN, CARD_COLUMN = 8, 14
 SYMTAB_ROW = re.compile(r'^\s*(?:[A-Z][A-Z0-9_.]*\s+[0-9A-F]{4}(?:\s+|$))+$')
 
 
@@ -173,11 +173,18 @@ def flank(line):
     if not m:
         return line
     first, obj, rest = m.group('first', 'obj', 'rest')
-    if len(m.group('lead')) >= WORD_COLUMN:
+    column = len(m.group('lead'))
+    if column >= CARD_COLUMN:
+        return line                     # a card number past 999
+    if column >= WORD_COLUMN:
         return f'{first}  {first} {rest}'
     addr = int(first, 16)
     place = f'{addr >> 11:X} {addr & 0x7ff:03X} 0 '
-    return f'{place}{obj}  {obj} {rest}' if obj else place + rest
+    if obj:
+        return f'{place}{obj}  {obj} {rest}'
+    # A RES, its address alone. Three digits, or the card's number would
+    # be taken for a BYTE's.
+    return place + re.sub(r'\d+', lambda n: n[0].zfill(3), rest, count=1)
 
 
 # A row of it whole: value, name, references. A symbol named on an NTRY card has
@@ -1004,7 +1011,10 @@ def main():
         print(f'{args.core}: {n} words')
     if args.tape:
         core = printed_core(cards)
-        tape = asm703.absolute_tape(core, min(core))
+        # where the END card says to start, which prints as its value
+        end = [c.obj for c in cards if c.obj is not None and c.addr is None
+               and split_card(c.text, c.has_label)[1] == 'END']
+        tape = asm703.absolute_tape(core, end[0] if end else min(core))
         with open(args.tape, 'wb') as f:
             f.write(tape)
         print(f'{args.tape}: {len(tape)} frames')

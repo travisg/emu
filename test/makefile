@@ -178,8 +178,9 @@ $(RAY703_ROMS)/tape.tape: 703/tape.asm $(ASM703)
 	$(ASM) $< -o 703/tape.bin -t $@ -l 703/tape.lst
 
 # --- the transcribed period software -------------------------------------
-# X-RAY EXEC, the relocating loader and the initial loader, from the hand
-# transcriptions of their assembly listings in 703/listings. Every card that generated a word
+# X-RAY EXEC, the relocating loader, the initial loader and the program
+# editor, from the hand transcriptions of their assembly listings in
+# 703/listings. Every card that generated a word
 # printed its own absolute address beside it, so a listing already *is* a core
 # image and no assembler is on the path: xraylist.py --core writes one out.
 # The loader does not stand alone (it calls a resident X-RAY), so its image
@@ -209,6 +210,7 @@ ray703-verify:
 	$(XRAYLIST) $(LISTINGS)/390682C_RelocatingLoader_listing.txt --verify
 	$(XRAYLIST) $(LISTINGS)/390779_XRAY_listing.txt --verify
 	$(XRAYLIST) $(LISTINGS)/393260_InitialLoader_listing.txt --verify
+	$(XRAYLIST) $(LISTINGS)/390941E_SymbolicEditor_listing.txt --verify
 
 # --- disc images ----------------------------------------------------------
 # disks/ is gitignored like roms/, so the images a machine mounts are made
@@ -280,7 +282,8 @@ ray703-diag-test:
 ray703-math-test:
 	./run_ray703_math_test.py
 
-# The Symbolic Program Editor under X-RAY, on its own document's example.
+# The Symbolic Program Editor, the tape's and the listing's, on its own
+# document's example.
 ray703-edit-test:
 	./run_ray703_edit_test.py
 

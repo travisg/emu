@@ -13,7 +13,7 @@ to-do list; the detail is in the documents it points at.
 | `XRAY-STATUS.md` | X-RAY EXEC - BASIC (DN 390779). Transcribed, re-assembles to the printed object exactly, runs, answers commands. |
 | `LOADER-STATUS.md` | Relocating Loader - Basic (DN 390682C). Transcribed, and re-assembles to the printed object exactly. |
 
-The third listing, the Initial Loader, is short enough to be covered here.
+The Initial Loader and the Symbolic Program Editor are covered here.
 
 ## The tools
 
@@ -30,8 +30,9 @@ The **master transcripts are the source of everything** and live here:
     listings/390779_XRAY_listing.txt              X-RAY EXEC - BASIC
     listings/390682C_RelocatingLoader_listing.txt Relocating Loader - Basic
     listings/393260_InitialLoader_listing.txt     Loader, Initial - Paper Tape Version
+    listings/390941E_SymbolicEditor_listing.txt   Symbolic Program Editor - Basic
 
-They are hand transcriptions of Raytheon program listings of 1968 and 1969, made
+They are hand transcriptions of Raytheon program listings of 1968 to 1970, made
 from the scans in `~/dropbox/tech_docs/computers/ray703/70x/`, which is where
 the PDFs stay -- they are large and they are the only thing here that cannot be
 regenerated. Everything else can: the split/sync pair round-trips the 1968 masters
@@ -264,8 +265,26 @@ The source tape is SYM I/PREP's: a card between a line feed and a carriage
 return, three nulls, its number and a blank. `../run_ray703_edit_test.py` makes
 one, and has the session.
 
-The tape is rev. B. The document's listing is a later editor of 15 June 1970,
-the same program in other words, assembled lower in core.
+The tape is rev. B. The document's listing is rev. E, of 15 June 1970, the same
+program with cassettes and high speed paper tape seen to. It is assembled into
+80-48D, where X-RAY is, for a monitor that keeps to words 0-7F: it looks for its
+I/O entries at 42 to 50, for a byte to a unit from word 0, for the end of core
+at 5A and for the way out at 40. The Paper Tape I/O System below has all of
+those, and the editor runs under it:
+
+    python3 tools/xraylist.py test/703/listings/390941E_SymbolicEditor_listing.txt --tape editor.tape
+
+Under PTIOS assign `2:R`, `4:R` and `5:P` and load that tape with `AL`; it starts
+by itself. Two things to know of it:
+
+- PTIOS does not look at the special format bit in a file table, which is how
+  the editor punches a card's number between two records. On the teletype the
+  numbers come out as records of their own, and a second edit would take them
+  for cards; on the high speed punch the editor leaves them out.
+- On the high speed punch the last card is punched again behind the file mark,
+  where a reader never gets to. The editor means to clear its buffer for a blank
+  trailer there, and looks for device `D`, the reader, where the punch is `C`
+  (cards 466-469).
 
 ## FORTRAN and the math library
 
@@ -381,14 +400,16 @@ unbroken, card 1 lost with the missing PAGE 1. X-RAY boots, takes a `D 0300,0310
 and prints a dump that matches its image byte for byte.
 
 They re-assemble with zero mismatches, X-RAY to its **890 printed words**, the
-relocating loader to its **596** and the initial loader to its **98** (`make -C test ray703-verify`). That is the strongest
+relocating loader to its **596**, the initial loader to its **98** and the
+editor to its **971** (`make -C test ray703-verify`). That is the strongest
 statement available about a transcription: the source text and the object column
 are independent readings of the same card, and an assembler that saw neither
 agrees with both. The initial loader has a third, Raytheon's tape of it, which
 is the same words. The same run holds each deck's symbols, and the address of
 every reference to them, to the cross reference at the end of the listing: 278
-symbols and 778 references in X-RAY, 175 and 579 in the relocating loader, all agreeing; the initial
-loader's table is 31 names and values, with no references.
+symbols and 778 references in X-RAY, 175 and 579 in the relocating loader, all agreeing. The two later
+listings' tables are names and values with no references, 31 for the initial
+loader and 197 for the editor, and agree too.
 Two of the relocating loader's references are on no card here, one each to `LOADER` and
 `BASIC`: its lost card 1 named both.
 
@@ -411,12 +432,10 @@ Roughly in the order that unblocks the most.
 
 ### 2. More listings
 
-Bitsavers has the Symbolic Program Editor (DN 390941E, with a full assembly
-listing on the initial loader's plainer sheet and clean print; the edit test
-would run what it assembles to) and the I/O Monitor (DN
-391476, prose — it documents the FIOT and the STAT call). SYM II's own listing is not among them and probably does not
-survive; it does not need to, because each of these is another sample of the
-language and another oracle for `asm703.py`.
+The math library's documents (`MathFuncs_Sect1`, `MathSubs_Sect1` to `3`, 1968)
+print each routine's listing; the library itself runs, off the museum's tape.
+The I/O Monitor (DN 391476) is prose and documents the FIOT and the STAT call.
+SYM II's own listing is not on Bitsavers and probably does not survive.
 
 ## Readings that rest on the film alone
 

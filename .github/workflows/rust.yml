@@ -100,7 +100,7 @@ jobs:
     - name: 703 X-RAY and loader test
       run: make -C test ray703-xray-test
 
-    # The third: the initial loader boots a tape off each reader.
+    # And another: the initial loader boots a tape off each reader.
     - name: 703 initial loader test
       run: make -C test ray703-initload-test
 
