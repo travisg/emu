@@ -129,7 +129,7 @@ MKDISC703    := ../tools/mkdisc703.py
 RAY703_ROMS  := ../roms/703
 RAY703_DISKS := ../disks
 
-.PHONY: ray703 ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-test ray703-basic-test ray703-disc-test ray703-boot-test ray703-dis-test ray703-asm-test ray703-diag-test ray703-math-test ray703-fortran-test ray703-sym-test ray703-disasm ray703-disasm-test ray703-listings ray703-verify ray703-xray-test ray703-punch-test ray703-initload-test ray703-boot-disc ray703-blank-disc
+.PHONY: ray703 ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-test ray703-basic-test ray703-disc-test ray703-boot-test ray703-dis-test ray703-asm-test ray703-diag-test ray703-math-test ray703-fortran-test ray703-sym-test ray703-disasm ray703-disasm-test ray703-listings ray703-verify ray703-xray-test ray703-punch-test ray703-initload-test ray703-edit-test ray703-boot-disc ray703-blank-disc
 
 ray703: ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-listings
 
@@ -279,6 +279,10 @@ ray703-diag-test:
 # host's arithmetic.
 ray703-math-test:
 	./run_ray703_math_test.py
+
+# The Symbolic Program Editor under X-RAY, on its own document's example.
+ray703-edit-test:
+	./run_ray703_edit_test.py
 
 # Conversational FORTRAN under the Paper Tape I/O System, the tapes through
 # the reader and the punch.

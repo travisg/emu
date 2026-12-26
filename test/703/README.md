@@ -221,6 +221,52 @@ status, and if bit 0 is clear changes its own instructions to the teletype's.
 That is one of the two programs that say what the bit means; X-RAY's driver is
 the other (`docs/ray703.md`).
 
+## The program editor
+
+    tools/fetch-roms.py                  # the tape, into roms/703/tapes
+    make -C test ray703-edit-test
+
+The Symbolic Program Editor (DN 390941, `SYMED_B.bin`) makes a changed copy of a
+source tape. It runs under X-RAY: `AL` loads it, `ET` starts it and it says
+`BE`. Every line typed opens with a line feed and closes with a return, as
+X-RAY's do.
+
+| directive | what it does |
+|---|---|
+| `+m` and cards | put the cards in after line `m`; `+0` is before the first |
+| `+m,n` | take lines `m` to `n` out |
+| `+m,n` and cards | put the cards in their place |
+| `+E` | read the source, make the changes and punch the result |
+| `+X` | back to X-RAY |
+
+`m` and `n` are the old tape's line numbers throughout. A card is at most 54
+characters and may not open with a plus; a directive is over at its first blank.
+What it cannot take it answers `Q?`, and forgets what was typed back to and
+including the last directive.
+
+It reads the source up to its `END` card from the principal input unit and
+punches on the binary output unit, both the teletype under X-RAY as listed. Then
+it has to stop for the operator, which it does by blinking the accumulator: a 2
+to switch the punch on, a 3 to switch it off, and clearing the accumulator goes
+on. At the debug port, after `+E`:
+
+    tape 1 old.tape                 # the source, in the teletype's reader
+    halt                            # when AC is blinking a 2
+    ttypunch on
+    set AC 0
+    run
+    halt                            # and when it is blinking a 3
+    ttypunch off new.tape
+    set AC 0
+    run
+
+The source tape is SYM I/PREP's: a card between a line feed and a carriage
+return, three nulls, its number and a blank. `../run_ray703_edit_test.py` makes
+one, and has the session.
+
+The tape is rev. B. The document's listing is a later editor of 15 June 1970,
+the same program in other words, assembled lower in core.
+
 ## FORTRAN and the math library
 
     tools/fetch-roms.py                  # the tapes, into roms/703/tapes
@@ -366,7 +412,8 @@ Roughly in the order that unblocks the most.
 ### 2. More listings
 
 Bitsavers has the Symbolic Program Editor (DN 390941E, with a full assembly
-listing in the same format and the same clean print) and the I/O Monitor (DN
+listing on the initial loader's plainer sheet and clean print; the edit test
+would run what it assembles to) and the I/O Monitor (DN
 391476, prose — it documents the FIOT and the STAT call). SYM II's own listing is not among them and probably does not
 survive; it does not need to, because each of these is another sample of the
 language and another oracle for `asm703.py`.

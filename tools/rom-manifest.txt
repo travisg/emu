@@ -104,6 +104,7 @@ roms/703/tapes/394002B.bin      27f694d68db6ccb21d045f97f7715c30a3181d380984cc78
 roms/703/tapes/392325.bin       4c45d4ff62a0eb602412e95076fbb6976236463754e342850bb4795b999b50db  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/392325.bin
 roms/703/tapes/390470.BIN       cc0df9070e4463359b14100161a05fef1264a11e24cc57248fe134adc736486b  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390470.BIN
 roms/703/tapes/PTIOS_SYM.bin    034df3b3668b8796f2f8dd4ecc319a1c0d15e682295ac8e508beff2b6bedbf1a  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/PTIOS_SYM.bin
+roms/703/tapes/SYMED_B.bin      c95841da7161fdb1f8fd295e502376a0f80400d2ce7fd54591a46c0514ab5563  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/SYMED_B.bin
 
 # DEC PDP-8/E: OS/8 V3D on an RK05 pack, as the PiDP-8/I software project
 # builds it from DEC's distribution tapes -- its `boot` image: the system
