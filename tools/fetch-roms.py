@@ -14,10 +14,12 @@ redistribution. The manifest records what each one is and what it hashes to,
 and this fetches them into place.
 
 Two sources, in order. A local archive -- $EMU_ROM_ARCHIVE, defaulting to the
-Dropbox tech_docs tree -- holds them all and is checked first; entries with a
-public URL fall back to downloading. Either way the sha256 has to match before
-the file is kept, so a half-finished download or a wrong dump is caught here
-rather than as a machine that boots to garbage.
+Dropbox tech_docs tree -- is checked first; entries with a public URL fall back
+to downloading. The archive is searched at the manifest's archive path, if the
+entry has one, then at the destination path, so an archive can be laid out by
+machine or like this tree. Either way the sha256 has to match before the file
+is kept, so a half-finished download or a wrong dump is caught here rather than
+as a machine that boots to garbage.
 
 A URL ending in "#member" names a file inside a zip to extract, which is how
 the 6809 BASIC image is published. A server that cannot be reached, or goes
@@ -72,24 +74,28 @@ def read_manifest():
         if not line or line.startswith("#"):
             continue
         fields = line.split()
-        if len(fields) != 3:
-            sys.exit(f"{MANIFEST}:{lineno}: expected 'path sha256 url'")
-        path, digest, url = fields
-        entries.append((path, digest, None if url == "-" else url))
+        if len(fields) not in (3, 4):
+            sys.exit(f"{MANIFEST}:{lineno}: expected 'path sha256 url [archive-path]'")
+        path, digest, url = fields[:3]
+        candidates = [urllib.parse.unquote(f) for f in fields[3:]] + [path]
+        entries.append((path, digest, None if url == "-" else url, candidates))
     return entries
 
 
-def find_in_archive(archive, relpath, digest):
-    src = Path(archive) / relpath
-    return src if src.is_file() and sha256(src) == digest else None
+def find_in_archive(archive, candidates, digest):
+    """The first of `candidates`, paths relative to the archive, that matches."""
+    for relpath in candidates:
+        src = Path(archive) / relpath
+        if src.is_file() and sha256(src) == digest:
+            return src
+    return None
 
 
-def fetch_from_archive(archive, relpath, dest, digest):
-    src = find_in_archive(archive, relpath, digest)
+def fetch_from_archive(archive, candidates, dest, digest):
+    src = find_in_archive(archive, candidates, digest)
     if src is None:
         return None
-    # The archive keeps some entries as symlinks into the document tree, so
-    # copy the contents rather than the link.
+    # An archive may hold symlinks: copy the contents rather than the link.
     shutil.copyfile(src, dest)
     if sha256(dest) == digest:
         return f"copied from {src}"
@@ -145,7 +151,7 @@ def main():
     missing = []
     unreachable = set()
 
-    for relpath, digest, url in read_manifest():
+    for relpath, digest, url, candidates in read_manifest():
         dest = ROOT / relpath
         if dest.exists():
             if sha256(dest) == digest:
@@ -156,7 +162,7 @@ def main():
             continue
 
         if args.dry_run:
-            src = find_in_archive(archive, relpath, digest)
+            src = find_in_archive(archive, candidates, digest)
             if src is not None:
                 print(f"would copy     {relpath} (from {src})")
             elif url is not None:
@@ -168,7 +174,7 @@ def main():
 
         dest.parent.mkdir(parents=True, exist_ok=True)
 
-        how = fetch_from_archive(archive, relpath, dest, digest)
+        how = fetch_from_archive(archive, candidates, dest, digest)
         why = None
         if how is None and url is not None:
             how, why = fetch_from_url(url, dest, digest, unreachable)
