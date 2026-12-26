@@ -152,9 +152,8 @@ def run(name, workdir, log):
             with open(path, 'wb') as f:
                 f.write(bytes(40) + initload + bytes(40) + frames + bytes(20))
             emu.reset()
-            # The bootstrap counts from an index of zero, which is RESET's
-            # doing on the machine; the emulator's leaves the registers.
-            emu.set_reg('IX', 0)
+            # which leaves the index register at the zero the bootstrap
+            # counts from
             emu.set_reg('PC', START)
             emu.tape(reader, path)
 

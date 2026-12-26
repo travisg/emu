@@ -472,6 +472,17 @@ impl Bus for Ray703 {
         }
     }
 
+    /// Not the clock: it is a box with its own supply and its own RUN, HALT
+    /// and RESET buttons, with "no provision for selecting or disconnecting"
+    /// it (706 UM 5-18.3), and it goes on keeping time.
+    fn reset_devices(&mut self) {
+        self.tty.reset();
+        self.mux.reset();
+        self.reader.reset();
+        self.punch.reset();
+        self.disc.reset();
+    }
+
     /// Every device gets the same elapsed cycle count, which is how they
     /// share one clock without sharing any state: the teletypes spend it
     /// running its character at ten a second, the reader ignores it, the
@@ -670,6 +681,43 @@ mod tests {
         assert_eq!(sys.io_read16(0xa0), 0, "nor the multiplexer");
     }
 
+    /// The core's reset reaches every controller and none of what an
+    /// operator put in them, and the clock is not on the line.
+    #[test]
+    fn a_reset_disconnects_the_devices_and_leaves_their_tapes() {
+        let rom = scratch_file("reset", &[0x01, 0x00]);
+        let mut sys = machine("", &rom).unwrap();
+        sys.disc.mount_blank(0);
+        sys.load_tape(0, vec![0x11, 0x22]).unwrap();
+        sys.load_tape(1, vec![0x33, 0x44]).unwrap();
+        sys.set_time_of_day(36_000_000 * 12);
+        let frame = (crate::cpu::ray703::CLOCK_HZ / 10) as u32;
+        sys.io_write16(0xd1, 0); // DOT 13,1
+        sys.io_write16(0xe9, 0); // DOT 14,9
+        sys.io_write16(0xa1, 3); // DOT 10,1: channel 3
+        sys.io_write16(0xc6, 0x55); // DOT 12,6
+        assert_ne!(sys.poll_interrupt_lines(frame), 0);
+        sys.io_write16(0x14, 0x0001); // DOT 1,4: a word to unit 0
+        assert_eq!(sys.io_read16(0x10), 0xc000, "writing");
+
+        Cpu703::new().reset(&mut sys);
+        assert_eq!(sys.io_read16(0xd0), 0x4000, "the reader stopped");
+        assert_eq!(sys.io_read16(0xe0), 0, "the teletype");
+        assert_eq!(sys.io_read16(0xc0), 0x4000, "the punch, its motor off");
+        assert_eq!(sys.io_read16(0xa0), 0, "the multiplexer");
+        assert_eq!(sys.io_read16(0x10), 0, "the disc ready");
+        assert_eq!(sys.poll_interrupt_lines(frame) & 0b11, 0, "nothing left to interrupt, on the disc's level either");
+        sys.io_write16(0xb0, 0); // DOT 11,0
+        assert_eq!(sys.io_read16(0xb1), 0x4800, "12:00, still counting");
+
+        assert_eq!(sys.punch.tape(), [0x55]);
+        sys.io_write16(0xd1, 0);
+        sys.io_write16(0xe9, 0);
+        sys.poll_interrupt_lines(frame);
+        assert_eq!(sys.io_read16(0xd5), 0x22, "the tapes go on from where they were");
+        assert_eq!(sys.io_read16(0xed), 0x44);
+    }
+
     /// The port's `tape` and `savetape`: reader 0 is the high speed reader
     /// and 1 the console's own, and the punched tape goes to a new file
     /// once, torn off.
@@ -834,8 +882,7 @@ mod tests {
         let path = scratch_file("bootstrap", &tape);
         let mut sys = machine("ptb", &path).unwrap();
         // The factory presets the index and main.rs resets afterwards, so do
-        // it in that order here: a reset that clobbered the preset would leave
-        // PTB storing frames over itself.
+        // it in that order here: PTB with no index stores frames over itself.
         let mut cpu = Cpu703::new();
         cpu.set_index(sys.preset().index.unwrap());
         cpu.reset(&mut sys);

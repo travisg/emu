@@ -125,6 +125,9 @@ pub struct Cpu703 {
     /// operator keyed in after it, 0 unless the factory booted a tape that
     /// names one (`set_start`).
     start: u16,
+    /// Where RESET leaves the index register: 0, or what the operator keyed
+    /// in after it for PTB (`set_index`).
+    start_index: u16,
 }
 
 impl Default for Cpu703 {
@@ -150,6 +153,7 @@ impl Cpu703 {
             panel: None,
             sense: 0,
             start: 0,
+            start_index: 0,
         }
     }
 
@@ -161,10 +165,12 @@ impl Cpu703 {
     }
 
     /// Preset the index register, which on real hardware was done from the
-    /// front panel before pressing RUN. PTB requires it -- the operator keys
-    /// in the load origin minus twelve bytes -- and there is no front panel
-    /// here, so the machine's factory does it instead.
+    /// front panel between RESET and RUN. PTB requires it -- the operator
+    /// keys in the load origin minus twelve bytes -- and there is no front
+    /// panel here, so the machine's factory does it instead. Reset takes it,
+    /// as it does `set_start`'s address.
     pub fn set_index(&mut self, ixr: u16) {
+        self.start_index = ixr;
         self.ixr = ixr;
     }
 
@@ -869,10 +875,16 @@ fn shift_left_arithmetic(mut v: u32, n: u32) -> (u32, bool) {
 }
 
 impl Cpu for Cpu703 {
-    fn reset(&mut self, _bus: &mut dyn Bus) {
-        // The manual documents exactly this much: "Initialization of the
-        // Raytheon 703 (power ON or RESET) sets all interrupt levels to the
-        // Disabled state and removes the interrupt inhibit mask" (3-2).
+    /// "This is the master reset switch that resets all registers and
+    /// peripherals" (5-3); the 704's "resets the processor registers, control
+    /// logic, and peripheral device controllers in the system" (704 technical
+    /// manual, Table 3-1).
+    fn reset(&mut self, bus: &mut dyn Bus) {
+        bus.reset_devices();
+
+        // "Initialization of the Raytheon 703 (power ON or RESET) sets all
+        // interrupt levels to the Disabled state and removes the interrupt
+        // inhibit mask" (3-2).
         self.levels = [Level::default(); 16];
         self.inhibit = false;
 
@@ -882,13 +894,17 @@ impl Cpu for Cpu703 {
         // or the start of a tape the factory booted (`set_start`).
         self.pcr = self.start;
 
-        // ACR, IXR, EXR and the flip flops are left alone on purpose. Nothing
-        // in the manual says RESET clears them, and PTB's operating procedure
-        // is explicit that the operator sets the index register *after*
-        // pressing RESET -- so clearing it here would wipe out this machine's
-        // stand-in for that step. See `set_index`. (5-3 calls RESET "the
-        // master reset switch that resets all registers"; deliberately not
-        // taken literally, for the same PTB reason.)
+        // The key-in bootstrap of the initial loader (DN 393260) counts from
+        // the zero this leaves in the index register; PTB's operator keys one
+        // in after it, which is `set_index`'s part. The status flip flops are
+        // the MS lamps', registers as much as the rest.
+        self.acr = 0;
+        self.ixr = self.start_index;
+        self.exr = 0;
+        self.neg = false;
+        self.eql = false;
+        self.ovf = false;
+        self.global = false;
 
         // A reset arrives halted, so nothing will republish the lamps until
         // the next step or keying -- without this, the panel's RESET button
@@ -1035,7 +1051,7 @@ impl Cpu for Cpu703 {
     }
 
     fn save_state(&self, w: &mut crate::snapshot::Writer) -> Result<(), String> {
-        let Cpu703 { acr, ixr, pcr, exr, neg, eql, ovf, global, levels, inhibit, cycles, panel: _session, sense: _operator, start: _boot } = self;
+        let Cpu703 { acr, ixr, pcr, exr, neg, eql, ovf, global, levels, inhibit, cycles, panel: _session, sense: _operator, start: _boot, start_index: _boot_index } = self;
         for v in [acr, ixr, pcr] {
             w.u16(*v);
         }
@@ -1272,12 +1288,14 @@ mod tests {
     }
 
     #[test]
-    fn reset_clears_the_interrupt_system_and_leaves_the_registers() {
+    fn reset_clears_the_interrupt_system_and_the_registers() {
         let mut bus = TestBus::new();
         let mut cpu = Cpu703::new();
         cpu.pcr = 0x1234;
         cpu.acr = 0x5678;
-        cpu.set_index(0x01f4);
+        cpu.ixr = 0x9abc;
+        cpu.exr = 0x1f;
+        (cpu.neg, cpu.eql, cpu.ovf, cpu.global) = (true, true, true, true);
         cpu.inhibit = true;
         cpu.levels[3] = Level { enabled: true, pending: true, active: true };
 
@@ -1286,8 +1304,20 @@ mod tests {
         assert_eq!(cpu.pcr, 0);
         assert!(!cpu.inhibit);
         assert!(cpu.levels.iter().all(|&l| l == Level::default()));
-        assert_eq!(cpu.ixr, 0x01f4, "the front panel sets this after RESET");
-        assert_eq!(cpu.acr, 0x5678);
+        assert_eq!((cpu.acr, cpu.ixr), (0, 0));
+        assert_eq!(cpu.status(), 0, "the extension register and the flip flops with them");
+    }
+
+    /// PTB's operator keys the index register after RESET, so what the
+    /// factory keyed for them is there after every one.
+    #[test]
+    fn reset_leaves_the_index_the_operator_keyed() {
+        let mut bus = TestBus::new();
+        let mut cpu = Cpu703::new();
+        cpu.set_index(0x01f4);
+        cpu.ixr = 0x0300;
+        cpu.reset(&mut bus);
+        assert_eq!(cpu.ixr, 0x01f4);
     }
 
     // -- load/store, arithmetic, logic -------------------------------------

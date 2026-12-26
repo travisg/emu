@@ -111,6 +111,12 @@ pub trait Bus {
     }
     fn io_write16(&mut self, _port: u8, _val: u16) {}
 
+    /// The 703's reset line, `REXT` on the DIO connector J2: the core drives
+    /// it from its own reset, power on and the RESET switch alike, and each
+    /// controller drops what it was doing. What an operator put in a device
+    /// -- a tape, a platter -- stays there. No other machine's core calls it.
+    fn reset_devices(&mut self) {}
+
     /// The PDP-8's IOT, for a device on the bus: the whole instruction --
     /// its device code in bits 3-8 and its three pulses in 9-11 -- with
     /// the accumulator on the data lines. The device answers with the

@@ -326,6 +326,18 @@ impl Tty703 {
         self.char_cycles = 0;
     }
 
+    /// The machine's RESET: nothing selected, nothing owed. The tape stays
+    /// in the reader where it had got to, and the punch's switch is the
+    /// operator's.
+    pub fn reset(&mut self) {
+        self.armed = false;
+        self.echo = false;
+        self.frame = None;
+        self.tx_owed = 0;
+        self.tx_remaining = 0;
+        self.irq = false;
+    }
+
     /// Pace the character time against `pacing_hz` cycles to the second, so
     /// that ten characters a second is ten of wall clock rather than ten per
     /// 571,429 emulated cycles. `--fast-io` outranks it: a device asked to run
@@ -662,6 +674,14 @@ impl TapeReader703 {
         }
     }
 
+    /// The machine's RESET: disconnected, the tape stopped where it is.
+    pub fn reset(&mut self) {
+        self.running = false;
+        self.frame = None;
+        self.irq = false;
+        self.publish_running();
+    }
+
     /// Mount a tape image: one byte per frame, exactly as punched.
     ///
     /// Unlike the Kaypro's floppy this is a hard error, because a tape is only
@@ -870,6 +890,19 @@ impl TapePunch703 {
         }
         self.frame_cycles = (pacing_hz / PUNCH_FRAMES_PER_SEC) as u32;
         self.spin_up_cycles = pacing_hz as u32;
+    }
+
+    /// The machine's RESET: disconnected and the motor off, as at power on
+    /// (5-6.5.2). What is punched stays punched.
+    pub fn reset(&mut self) {
+        self.on_line = false;
+        self.motor = false;
+        self.spin_up = 0;
+        self.busy = false;
+        self.irq = false;
+        if let Some(v) = &self.view {
+            v.set_punch_motor(false);
+        }
     }
 
     /// The tape punched so far.
@@ -1134,6 +1167,21 @@ impl Mux703 {
         for ch in &mut self.channels {
             ch.rx_credit = self.char_cycles;
         }
+    }
+
+    /// The machine's RESET: every channel disconnected and the scanner at the
+    /// first. A key held for a channel that was printing is still the
+    /// operator's, waiting to be asked for.
+    pub fn reset(&mut self) {
+        for ch in &mut self.channels {
+            ch.mode = MuxMode::Off;
+            ch.frame = None;
+            ch.brk = false;
+            ch.tx = None;
+            ch.ready = false;
+        }
+        self.stop = None;
+        self.next = 0;
     }
 
     fn release(&mut self) {

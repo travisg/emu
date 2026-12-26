@@ -415,6 +415,19 @@ impl Disc74601 {
         true
     }
 
+    /// The machine's RESET. A transfer in flight is dropped, none of it
+    /// having reached core or the platter: it lands whole at its completion.
+    pub fn reset(&mut self) {
+        self.connected = true;
+        self.active = None;
+        self.mem_addr = 0;
+        self.track = 0;
+        self.sector = 0;
+        for unit in self.units.iter_mut().flatten() {
+            unit.result = 0;
+        }
+    }
+
     pub fn dot(&mut self, function: u8, val: u16) {
         if function == FN_DISCONNECT {
             self.connected = false; // 5-9.5.1
