@@ -428,11 +428,17 @@ impl Tty703 {
                 self.armed = false;
                 self.frame.take().unwrap_or(0) as u16
             }
-            // Selected is a read armed or a character printing. Asking
-            // leaves the interrupt bit as it was: the status DIN is how a
-            // shared service routine looks before it transfers.
+            // Selected is from "a select command" (706 UM 5-5.6), which
+            // every transfer is, to the disconnect: a read armed, a
+            // character printing, or one printed whose interrupt is not yet
+            // serviced. X-RAY's driver looks here with interrupts masked
+            // before it starts a request (DN 390779 cards 660-665), so a
+            // bit that dropped between two characters would let one
+            // request's line take the teletype from another's.
+            // Asking leaves the interrupt bit as it was: the status DIN is
+            // how a shared service routine looks before it transfers.
             FN_STATUS => {
-                let selected = if self.armed || self.tx_owed > 0 { STATUS_SELECTED } else { 0 };
+                let selected = if self.armed || self.tx_owed > 0 || self.irq { STATUS_SELECTED } else { 0 };
                 selected | if self.irq { STATUS_IRQ } else { 0 }
             }
             _ => 0,
@@ -954,8 +960,8 @@ impl TapePunch703 {
     }
 
     /// The status word; the punch has nothing else to read. Selected is a
-    /// frame being punched, as the teletype's is a character printing: the
-    /// motor's own function does not set it, X-RAY's status routine turning
+    /// frame being punched or one punched and its interrupt not serviced, as
+    /// the teletype's is for a character: the motor's own function does not set it, X-RAY's status routine turning
     /// the motor on (DN 390779 card 1544) and then waiting for the bit to be
     /// clear. Bit 4, tape supply low, is never true: the reel here does not
     /// run out.
@@ -963,7 +969,7 @@ impl TapePunch703 {
         if function != FN_STATUS {
             return 0;
         }
-        (if self.on_line && self.busy { STATUS_SELECTED } else { 0 })
+        (if self.on_line && (self.busy || self.irq) { STATUS_SELECTED } else { 0 })
             | (if self.motor && self.spin_up == 0 { 0 } else { TAPE_STATUS_NOT_READY })
             | (if self.irq { STATUS_IRQ } else { 0 })
     }
@@ -1657,7 +1663,7 @@ mod tests {
     }
 
     #[test]
-    fn status_says_selected_while_reading_or_printing() {
+    fn status_says_selected_from_the_select_to_the_disconnect() {
         let mut tty = tty_with_input(b"");
         assert_eq!(tty.din(FN_STATUS), 0, "nothing selected at power-on");
         tty.dot(FN_READ_KEYBOARD, 0);
@@ -1667,7 +1673,12 @@ mod tests {
         tty.dot(FN_WRITE, b'A' as u16);
         assert_eq!(tty.din(FN_STATUS), STATUS_SELECTED, "printing");
         tty.poll(TTY_CHAR_CYCLES);
-        assert_eq!(tty.din(FN_STATUS), STATUS_IRQ, "printed, and the completion not yet serviced");
+        assert_eq!(tty.din(FN_STATUS), STATUS_SELECTED | STATUS_IRQ, "printed, and the completion not yet serviced");
+        tty.dot(FN_WRITE, b'B' as u16);
+        assert_eq!(tty.din(FN_STATUS), STATUS_SELECTED);
+        tty.poll(TTY_CHAR_CYCLES);
+        tty.dot(FN_DISCONNECT, 0);
+        assert_eq!(tty.din(FN_STATUS), 0, "the disconnect is what ends it");
     }
 
     /// Bit 7 stays up until a transfer or a select services it, and asking
@@ -2255,7 +2266,7 @@ mod tests {
         }
     }
 
-    /// Table 5-17 for the punch: bit 0 a frame being punched, bit 1 the motor not up to
+    /// Table 5-17 for the punch: bit 0 from a frame sent to the disconnect, bit 1 the motor not up to
     /// speed, bit 7 the interrupt not serviced.
     #[test]
     fn the_punchs_status_follows_the_motor_and_the_select() {
@@ -2267,7 +2278,7 @@ mod tests {
         punch.dot(FN_PUNCH, 0x55);
         assert_eq!(punch.din(FN_STATUS), 0x8000);
         punch.poll(0);
-        assert_eq!(punch.din(FN_STATUS), 0x0100);
+        assert_eq!(punch.din(FN_STATUS), 0x8100, "punched, and still selected");
         punch.dot(FN_DISCONNECT, 0);
         assert_eq!(punch.din(FN_STATUS), 0, "5-6.5.1: a disconnect leaves the motor on");
         punch.dot(FN_PUNCH_OFF, 0);

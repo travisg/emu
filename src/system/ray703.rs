@@ -676,7 +676,7 @@ mod tests {
         assert_eq!(sys.io_read16(0xd0), 0x4000, "reader: off line");
         sys.io_write16(0xce, 0x8a); // DOT 12,14
         assert_eq!(sys.poll_interrupt_lines(0), 1, "punched, on level 0");
-        assert_eq!(sys.io_read16(0xc0), 0x0100);
+        assert_eq!(sys.io_read16(0xc0), 0x8100, "selected, its interrupt waiting");
         assert_eq!(sys.io_read16(0xe0), 0, "the teletype did not stir");
         assert_eq!(sys.io_read16(0xa0), 0, "nor the multiplexer");
     }
