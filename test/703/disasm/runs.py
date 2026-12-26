@@ -54,6 +54,14 @@ and LA, which `errors` has, an error with a listing, and the listing cut off by
 SENSE 0. `prep` types FORMS and SET at PREP, then more cards than it has room
 for, which it punches in batches.
 
+The last four are for the library. `functions` prints what its functions,
+powers and conversions give, ordinary arguments and ones out of range, the
+subscripts out of bounds, and numbers in formats that fit them and do not.
+`reading` reads numbers by I, E, F and in free form, and ends on a blank that
+is not allowed. `wrong` is a program for each of the library's error messages.
+`stopped` types a letter that is no command, puts SENSE 3 up in a loop, and
+goes on with C.
+
 SYM I is driven over the debug port as test/run_ray703_sym_test.py drives
 it (that module doc says what was read of how to run it): directives at its
 `??`, SENSE 3 at its pauses, a source from the high speed reader, the
@@ -370,6 +378,8 @@ def harness():
 # Each program's operator pause: SENSE 3 up, then down. The compiler's
 # PREP pauses there before and after punching; the library's PAUSE is one.
 SENSE3 = {'compiler': (0xb07, 0xb0a), 'library': (0x906, 0x909)}
+# where the library waits for SENSE 3 down before it asks for a command
+STOPPED = 0xada
 
 STATEMENTS = """\
 C     THE STATEMENTS AND FUNCTIONS IN THE COMPILER'S TABLE
@@ -597,13 +607,132 @@ LISTED = """\
       X=+*2.
       END
 """
+# the library's functions either side of the points where their method
+# changes, powers, subscripts and labels out of range, and the conversions
+FUNCTIONS = """\
+      DIMENSION A(3),B(2,2),KB(2,2)
+      DO 10 I=1,14
+      X=I-7
+      X=X*.3
+      Y=ATAN(X)
+      Z=SIN(X)
+      W=COS(X)
+10    WRITE (13,1) X,Y,Z,W,EXP(X)
+      X=.03
+      DO 20 I=1,9
+      Y=ALOG(X)
+      Z=SQRT(X)
+      WRITE (13,1) X,Y,Z
+20    X=X*2.7
+      WRITE (13,1) ATAN(.01),EXP(.0001),EXP(.2),SIN(20000.)
+      X=0.-2.
+      WRITE (13,2) X**.5,ALOG(0.),SQRT(X),EXP(200.),EXP(0.-200.)
+      WRITE (13,2) X**(0-3),X**0,4.**.5,1.E30*1.E30,1.E-30*1.E-30
+      WRITE (13,2) 1./0.,1.-1.,1.+1.E-9,1.E-38/8.
+      WRITE (13,2) SIN(8000.),SIN(9000.),ATAN(.2),EXP(100.),EXP(0.-100.)
+      WRITE (13,2) ABS(1.5),SIGN(1.5,X),SIGN(1.5,2.),1.5-1.4999999
+      WRITE (13,2) ALOG(X),COS(9000.)
+      K=0-1
+      N=0
+      WRITE (13,3) 2**K,N**K,K**(0-3),3**4,7**0,(0-3)**3
+      WRITE (13,3) IFIX(.4),IFIX(0.-3.7),IFIX(40000.),5/N,300*300
+      WRITE (13,3) IABS(5),ISIGN(5,2),32767+1
+      I=0-5
+      GO TO (30,40,50),I
+30    WRITE (13,4)
+      I=9
+      GO TO (30,40,50),I
+40    I=2
+50    WRITE (13,5)
+      A(1)=1.
+      B(1,1)=7.
+      I=4
+      WRITE (13,2) A(I),A(I-5),B(3,1),B(1,0),B(1,3),B(0,1)
+      KB(2,1)=5
+      WRITE (13,3) KB(2,1)
+      X=0.-1.
+60    IF (X) 70,80,90
+70    X=0.
+      GO TO 60
+80    X=1.
+      GO TO 60
+90    I=123
+      WRITE (13,6) I,I
+      WRITE (13,7) I
+      WRITE (13,8) X,X
+      X=0.-1234.5678
+      WRITE (13,9) X,X/1.E7
+      WRITE (13,11) X/1.E12,X
+      WRITE (13,2) 123456789.,99.9999999
+1     FORMAT (F9.3,4F11.7)
+2     FORMAT (5E13.5)
+3     FORMAT (6I7)
+4     FORMAT (4H TEN)
+5     FORMAT (1X,'THIRTY',/,3H OK)
+6     FORMAT (I2/I8)
+7     FORMAT (I12)
+8     FORMAT (F4.1)
+9     FORMAT (F12.3,F12.6)
+11    FORMAT (F8.3,E24.12)
+      STOP
+      END
+"""
+READING = """\
+      READ (6,1) I,J,X,Y
+      WRITE (13,2) I,J,X,Y
+      READ (6,3) I,X,J,Y,Z
+      WRITE (13,2) I,J,X,Y,Z
+      READ (6,4) X
+      STOP
+1     FORMAT (I5,I3,/,E8.0,F6.2)
+2     FORMAT (2I6,3E14.6)
+3     FORMAT (FF)
+4     FORMAT (F6.2)
+      END
+"""
+READING_DATA = """\
+- 1 2+ 7
+ 2.5E- 3 -1234
+ 5  2.5E1 -7 1E+3 40.
+ 1 2
+"""
+# a program for each of the library's complaints but FM, which READING ends
+# on, and MS for a missing function, which MISSING has
+WRONG = {
+    'FD': "      WRITE (13,1) X\n1     FORMAT (2(F6.1))\n      END\n",
+    'FD in a READ': "      READ (6,1)\n1     FORMAT (6H      )\n      END\n",
+    'FT': "      WRITE (13,1) X\n1     FORMAT (I6)\n      END\n",
+    'FT integer': "      WRITE (13,1) I\n1     FORMAT (F6.1)\n      END\n",
+    'FW': "      X=1234.5\n      WRITE (13,1) X\n1     FORMAT (F6.3)\n      END\n",
+    'FW E': "      WRITE (13,1) X\n1     FORMAT (E6.3)\n      END\n",
+    'FW line': "      WRITE (13,1)\n1     FORMAT (120X,20X)\n      END\n",
+    'FM': "      READ (6,1) I\n1     FORMAT (I6)\n      END\n",
+    'MS': "      CALL NONE(1)\n      END\n",
+}
+# a loop to stop with SENSE 3 and go on with
+LOOP = """\
+      DO 10 I=1,3
+10    CONTINUE
+      WRITE (13,1) I
+1     FORMAT (I3)
+      STOP
+      END
+"""
 # PREP goes by the same statements and compiles nothing; PC takes
 # continuation cards
 CHECKED = [line for line in FORMS.splitlines() if 'LOCAT' not in line and 'LO(' not in line]
 
+
+def wrong(name):
+    return [('load', 'compiler'), ('G', NONE), ('G', WRONG[name]), ('E',), ('load', 'library'),
+            ('data', ' 40000\n'), ('G',), ('E',)]
+
+
 # name: steps. A step is ('load', 'compiler' or 'library') at the loader;
 # a command or a line for the teletype's next read, with a source for the
-# reader threaded first; ('data', TEXT) for a data tape on the reader; or
+# reader threaded first; ('data', TEXT) for a data tape on the reader;
+# ('sense', N) for the SENSE switches other than 3; ('stop', ADDR) to put
+# SENSE 3 up at an address and down again at the library's wait for that; or
 # ('loader',), to run on to the loader.
 FORTRAN_SESSIONS = {
     'statements': [('load', 'compiler'), ('GL', STATEMENTS), ('G', SUBROUTINE), ('E',),
@@ -618,6 +747,12 @@ FORTRAN_SESSIONS = {
     'mistakes': [('load', 'compiler')] + [('G', cards) for cards in MISTAKES] +
                 [('I',), ('G', FULL), ('I',), ('G', TOO_BIG), ('I',), ('GL', LISTED), ('sense', 1), ('GL', LISTED),
                  ('sense', 0), ('E',), ('loader',)],
+    'functions': [('load', 'compiler'), ('G', FUNCTIONS), ('E',), ('load', 'library'), ('G',), ('loader',)],
+    'reading': [('load', 'compiler'), ('G', READING), ('E',), ('load', 'library'), ('data', READING_DATA),
+                ('G',), ('E',), ('loader',)],
+    'wrong': [step for name in WRONG for step in wrong(name)] + [('loader',)],
+    'stopped': [('load', 'compiler'), ('G', LOOP), ('E',), ('load', 'library'), ('Q',), ('G',), ('stop', 0x91e),
+                ('C',), ('G',), ('loader',)],
     'prep': [('load', 'compiler'), ('PC',)] + [(line,) for line in CHECKED] +
             [('Q',), ('P',)] + [(line,) for line in SET.splitlines()] +
             [('P',)] + [('C     %-54d' % n,) for n in range(180)] + [('      END',), ('E',), ('loader',)],
@@ -670,6 +805,13 @@ def fortran_session(name, steps, fifo, tmp):
                 sense = step[1]
                 emu.set_reg('SS', sense)
                 continue
+            if step[0] == 'stop':
+                for addr, switches in ((step[1], 8), (STOPPED, 0)):
+                    emu.add_break(addr)
+                    session.until('%04X' % addr, lambda at, device, function: at == addr)
+                    emu.remove_break(addr)
+                    emu.set_reg('SS', sense | switches)
+                continue
             if step[0] == 'data':
                 session.tape(name + '.dat', harness_test.source_tape(step[1]))
                 continue
@@ -686,6 +828,10 @@ def fortran_session(name, steps, fifo, tmp):
                         raise SystemExit('%s: asked for a command on the way to the loader: %r'
                                          % (name, session.printed()))
                     if len(step) > 1:
+                        # the compiler reads to column 72, and would drop the statement
+                        long = [card for card in step[1].splitlines() if len(card) > 72]
+                        if long:
+                            sys.exit('%s: a card is over 72 columns: %s' % (name, long[0]))
                         session.tape(name + '.for', harness_test.source_tape(step[1]))
                     session.type(step[0])
                     break

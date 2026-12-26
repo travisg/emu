@@ -66,8 +66,9 @@ SYM1_RUNS = ['sym1-' + name for name in (
     'forms', 'forms-sa', 'mistakes', 'limits', 'edit', 'reader-error', 'prep-full')]
 
 FORTRAN_RUNS = ['fortran-' + name for name in (
-    'harness', 'statements', 'errors', 'forms', 'mistakes', 'prep')]
-FORTLIB_RUNS = ['fortlib-' + name for name in ('harness', 'statements', 'errors', 'forms')]
+    'harness', 'statements', 'errors', 'forms', 'mistakes', 'prep', 'functions', 'reading', 'wrong', 'stopped')]
+FORTLIB_RUNS = ['fortlib-' + name for name in (
+    'harness', 'statements', 'errors', 'forms', 'functions', 'reading', 'wrong', 'stopped')]
 
 DECKS = [
     # PTIOS copies its words from X'E2' on to word 0 and runs them there

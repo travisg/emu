@@ -105,10 +105,23 @@ that someone writing for SYM I should know.
 routine and most cells, blocks over the harder parts, and at the top how the
 compiler goes and what its code is made of, which is what the library reads.
 "(seen)" rests on the sessions in `runs.py`, of which `forms`, `mistakes` and
-`prep` were made for it: all but 19 of the 2,196 instructions have run, and
+`prep` were made for it: all but 18 of the 2,196 instructions have run, and
 those are nearly all the loops that wait for a device or a switch. The few
 things seen only by hand say so. `../README.md` has the commands, the error
 codes and the traps for someone writing FORTRAN for it.
+
+## The FORTRAN library, routine by routine
+
+`fortlib.asm` has pass 1 too. Its first half, 0107-05D8, is the math library
+(DN 392325) nearly word for word, less what FORTRAN has no use for, so the names
+there are Raytheon's own, from the listings in the 1968 documents, with a letter
+behind a full stop where several routines have the same one. The names in the
+rest, the interpreter, the formats and the messages, are made up. "(seen)" rests
+on the sessions, of which `functions`, `reading`, `wrong` and `stopped` were made
+for it. A line reached only because a note says it is code has the reason beside
+it: those are the machine-code subroutines (0082, 09EE), seen by hand, the tape
+statements (0A57), and the word behind a call of `M.ZE` or behind an instruction
+planted in its place.
 
 ## Limits
 
@@ -125,5 +138,4 @@ codes and the traps for someone writing FORTRAN for it.
 ## Not yet
 
 Pass 1 -- routine boundaries, a call graph, a name and a line for every
-routine -- for Conversational FORTRAN's library, and for PTIOS, whose own SYM
-source has the names.
+routine -- for PTIOS, whose own SYM source has the names.

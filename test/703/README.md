@@ -389,6 +389,37 @@ What to know before writing for it, all of it seen in runs:
 - Not caught: a `)` too many at the end, an `IF` with two labels, the number and
   mode of a function's arguments.
 
+The library interprets the program, and has commands of its own: `G` runs it,
+`C` prints where it goes (`CALL`, `GO`, `IF`, `DO`, `**` at a `DO`'s end), `V` each value
+stored in a variable, `B` both, `N` neither, and `E` goes to the loader. Each but `G`
+and `E` asks for another. SENSE 3 up stops the program between two operations and
+asks for a command once it is down again; `G` goes on.
+
+It stops for these and asks for a command: `FD` the format is wrong; `FT` a real
+for an `I`, or an integer for an `E` or `F`; `FW` a field too narrow, or a line over
+132 characters; `FM` what was read is no number, or an integer over 32767; `MS`
+no such function, or a `CALL` with the wrong number of arguments. `SO` and `SU` are a
+subscript over its dimension and under 1: the first element is used and the
+program goes on.
+
+What to know of its formats and arithmetic, also seen in runs:
+
+- The character behind a descriptor is passed over unread, so `(I3/I3)` is one
+  line; write `(I3,/,I3)`. There are no groups in parentheses, and a list longer
+  than the format repeats the last descriptor on the same line.
+- `Ew.d` prints w-d-6 digits before the point, `F` cuts off and does not round,
+  and a number has eight digits. An `I` too narrow loses the first digits, and one
+  over six wide prints rubbish in front.
+- Reading, the decimals of `Fw.d` are not used: put the point in the data. A blank
+  behind the digits of a real is `FM`. `(FF)` reads numbers in free form, each up to a
+  blank.
+- Integers overflow without a word, and `5/0` is 0. A real divided by 0, or one too
+  big, is 1.7E38; `SQRT` of a number below 0 is 0, `ALOG` of one 1.7E38, and `SIN` and
+  `COS` are 0 from 8192 up. A real into an integer goes down: -3.7 is -4.
+- `2**(-1)` is 0 until a real has been printed, and 2 after.
+- A computed `GO TO` out of range takes the first label or the last.
+- A `CALL` of a subroutine that was never compiled runs off into core.
+
 The math library is not loaded by the machine: `tools/reload703.py --library`
 places its twenty-seven modules on the host and fills the references between
 them, and `../run_ray703_math_test.py` calls the result routine by routine.
@@ -510,8 +541,8 @@ lose a card.
 `disasm/` holds PTIOS, SYM I and Conversational FORTRAN's compiler and
 library as decks that assemble back to their tapes,
 written by `../../tools/dis703.py` from the tape, traced runs and a notes
-file; its README says how they are made and kept. SYM I's and
-the FORTRAN compiler's have a name and a line for every routine.
+file; its README says how they are made and kept. SYM I's and both of
+FORTRAN's have a name and a line for every routine.
 
 ## Where things stand
 

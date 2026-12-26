@@ -1,12 +1,990 @@
 # Notes on the Conversational FORTRAN run-time library, read by
 # tools/dis703.py when it writes fortlib.asm: names, comments and code/data
 # hints by the tape's address (see Notes in the tool). Say how each thing is
-# known: seen in a run, or read from the code only.
-0080 > Where the library starts: PTIOS's loader enters it at X'80', the tape's last record being 8080.
-0080 > It is loaded over the compiler and runs the program the compiler left: symbols, and the variables in them, from
-0080 > X'CFE' up, code from near the top of core down, and at X'CFD' where the main program starts. The program is
-0080 > interpreted, and no word past the library's last ran while the library ran one (all the sessions). What the
-0080 > code is made of is at the top of fortran.asm.
-08F6 > STOP: prints the STOP at 0A46, then leaves through PTIOS's X'40' for its loader.
-08FF > PAUSE: prints the PAUS at 0A44 and waits for SENSE 3 up, then down (statements session).
-0A35 ; the message for a function the program refers to and the library does not have, such as TANH (errors session)
+# known: seen in a run, or read from the code only. The programs the
+# sessions run are in runs.py.
+
+0080 > What is said of the program was read from its code; "(seen)" marks what a session in runs.py was seen to do,
+0080 > "(seen by hand)" what a run that is not kept did.
+0080 >
+0080 > PTIOS's loader enters it at X'80', the tape's last record being 8080. It is loaded over the compiler and runs
+0080 > the program the compiler left: symbols, and the variables in them, from X'CFE' up, code from near the top of
+0080 > core down, and at X'CFD' the address of the main program's first word. The top of fortran.asm says what the
+0080 > code is made of. It is interpreted: no word of it is run as an instruction (all the sessions).
+0080 >
+0080 > How it goes. COMMAND asks for a letter. NEXT takes an operation at PC, which goes DOWN through core: the word
+0080 > there is the address of a pair of words, the pairs being from X'85' and from X'800'. The first of the pair
+0080 > is a routine that gets the addresses of the operands, OPER1 to OPER4, and the second the instruction that
+0080 > then does the work. The work ends by taking PC past the operands and going back to NEXT.
+0080 >
+0080 > What is where. 0080 the pairs for reals and for input and output, and what runs them; 0107-05D8 the
+0080 > arithmetic; 05DA a number into digits; 0661-07FC formats; 0800 the other pairs; 0850 the operations; 09E8
+0080 > PC and the operands; 0AD5 commands; 0AFF NEXT and the fetching of operands; 0B40-0BC5 integers, printing and
+0080 > errors; 0BC6 reading a real; 0C65 the line; 0CA7 rounding, and input and output without a format.
+0080 >
+0080 > The names in 0107-05D8 are Raytheon's. That part is its math library, DN 392325, nearly word for word, less
+0080 > the routines FORTRAN has no use for, and the 1968 documents print its listings. There each routine was
+0080 > assembled by itself, so a name that several have is told apart here by a letter behind a full stop:
+0080 >     A FAD   M FMP and FDV   Q MSQR   S MSIN and MCOS   T MATN   E MEXP   L MLOG   P M.P   O M.OV   C D2C
+0080 >     B DAD   X MPYS   V DIVS
+0080 > The names outside it are ours.
+0080 >
+0080 > A real is three words: the exponent, excess 80, in the low byte of the first; then a two's complement
+0080 > fraction of 16 bits and 15 more, the last word's top bit 0. The compiler keeps the symbol's type and first
+0080 > character above the exponent. MNT0-MNT2 are the accumulator. A routine of the arithmetic is called by JSX,
+0080 > the address of its operand behind the call, and goes back past that word; M.ZE, M.OV, D2C, DSM, ACMY, MPYS and
+0080 > DIVS have no operand and go back to the word behind the call, and so does FNRM.
+0080 >
+0080 > SML 0 or 1 sends the reference behind it to the first 2K page, and SML 2 or 3 to the second.
+
+# ---- 0080 the pairs for reals
+0080 START
+0082 > A subroutine in machine code. 0082 and 0083 are at fixed addresses for one to use: its first word is 0082, a
+0082 > word follows for the address of each argument, and its instructions are behind those. CALL runs the word at
+0082 > the subroutine's address as an operation, so it comes here, and SUBMACH fills in the words. SML 0 and JMP
+0082 > X'83' go back to the program (seen by hand: a subroutine poked into core, and its address into the fourth
+0082 > word of its symbol; the compiler has no statement for either).
+0082 MACHSUB
+0082 code ; the operation a machine-code subroutine starts with (seen by hand)
+0083 MACHRET
+0083 code ; where one goes back to (seen by hand)
+0084 code ; to NEXTOP
+0085 > The pairs for reals. The second word is not run here but planted in REALOP or REALFUN.
+0085 OPFAD ; +
+0087 OPFSB ; -
+0089 OPFMP ; *
+008B OPFDV ; /
+008D OPSQRT ; SQRT
+008F OPSIN ; SIN
+0091 OPCOS ; COS
+0093 OPATAN ; ATAN
+0095 OPEXP ; EXP
+0097 OPALOG ; ALOG
+0099 OPNONE ; a function there is none of
+009B OPREADU ; READ without a format
+009C code ; its pair is three words
+009D code ; to READU
+009E OPREAD ; READ
+00A0 OPWRITU ; WRITE without a format
+00A3 OPWRITE ; WRITE
+00A5 OPREAL ; a real in a list
+00A7 OPINT ; an integer in a list
+00A9 OPLEND ; the list's end
+
+00AA > Two reals and a result: the operation's second word is planted at 00C5 and its operand's address behind it.
+00AA REALOP
+00AB ; the instruction
+00AF ; the left operand, into the accumulator
+00B2 ; an address with the top bit set is the address of the address
+00B5 ; without the symbol's type
+00BB ; the right operand
+00C2 ; it loses its type for good, the arithmetic taking the whole word for the exponent
+00C5 REALINS ; the JSX planted
+00C6 REALARG ; its operand
+00C7 ; store the result
+00CD STACC ; the accumulator to the address in X
+00D3 ; if the operation's top bit is set and V was given, print it
+00D7 REALDONE ; past three operands
+00D9 REALTRAC
+00E2 ; seven words from NUMTEXT
+
+00E5 > A function of one real, the same way. Behind the operation are the count of its arguments, the address for the
+00E5 > result, and the argument; the count is not looked at.
+00E5 REALFUN
+00EC FUNARG
+00F3 FUNINS ; the JSX planted
+00F4 FUNARGA
+00F5 ; store the result; this one is never traced
+00F8 FUNRES
+00FD FUNRESA
+00FF MACHENT ; MACHSUB's way to SUBMACH
+00FF code ; from 0082 (seen by hand)
+0100 code ; from 00FF (seen by hand)
+0101 FWRITE ; function E, for WRITE; the unit is put in, and SLC 4 turns the two into place
+0102 FREAD ; function B, for READ
+0103 CARDLEN ; words to a line read: 80 characters
+0104 CHAR ; the format's character in hand
+0105 DESCR ; the descriptor's letter
+0106 FMTPTR ; byte address in the format, which goes down through core as the code does
+
+# ---- 0107 the arithmetic: Raytheon's math library
+0107 > FAD, FSB: add the operand to the accumulator, or subtract it. The one with the smaller exponent is shifted
+0107 > right, by two shifts planted at SFT1 and SFT2, then DAD or DSUB is called, planted at CALL.A, and the sum is
+0107 > normalized. FNRM only normalizes.
+0107 FADC ; a call of DAD
+0108 FSBC ; a call of DSUB
+0109 FNRM
+010E FSB
+0110 FAD
+0111 BOTH.A
+0118 ; the difference of the exponents
+011E SFTA ; the accumulator is the smaller
+0122 SHFT ; by the count in A, the fraction X points at
+0128 SHF1 ; by 16 or more
+012B SHF2
+012C SHF3
+013A SFT1
+013B SFT2
+0144 SFTX
+0145 SFTN
+014A CALL.A
+014B CAL1.A
+014D ; overflow: shift right one
+014E NRM.A ; normalize
+0156 NRM1.A
+0161 NRM2.A
+0166 NRM3
+016B UNDR ; the exponent went below 0: the result is 0
+016C code ; reached from 016B, M.ZE coming back
+016D P.A ; where the accumulator's fraction is
+016E NRM4
+016F NRM5 ; shift until the sign and the next bit differ
+0172 NRMC
+0175 NRMX
+017D NRMS ; the shift planted
+0182 EXIT.A
+0184 FIXO
+018B FIXP.A
+0192 FIXE ; one more in the exponent
+0194 SETZ
+0195 ; past X'FF' it is an overflow
+0199 N230 ; a fraction of -1
+
+019C > FDV, FMP: divide the accumulator by the operand, or multiply. DDV is the division alone, no exponents and no
+019C > normalizing. Both take the operand and the accumulator positive and put the sign on at the end. Division by 0
+019C > gives the largest number there is, with no error (seen).
+019C SH1
+019D FDV
+01A3 FMP
+01A8 FCOM
+01AD DDV
+01AE DCOM
+01B3 COM ; the sign of the result, kept in TMP5
+01BA COM1
+01C0 PROD ; three partial products of 15 bits each
+01D8 END.M
+01DC EXIT.M ; put the sign on
+01E1 NEG.M
+01EA FEND ; normalize, at most two places
+01F5 FIXQ
+01FB FIXP.M
+0201 FIXN
+0203 FIXZ
+0204 CHKE.M
+0207 DVCK
+0209 OUTE ; the exponent out of range: 0 below, the largest above
+020C QUOT ; is the divisor normalized?
+0210 NORM ; no: 0 goes to OUTE, others are shifted up
+0216 NRM1.M
+0217 NRM.M
+021C NRMX.M
+021D NRM2.M
+0222 SFT1.M
+0222 code ; behind 0221; its count is planted
+0223 code ; behind 0222
+0224 code ; behind 0223
+0225 code ; behind 0224
+0226 code ; behind 0225
+0227 code ; behind 0226
+0228 code ; behind 0227
+0229 code ; behind 0228
+022A SFT2.M
+022A code ; behind 0229; its count is planted
+022B code ; behind 022A
+022C code ; behind 022B
+022D code ; behind 022C
+022E code ; behind 022D
+022F NUM
+023F BIGN
+0242 DVD ; divide by the high word, then take off the low word's share
+0250 DVD1
+0254 BIGQ ; the first quotient was too big by one
+0258 DVD2
+0262 DVD3
+0265 DVD4
+
+0267 > MSQR: a square root. A straight line over the piece the number is in gives the first guess, and Newton's
+0267 > formula twice the rest. A number below 0 gives 0, with no error (seen).
+0267 K ; the lines' slopes
+026D H ; and where they start
+0273 MSQR
+0281 ODD
+0286 EVEN
+028D SQRZ
+028E code ; reached from 028D, M.ZE coming back
+028F SQR1
+02AC DONE
+02B4 EXIT.Q
+02B6 BIG.Q
+
+02B9 > MCOS, MSIN: the cosine and the sine of an angle in radians. ARG.S gives the sign and, in TMP6, the eighth of the
+02B9 > circle, HIGH.S divides by pi/4 to find it, and FSIN or FCOS adds up a power series on what is left. An angle from
+02B9 > 8192 up gives 0 for either (SIN(8000.) is right, SIN(9000.) is 0, seen).
+02B9 PI4.S
+02BA PI
+02BC STAB ; the sine's series, the power of the highest term first
+02C5 ; the sine's last term is behind this
+02C9 CTAB ; the cosine's
+02D5 NPI2 ; the rest of pi/4, to put the remainder right; negative, so it ends the table too
+02D6 C01
+02D9 C02
+02DC MCOS
+02DE MSIN
+02DF BOTH.S
+02E4 ARG.S
+02EC ABS0
+02ED SCAL ; the exponent: 2 to the 13th or more?
+02F2 HIGH.S
+02F7 HSFT.S
+0314 QUAD ; an odd eighth is taken from the other end
+031C POLY.S
+031F FSIN
+0322 FCOS
+0328 SIGN.S
+032C EXIT.S ; the way back for MATN, MEXP and MLOG too, and for REPEAT
+032E BIG.S ; too big to have a sine: 0
+032F code ; reached from 032E, M.ZE coming back
+
+0330 > MATN: the angle in radians whose tangent this is. A number over 1 is turned over, and its angle taken from
+0330 > pi/2 at the end. From 1/8 up, CALC.T and TRAN take off the nearest angle in TABL.T; a series does the rest.
+0330 PI2
+0333 PI4.T
+0336 TABL.T ; angles
+034B TAB.T
+034C TAYL.T ; the series
+0359 FSIG
+035A FCOT
+035B MATN
+0362 COTG
+0366 CALC.T
+0369 TAN
+036B CALT
+036C BOTH.T
+0372 ; by the exponent: the fraction shifted right 2, 1 or 0 places, or the angle for 1
+0375 CLIP
+0378 ; exactly 1
+037B TRAN
+03A1 POLY.T
+03A3 ARC
+03A7 CALA
+03A8 ACOT
+03AE ASIG
+
+03B2 > MEXP: e to a power. HIGH.E divides by the logarithm of 2: the whole part goes into the exponent. e to the eighth
+03B2 > at or below what is left is in TABL.E, and a series for the rest is multiplied in. A power below 0 is taken
+03B2 > positive and the result turned over. From 128 up in size, or where the exponent does not fit, it is the largest
+03B2 > number, or 0 for a power below 0 (EXP(100.) and EXP(200.), and both below 0, seen).
+03B2 TAYL.E ; the series
+03C4 TAB.E
+03C5 D125
+03C6 TABL.E ; e to 0, to 1/8, and so on to 5/8
+03D8 LN2.E ; the logarithm of 2
+03DA NL22 ; the rest of it
+03DB code ; a second way in, for MTNH, which this library does not have
+03DC code ; behind 03DB
+03DD FADA ; the routine MEXP calls at ALTE; MTNH would leave another
+03DE MEXP
+03E4 ARG.E
+03EB LOOK
+03EE LOW
+03F6 HIGH.E
+03FB HSFT.E
+0415 SFTH
+0416 SFTL
+0418 SFTS
+041A SFT.E
+0424 POLY.E
+0429 CAL1.E
+042A ALTE
+042C CAL2
+0430 CHKS
+0433 NEGE
+043A CHKE.E
+043C OVER
+043D EXIT.E
+043E BIG.E
+0441 code ; reached from 0440, M.ZE coming back
+0442 ALTA ; the address ALTE calls
+
+0443 > MLOG: a natural logarithm. The logarithm of the eighth at or below the fraction is in the table; a series does
+0443 > the rest, and the exponent times the logarithm of 2 is added. There are no errors: 0 gives the largest negative
+0443 > number and one below 0 the largest positive (both seen).
+0443 LN2.L ; which is also the table's first
+0446 TAB.L
+044A M4L
+044E SAVE
+0452 TAYL.L ; the series
+045F MLOG
+0463 ARG.L
+0481 POLY.L
+0487 CALF
+0490 EXIT.L
+0491 BAD
+0494 code ; reached from 0493, M.OV coming back
+
+0495 M.ZE ; the accumulator is 0
+0499 > M.P: a power series in the accumulator, or in its square if A is positive at the call. The operand is the table's
+0499 > address: coefficients of three words, the highest power's first, up to a negative word. If that is -1 there is
+0499 > one more, and the sum is then multiplied by the number itself and the number added, for a series that begins with
+0499 > it, as the sine's does.
+0499 M.P
+04A3 POLY.P
+04A6 CAL1.P
+04A8 NEXT.P
+04AB CALL.P
+04B8 CALN
+04BF EXIT.P
+04C1 FLD ; load the accumulator
+04CA FST ; store it
+04D3 DSM ; shift the accumulator's fraction, the count and the kind of shift in A
+04D8 SFTC
+04DD RETE1
+04DF M.OV ; the accumulator is the largest number, its sign kept
+04EA DAD ; add the operand to the accumulator's fraction
+04F5 DAD2
+04F6 EXIT.B
+04F8 DADO ; the high words overflowed
+04FC DSUB ; subtract it
+0507 DSB2
+050B D2C ; the accumulator's fraction negated
+0513 EXIT.C
+0515 LOWZ
+0518 ACMY ; MPYS, with MNT1 added in
+
+051E > Constants and cells that the arithmetic shares.
+051E B0 ; bit 0
+051F M15R
+0520 D1
+0521 D2
+0522 D255
+0523 F.1 ; 1.0: with the next two words, or 129 by itself
+0524 B1
+0525 D0
+0526 D128
+0527 N1
+0528 N128
+0529 OVFL
+052A MNT0 ; the accumulator: the exponent
+052B MNT1 ; the high word, or an integer product's
+052C MNT2 ; the low word
+052D MNT3
+052E RET1 ; ways back
+052F RET2
+0530 RET3
+0531 RET4
+0532 RET5
+0533 TMP1
+0534 TMP2
+0535 TMP3
+0536 TMP4
+0537 TMP5 ; in the formats, a number being read
+0538 TMP6 ; and its sign
+0539 TMP7
+053A TMP8 ; in the formats, the next digit of NUMTEXT
+053B TMP9
+053C TM10 ; in the formats, how many digits an E puts before its point
+053F MPYS ; an integer product: A by MNT2, into MNT1 and MNT2, 15 bits in the low word
+0542 MPY1
+0543 MPY2
+0547 MPYA ; fifteen steps, a bit each, and the sign's
+0579 NEG.X
+0584 DIVS ; MNT1 and MNT2 by A: the quotient in A and MNT2, the remainder in MNT1
+0591 POS
+0594 DIV1
+0596 DIVL ; three times round, five bits each
+0598 DIVB
+05BD DIVS2
+05BE DIVX
+05BF NEG.V
+05CA DIVO ; the quotient would not fit
+05CC FLT ; an integer to a real, in the accumulator
+05D6 RETE2 ; back past the operand
+05D8 D143
+
+# ---- 05DA a number into digits
+05D9 NUMRET
+05DA > The real that OPER1 points at becomes text at NUMTEXT: a sign or a blank, a point, eight digits, a blank, and the
+05DA > power of ten as a sign or a blank and two digits, which V prints as it stands. SCALE brings it between
+05DA > .1 and 1 counting powers of ten; each round then multiplies by ten and takes the whole part, for nine digits,
+05DA > which ROUND makes eight.
+05DA NUMBER
+05DF NUMARG
+05E6 ; made positive if it is not
+05E8 ; the power of ten
+05ED DIGITS
+05EF NEXTDIG
+05F5 ; the whole part: two shifts, planted, by the exponent
+0602 DIGSHR
+0604 ; a digit
+0607 DIGPTR
+060A DIGSHL ; the rest
+0617 ; nine of them
+061B ; the power, by INTTEXT
+0623 SCALE
+0625 ; 1 or more?
+062A SCALE2
+062C ; less than .1?
+0634 SCALEDN
+063C SCALEUP
+0646 NUMTEXT
+0647 NUMDIG
+064B NUMNINTH ; the ninth digit, then the blank; and the power's sign
+064C NUMPOW
+064D PLUSPT
+064E MINUSPT
+064F POWER ; of ten
+0650 NUMVAL ; three words
+0653 TEN ; 10.0
+0656 TENTH ; .1
+0659 ZEROCH
+065A D6
+065B D15
+065C SRLWORD ; a shift, less its count
+065D DIGLAST
+065E DIGFIRST
+065F SLLBIT ; makes the shift a left one
+0660 INTTXT2 ; the last four characters of INTTEXT's
+
+# ---- 0661 formats
+0661 > WRITE and READ with a format. The format is read as the program goes, not beforehand: FMTNEXT takes
+0661 > descriptors, doing H, quotes, X and / itself, until one wants a number, and then the program goes on (TOPROG)
+0661 > with its next operation, which is a number's (REALITEM, INTITEM) or the list's end (LISTEND). A number
+0661 > done, ITEMDONE goes on with the format if the descriptor's count is used up.
+0661 >
+0661 > What comes of that (all seen):
+0661 >   -  The character behind a descriptor is passed over unread, a comma or not: (I3/I3) is one line, and
+0661 >      (I3,/,I3) two.
+0661 >   -  A list longer than the format uses the last descriptor again, on the same line, and none before it; the
+0661 >      wrong one for the item is FT.
+0661 >   -  A ( inside the format is FD, so there are no groups.
+0661 >   -  H in a READ is FD: HREAD steps the format's address the wrong way.
+0661 WRITE
+0664 IOSTART
+0665 ; the unit, and the function
+0669 ; the format, from the third word of its label's symbol up to the code
+066E ; a READ takes a line in first
+0671 ; the line from its start
+0673 ; no item yet
+0675 FMTNEXT
+0675 ; a count of one
+0678 ; a count in front?
+067F FMTLET
+0683 ; H
+0686 ; '
+0689 ; X
+068C ; /
+068F ; I
+0692 ; F or E
+0697 ; anything else
+0698 READ
+069C HFIELD ; the count is how many characters
+069F HWRITE
+06A5 HREAD ; characters of the line go into the format
+06AC ; up, where the format goes down
+06AE QUOTE ; to the next one; two together do not make one
+06AF QUOTENXT
+06B6 XFIELD
+06B7 data ; the argument of 06B6: LLB of a blank
+06B9 SLASH ; each prints the line, or reads another
+06BD REALDESC ; F or E
+06C1 ; FF: free form
+06C3 ; the width
+06C7 ; a point must be next
+06C8 ; FD
+06CA ; the decimals
+06CD INTDESC
+06D0 INTITEM ; an integer
+06D7 ; only I
+06E0 INTPUT ; the last characters of INTTEXT's six, by the width
+06E0 > A number too wide loses its first digits, with no error; a width over six prints whatever is in the
+06E0 > words before the text (both seen).
+06E8 INTEND
+06E9 > Reading an integer. In a field, blanks and + are passed over anywhere (seen) and a - counts anywhere; any other
+06E9 > character is a digit by its low four bits (12A45 was read without an error, seen by hand). In free form a
+06E9 > blank behind the digits ends it.
+06E9 INTREAD
+06EB INTMINUS
+06EC INTNEXT
+06F1 INTCHAR
+06FC ; free form
+06FF INTFREE
+0702 ; the end of what was read
+0706 INTDONE
+070F FREE ; FF was given: numbers in free form
+0710 > Print the line, or read one of up to 80 characters. X'20' is put behind what was read, to mark the end.
+0710 RECORD
+0715 ; what the line has, in words
+071C RECLEN
+071F RECWAIT
+0722 ; the end's mark
+0726 ; the line from its start
+0729 LISTEND ; the list is done: a WRITE prints the line
+072C LISTEND2
+072E ITEMDONE ; an item is done: is the descriptor to be used again?
+0733 FMTDONE ; at the ) the last descriptor stays
+0737 TOPROG
+0739 FMTNUM ; a number in the format, from CHAR on
+073D FMTNUM2
+0740 FMTNUM3
+0743 FMTNUM4
+0744 FMTRET
+0746 PUT ; a character onto the line
+0749 PUT2
+074C ; 133 characters: FW
+0751 LINEPTR ; byte address
+0752 GET ; the line's next character
+0755 LINEMAX
+0756 COUNT ; one less to go: past the word behind the call if there was one
+075C FMTCHAR ; the format's next character into CHAR
+0765 ADDDIGIT ; TMP5 times ten and this digit; over 32767 is FM
+0771 ITEMED ; 0 when a READ or WRITE has just begun, -1 once an item has come: how much TOPROG2 passes over
+0772 LEFT
+0773 WIDTH
+0774 DECIMALS
+0775 TIMES ; how many times the descriptor is to be used
+0776 LINEFIOT ; address, length, unit and function; REWIND and the like use the unit too
+0778 LINEUNIT
+077A LINEREAD ; where the characters read end
+077E LINELEN
+077F READING ; -1 for a READ
+0780 LINEBASE ; two characters before the line
+0781 LINEBEG
+0782 REALITEM ; a real
+0789 ; a READ
+078A ; into digits
+078E ; E?
+0792 ; or F?
+0795 > F: blanks, a sign, the digits before the point, the point, noughts for a power below 0, the digits. Past the eight
+0795 > there are, noughts. The number was rounded to eight and is cut off, not rounded, at the decimals (seen).
+0795 ; the digits before the point
+0799 ; and with the sign, the point and the decimals, how many blanks?
+079E ; FW
+079F ; blanks
+07A0 data ; the argument of 079F: LLB of a blank
+07A1 ; the sign
+07A3 ; the digits before the point
+07A9 ; .
+07AB ; noughts for a power below 0, no more than there are decimals
+07B4 data ; the argument of 07B3: LLB of a nought
+07B5 ; the rest of the decimals
+07BD EFIELD
+07BD > E: a sign, w-d-6 digits before the point, d behind it, and E with the power. So E14.6 has two digits before
+07BD > the point and E24.12 six (seen). A field less than six wider than its decimals is FW (E6.3, seen).
+07BF ; the width, less the decimals and six
+07C5 ; FW
+07C8 ; .
+07CE ; E
+07D0 ; the power that goes with those digits
+07DE DIGIT ; the next digit; a nought when there are no more
+07DE code ; REPEAT's argument at 07A8, 07BB, 07C7 and 07CD, run at 07F3
+07E8 DIGFRST ; a skip that never comes to it, and where the digits start
+07EB DIGNONE
+07ED INTTXT3 ; the last three characters of INTTEXT's
+07EE REPEAT ; run the instruction behind the call and put a character, LEFT times
+07F1 REPEAT2
+07F3 REPINS
+07F6 ERRFD ; the format is wrong
+07F8 ERRFT ; the item is not of the descriptor's type
+07FA ERRFW ; the field is too narrow, or the line too long
+07FB ERRF
+
+# ---- 0800 the pairs for the rest
+0800 > The pairs, a fetcher and a jump. The compiler puts out their addresses; it has the functions of these in its
+0800 > table of names, and the operators and statements in its code.
+0800 OPIADD ; +
+0802 OPISUB ; -
+0804 OPIMUL ; *
+0806 OPIDIV ; /
+0808 OPINEG ; unary minus
+080A OPISTO ; a store
+080C OPFIX ; a store of a real in an integer
+080D OPFIXJ
+080E OPIFIX ; IFIX
+0810 OPFLT ; a store of an integer in a real
+0811 OPFLTJ
+0812 OPFLOAT ; FLOAT
+0814 OPFSTO ; a store of a real
+0815 OPFSTOJ
+0816 OPNOT ; NOT
+0818 OPIAND ; IAND
+081A OPIEOR ; IEOR
+081C OPIOR ; IOR
+081E OPIABS ; IABS
+0820 OPABS ; ABS
+0822 OPFNEG ; unary minus of a real
+0823 OPFNEGJ
+0824 OPISIGN ; ISIGN
+0826 OPSIGN ; SIGN
+0828 OPSTOP ; no operands, so the pair's first word is its own second's address
+082A OPPAUSE
+082C OPISWCH ; ISWCH
+082E OPDO ; a DO begins
+0830 OPDOTEST ; a DO's test
+0832 OPGOTO ; GO TO
+0833 OPGOTOJ
+0834 OPJUMP ; a jump the compiler makes
+0836 OPCGOTO ; GO TO (...), I
+0838 OPIIF ; IF on an integer
+083A OPRIF ; IF on a real
+083C OPSUB1 ; one subscript
+083E OPSUB2 ; two
+0840 OPCALL ; CALL
+0842 OPENTRY ; a subroutine's entry: CALL runs this word as an instruction
+0844 OPEXT ; a function the library does not have
+0846 OPRETURN ; RETURN
+0848 OPTAPE ; REWIND, BACKSPACE, ENDFILE
+0849 code ; to TAPE
+084A OPIPOW ; an integer to an integer power
+084C OPRIPOW ; a real to an integer power
+084E OPRPOW ; a real to a real power
+
+# ---- 0850 the operations
+0850 IADD ; no overflow is noticed: 32767+1 is -32768 (seen)
+0854 STORE3 ; A is the result of three operands
+0856 ; print it?
+085E STORE3T
+085F ; as six characters
+0863 NEXTOP
+0865 ISUB
+086A INEG
+086B INEG2
+086E ISTORE
+086F ISTORE2
+0870 STORE2 ; A is the result of two
+087B FIX ; shift by the exponent: -3.7 becomes -4, and 40000. becomes 20000 (seen)
+0881 ; under 1 is 0
+0888 FIXSHIFT
+088A FIXZERO
+088C SRAWORD
+088D FLOAT
+0891 FLTARG
+0896 FLTRES
+0898 FSTORE
+0899 FSTORE2
+08A4 FTRACE ; print the real just stored?
+08B0 NOT ; the functions of one argument have it at OPER3, behind the count and the result
+08B4 IAND ; the instruction of the three is planted
+08B5 LOGIC
+08B9 LOGINS
+08BC PAST4 ; past four operands
+08BF ANDWORD
+08C0 IEOR
+08C2 EORWORD
+08C3 IOR
+08C5 IORWORD
+08C6 IABS
+08CB ABS ; a store, or a store of the negative
+08D0 FNEG
+08D1 FNEG2
+08D9 FNEG3
+08E2 FNEGZERO
+08E6 ISIGN ; the first argument, negated if the signs differ
+08EE SIGN
+08F6 STOP ; prints the STOP at 0A46 and the four characters behind the operation
+08F8 ; the characters
+08FC STOPTEXT
+08FD LEAVE ; to PTIOS's loader, by its X'40'
+08FF PAUSE ; the same with PAUS, then waits for SENSE 3 up and down (seen)
+0905 PAUSTEXT
+0906 PAUSUP
+0909 PAUSDOWN
+090C PRTLEN
+090D ISWCH ; 1 if the SENSE switch of this number is up; the instruction that looks is planted
+0914 SENSINS
+0915 code ; behind the skip planted at 0914
+0916 FUNDONE ; A is the result of a function
+0919 SENSWORD
+091A DO ; past the test, so a loop is gone through once at least; its first value is stored already
+091E > A DO's test, which stands at its end: the variable, the step, the limit, and where to go when done. The step is
+091E > added and the loop is done when the variable is over the limit; a step below 0 is not told apart.
+091E DOTEST
+0928 DOMORE
+092B ; C: DO and the variable's value
+0930 TRACE ; two letters and a number
+0936 DOTEXT
+0937 DODONE
+093B ; C: **
+0940 GOTO
+0943 GOLABEL ; to the address in the label's symbol
+0947 ; C: GO and the label's number
+094B JUMP
+094D GOTEXT
+094E CGOTO ; out of range takes the first label or the last (seen)
+0952 CGCHAIN
+0965 IIF ; the labels in order for below, at and above 0
+0967 IFTEST
+096F IFSIGN
+0972 IFGO
+0974 IFTEXT
+0975 RIF ; by the high word of the fraction
+0978 > A subscript, or two. The address of the element goes into the result, a temporary the compiler marks as an
+0978 > address. A subscript over its dimension prints SO, and one under 1 prints SU; the first element is used, and
+0978 > the program goes on (all seen). With two, either being wrong gives the first element.
+0978 SUB1
+0982 ; three words to a real
+098A SUB1ADR
+098D ; an array in COMMON has the address of its address
+0993 SUB1OVER
+0995 SUB1FRST
+0998 SUB1UNDR
+099B SUB2
+09A0 BLANKZER ; the characters blank and nought, which INTTEXT uses; here a no-operation
+09A8 SUB2DIM
+09BE SUB2ADR
+09C7 SUB2OVER
+09C9 SUB2FRST
+09CC SUB2UNDR
+09CF CALL ; run the word at the subroutine's address as an operation: OPENTRY's or MACHSUB
+09CF > A subroutine never compiled is not noticed: nothing has put its address into the symbol, and the machine runs
+09CF > off into whatever is there (seen by hand: a HLT at 60E1).
+09D2 ; C: CALL and the name
+09E3 CALLGO
+09E8 PC
+09E9 OPADR ; the pair's address, or a subroutine's entry
+09EA OPER1 ; the operands' addresses, the word below the operation first
+09EB OPER2
+09EC OPER3
+09ED OPER4
+09EE > Put the addresses of a CALL's arguments into the words behind a machine-code subroutine's first, set PC past the
+09EE > CALL, and go on behind the words (seen by hand).
+09EE SUBMACH
+09EE code ; from 0100 (seen by hand)
+09EF code ; behind 09EE
+09F0 code ; behind 09EF
+09F1 code ; behind 09F0
+09F2 code ; behind 09F1
+09F3 code ; behind 09F2
+09F4 SUBMNEXT
+09F4 code ; from 0A07
+09F5 code ; behind 09F4
+09F6 code ; a branch to 09F9
+09F7 code ; the skip of 09F5
+09F8 code ; behind 09F7, to the subroutine
+09F9 SUBMARG
+09F9 code ; from 09F6
+09FA code ; behind 09F9
+09FB code ; behind 09FA
+09FC TOPBIT ; read as a constant too
+09FC code ; an LDW in passing
+09FD code ; behind 09FC
+09FE code ; behind 09FD
+09FF code ; behind 09FE
+0A00 code ; behind 09FF
+0A01 code ; behind 0A00
+0A02 code ; behind 0A01
+0A03 code ; behind 0A02
+0A04 code ; behind 0A03
+0A05 code ; behind 0A04
+0A06 code ; behind 0A05
+0A07 code ; behind 0A06
+0A08 > A subroutine's entry is OPENTRY, with the count of its parameters and the address to go back to in the two words
+0A08 > above, and below it a word for each parameter, which gets the argument's address. A CALL with another count is
+0A08 > MS (seen).
+0A08 ENTRY
+0A0C ; where to go back to
+0A11 ARGNEXT
+0A14 ; on to the subroutine's first operation
+0A19 M15
+0A1A PRTFIOT ; PRINTN's
+0A22 > A function the compiler did not know. It goes to the address in the symbol as to a subroutine, the result being
+0A22 > counted as an argument, but the compiler can make no such function: here it is always MS (seen: TANH).
+0A22 EXTFUN
+0A32 ARGPUT
+0A35 MSTEXT ; an SXE in passing, and the message MS
+0A3D ZERO ; an SLL 0 in passing, and 0
+0A41 ONE
+0A42 D15B
+0A43 MINUS1
+0A44 PAUSTXT
+0A46 STOPTXT
+0A48 RETURN
+0A4D ; C: RETURN
+0A52 RETTEXT
+0A55 CALLTXT
+0A56 CALLTXT2
+0A57 > REWIND, BACKSPACE and ENDFILE: PTIOS's routine, whose address the compiler gives, called with LINEFIOT for the
+0A57 > unit. No session has one: with paper tape all three stop the machine or lose it (runs.py).
+0A57 TAPE
+0A57 code ; from 0849
+0A58 code ; behind 0A57
+0A59 code ; behind 0A58
+0A5A code ; behind 0A59
+0A5B code ; behind 0A5A
+0A5C code ; behind 0A5B
+0A5D code ; behind 0A5C: plants the routine's address in 0A5F
+0A5E code ; behind 0A5D
+0A5F TAPEINS
+0A5F code ; behind 0A5E
+0A60 data ; the argument of 0A5F
+0A61 code ; where 0A5F comes back
+0A62 > An integer power of an integer, by multiplying. A power below 0 gives 1 or -1 for 1 and -1, 32767 for 0, and
+0A62 > ought to give 0 for the rest. The CLR that does so is where ROUND keeps its way back, so it only does until
+0A62 > a real has been printed: 2**(-1) is 0 before (seen by hand) and 2 after (seen).
+0A62 IPOW
+0A72 POWZERO
+0A73 POWONE
+0A74 POWSTART
+0A79 POWNEXT
+0A81 POWARG
+0A85 POWDONE
+0A86 POWSTORE
+0A87 TWO
+0A88 THREE
+0A89 RIPOW ; a real to an integer power, by multiplying or dividing 1.0 so many times
+0A90 RIPNEXT
+0A92 RIPDONE ; store the accumulator
+0A95 RIPSIGN
+0A9D RIPMARG
+0A9E RIPMORE
+0AA0 RIPDIV
+0AA6 RIPDARG
+0AA8 RPOW ; by MLOG, FMP and MEXP, with no error for a base below 0: (-2.)**.5 is the largest number (seen)
+0AB3 RPOWBASE
+0AB6 RPOWEXP
+0AB9 RPOWTMP
+0ABC RPOWTMP2
+0ABE SOTEXT
+0ABF D10
+0AC0 D128B
+0AC1 KEYBUF ; the letter typed; INTTEXT's sign
+0AC2 ELEMENT
+0AC3 FTEMP
+0AC4 FTEMP2
+0AC5 SUTEXT
+0AC6 ERRTEXT
+0AC7 BLANKS
+0AC9 STARS
+0ACA KEYFIOT
+0AD2 INTREST
+0AD3 TRACEV ; the top bit: print each value stored in a variable
+0AD4 TRACEC ; print where the program goes
+
+# ---- 0AD5 commands
+0AD5 BEGIN
+0AD8 COMMAND
+0AD8 > Four blanks and a letter off the teletype. Each letter but E and G is followed by another (all seen):
+0AD8 >   C  print where the program goes: CALL and the name, RETURN, GO and IF with the label, DO with the variable, ** at
+0AD8 >      a DO's end
+0AD8 >   V  print each value the program stores in a variable
+0AD8 >   B  both       N  neither       G  go, or go on from PC       E  to PTIOS's loader
+0AD8 > It is asked for at the start, after an error, and when SENSE 3 is up between operations; the command is not
+0AD8 > taken until the switch is down. After an error PC is still at the operation, and G gives the error again.
+0ADA CMDSENSE
+0ADC ; the FIOT's address made whole again
+0AE1 CMDWAIT
+0AF4 CMDN
+0AFA CMDG
+
+# ---- 0AFF the interpreter
+0AFF PAST2 ; past two operands
+0B02 PAST3 ; past three
+0B04 SETPC
+0B05 NEXT ; SENSE 3 stops the program here (seen)
+0B07 ; the pair's address, its first word, and there
+0B0B > The fetchers: the addresses of so many operands. A word with the top bit set is the address of the address.
+0B0B GET4
+0B11 GET3
+0B17 GET2
+0B1D GET1
+0B23 ; the pair's second word
+0B25 GETF2 ; the same for a function, whose first word is the count
+0B27 GETF3
+0B29 SKIPCNT
+0B2D IMUL ; the product's low 16 bits: 300*300 is 24464 (seen)
+0B32 IMULARG
+0B34 IDIV ; by 0 is 0 (seen)
+
+# ---- 0B40 back to the program, integers, printing
+0B40 > From a format back to the program, past READ's or WRITE's operands or past the item's.
+0B40 TOPROGF ; FF
+0B42 TOPROGN
+0B43 TOPROG2
+0B4B PAST0 ; past an operation, or one more operand
+0B4D LISTOUT
+0B4F FREE2 ; FREE, for this page
+0B50 INTRET
+0B51 INTTEXT ; A as six characters at INTBUF: blanks, a sign, digits. -32768 comes out as -0 (seen)
+0B6B ISDIGIT ; back to the call if the character is no digit, past it if it is
+0B72 INTDRET
+0B73 INTDIG ; the next digit from the right, then the sign, then blanks
+0B7C INTDIV
+0B8A TRACETXT
+0B8B INTBUF
+0B8C INTBUF2
+0B8D INTBUF3
+0B8E INTBUF4
+0B8F PRTRET
+0B90 PRINT2 ; print two words, their address behind the call
+0B95 PRTWAIT
+0B98 PRTDONE
+0B9A PRT2FIOT
+0BA2 DOIO ; PTIOS's transfer
+0BA4 PRINTN ; print as many as the second word behind the call says
+0BAB PRTNWAIT
+0BB0 IMULT ; A by the integer whose address is behind the call; any overflow is lost
+0BBD > The messages, on a line by themselves: MS, or F and the letter in A. Then COMMAND.
+0BBD >   FD  the format is wrong                    FT  a real for an I, or an integer for an F or E
+0BBD >   FW  too narrow, or over 132 characters     FM  what was read is no number, or an integer over 32767
+0BBD >   MS  no such function, or a CALL with the wrong number of arguments
+0BBD > SO and SU, from the subscripts, do not come here.
+0BBD ERRMS
+0BBF ERRFX
+0BC2 ERRPRINT
+
+0BC6 > Read a real: a sign, digits, a point, E and a power, all of them optional, and blanks before the first digit.
+0BC6 > The decimals of the F or E are not used (seen: a number without a point is taken whole). A blank after the
+0BC6 > first digit, or the end of the line, ends a number in free form and is FM in a field (seen). RDSCALE then
+0BC6 > multiplies by ten or by .1 as often as the power says.
+0BC6 REALREAD
+0BD1 RDMINUS
+0BD2 RDSIGN
+0BDB RDDIGIT
+0BDF ; past the point each digit takes one from the power
+0BE2 ; times ten, and the digit
+0BF4 RDNEXT
+0BF6 RDNEG
+0BF7 RDPOINT
+0BFD ; a blank, or the end's mark
+0C02 RDEND
+0C06 RDPOWNEG
+0C07 RDPOWER ; E
+0C0A RDPOWSGN
+0C15 RDPOW1
+0C18 RDPOW2
+0C1C RDPOWDIG
+0C24 ERRFM
+0C26 RDCHAR ; the field's next character; at its end the number is done
+0C2E RDCHAR2
+0C30 RDSCALE
+0C34 RDSCALE2
+0C43 RDUP
+0C4E RDRES
+0C4F RDDONE
+0C54 RDTIMES
+0C5F RDVAL ; three words
+0C62 RDPOW
+0C63 RDPTSEEN
+0C64 RDPOWNUM
+0C65 LINE ; 66 words, 132 characters
+0CA7 > Round NUMBER's nine digits to eight, carrying, and if the carry goes off the front put a 1 there and add one to the
+0CA7 > power. Its way back is kept in IPOW's CLR, and spoils it.
+0CA7 ROUND
+0CAE ROUND2
+0CBC ; all nines: a digit further back each
+0CBD ROUND3
+0CCB ROUNDEND ; a blank for the ninth
+0CD0 D7
+0CD1 D8
+0CD2 ZEROCH2
+0CD3 > READ and WRITE without a format: an array's words, as they are, to or from the unit.
+0CD3 READU
+0CD3 code ; from 009D
+0CD4 code ; behind 0CD3
+0CD5 WRITEU
+0CD6 UNFORM
+0CE0 UNFWAIT
+0CE4 UNFFIOT ; address, length, unit and function
+0CE6 UNFUNIT
+0CEC CLRRET
+0CED CLRTYPE ; take the symbol's type off a real's first word, its address in A
+0CF5 LOWBYTE

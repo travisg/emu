@@ -455,7 +455,7 @@
 04F6 ; its place in the code
 04F9 PARENEND ; back to the parenthesis outside this one, if it is inside one
 04FD OPCALLF
-04FE > The ) of an array's subscripts, which may be any expressions (seen). They are not held to the dimensions.
+04FE > The ) of an array's subscripts, which may be any expressions (seen). The library holds them to the dimensions.
 04FE SUBSEND
 0504 SUBSPUT
 050D SUBSTWO

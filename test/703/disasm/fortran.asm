@@ -865,7 +865,7 @@ J0371    JMP     UNFORM           ; 0371 1389
          JSX     RIGHTPAR         ; 0373 2522
 IOLIST   CLB     X'20'            ; 0374 0720  each item is an expression, in a READ too
          SNE                      ; 0375 0870
-         JMP     IOEND            ; 0376 1386  not run
+         JMP     IOEND            ; 0376 1386
          JSX     EXPR             ; 0377 2550
          STW     IOITEM           ; 0378 7382
          CAX                      ; 0379 0130
@@ -1274,7 +1274,7 @@ PARENEND LDW     OPNOW            ; 04F9 864B  back to the parenthesis outside t
          STW     INPAR            ; 04FB 764D
          JMP     OPERATOR         ; 04FC 1625
 OPCALLF  DATA    X'0844'          ; 04FD 0844  read by 04CC
-; The ) of an array's subscripts, which may be any expressions (seen). They are not held to the dimensions.
+; The ) of an array's subscripts, which may be any expressions (seen). The library holds them to the dimensions.
 SUBSEND  LDW     OPLEFT           ; 04FE 864C
          CLB     X'C'             ; 04FF 070C
          SNE                      ; 0500 0870
