@@ -50,9 +50,13 @@ for, in the order they come; this takes them all, and puts the ones with
 byte references first, so that a library placed at the bottom of a word
 page has those in the page's first 1,024 words, where a byte address formed
 in the module's own page can reach them. And on paper tape each record is
-framed as an absolute tape's are -- 8A, a count of 94, the record, 8D --
-with whatever is punched between records, a legend or a BELL, to be passed
-over; `--library` takes a tape either way.
+framed as an absolute tape's are -- 8A, its length, the record, 8D -- with
+whatever is punched between records, a legend or a BELL, to be passed over.
+A record on tape may be short: SYM I punches the last of a module's text at
+the length it comes to, and its EXTN, NTRY and END codes in records of their
+own, and the 1968 loader takes the checksum to be the last byte read,
+wherever that is (cards 1592-1594). A module is taken here either way, off a
+tape or as records end to end.
 
 The loader reads a record ahead: when it comes to a module's END it has
 already asked for the record after, waits for it and drops it. So a tape has
@@ -63,9 +67,10 @@ IL and CL directives:
 
     reload703.py main.obj part.obj --punch program.tape
 
-To the 1968 loader an END of zero means the module has no execution address,
-so a program for it cannot start at its own first word. `entry` here is that
-word's address either way.
+To the 1968 loader an END of zero means the module has no execution address.
+SYM I sets the top bit of one that names an address, so that a program can
+start at its own first word; asm703.py does not, and one of its for that
+loader cannot. `entry` here is the first word's address when there is none.
 
 The records: a zero marker, ninety-two bytes of text and a checksum which is
 the byte sum folded, (sum >> 8) + sum. The marker and the checksum are the
@@ -114,18 +119,27 @@ def stream(data):
 
 def unframe(frames):
     """The records off a paper tape, end to end: each is 8A, its length in
-    two frames, itself and 8D. A file with no such record is returned as it
-    is, the records already end to end."""
+    two frames, itself and 8D. A short one is filled out with zeros in front
+    of its checksum, which neither the sum nor the text notices. A file that
+    is records already is returned as it is, and so is one with none."""
+    if frames and len(frames) % RECORD == 0:
+        try:
+            for _ in records(frames):
+                pass
+            return frames
+        except LoadError:
+            pass
     out = bytearray()
     i = 0
-    head = b'\x8a' + RECORD.to_bytes(2, 'big')
     while True:
-        i = frames.find(head, i)
+        i = frames.find(b'\x8a', i)
         if i < 0:
             break
-        end = i + len(head) + RECORD
-        if frames[end:end + 1] == b'\x8d':
-            out += frames[i + len(head):end]
+        end = i + 3 + int.from_bytes(frames[i + 1:i + 3], 'big')
+        record = frames[i + 3:end]
+        # a marker, a code and a checksum at the least
+        if 3 <= len(record) <= RECORD and record[0] == 0 and frames[end:end + 1] == b'\x8d':
+            out += record[:-1].ljust(RECORD - 1, b'\0') + record[-1:]
             i = end + 1
         else:
             i += 1
@@ -259,7 +273,7 @@ def load(data, bases, trace=None, names=None):
                 store(0)
             continue
         if code == 0x06:
-            entry = getword() + base
+            entry = (getword() + base) & 0x7fff
             break
         if code in (0x09, 0x0a, 0x0b):
             # SIZE, cards 886-902: the storage, and the relocation base. One
@@ -403,7 +417,10 @@ def dump(data):
         elif code == 0:
             continue
         elif code in (0x01, 0x08):
-            print('NAME ', ' '.join(f'{getword():04X}' for _ in range(4)))
+            print('NAME ', name(getbyte() for _ in range(8)))
+        elif code in (0x02, 0x05):
+            text = name(getbyte() for _ in range(8))
+            print(f'{"EXTN" if code == 0x02 else "NTRY"}  {text} {getword():04X}')
         elif code == 0x03:
             print(f'SMB   {getword():04X}')
         elif code == 0x04:
@@ -469,10 +486,10 @@ def main():
         ap.error('several modules only with --punch')
     args.object = args.object[0]
     with open(args.object, 'rb') as f:
-        data = f.read()
+        data = unframe(f.read())
     if args.library:
         try:
-            core, symbols, modules = library(unframe(data), int(args.library, 0))
+            core, symbols, modules = library(data, int(args.library, 0))
         except LoadError as e:
             print(f'{args.object}: {e}', file=sys.stderr)
             return 1

@@ -501,6 +501,23 @@ def expect(what, have, want):
         raise Failed('%s printed %r, not %r' % (what, lines, want))
 
 
+def load_loader(session):
+    """AL of the relocating loader's tape; the words it brought in."""
+    with open(os.path.join(ROM_DIR, 'loader.tape'), 'rb') as f:
+        loader = f.read()
+    origin, image, _ = tape703.read_tape(loader)
+    # up to the image's carriage return: the operator stops the reader there
+    loader = loader[:loader.index(image) + len(image) + 1]
+    session.directive('AL', FILL)
+    session.tape('loader.tape', loader)
+    session.until(FILLED, 'AL', reason='hlt')
+    want = {origin + i // 2: image[i] << 8 | image[i + 1] for i in range(0, len(image), 2)}
+    have = session.core(origin, len(want))
+    compare('the loader', dict(zip(sorted(want), have)), want)
+    session.until(PROMPT, 'AL')
+    return len(want)
+
+
 def load_and_link(workdir, log):
     main, at = assemble(workdir, 'main', MAIN % {'size': len(LINE) // 2, 'count': COUNT, 'line': words(LINE)})
     main = link(main, {'COUN': at['COUN']}, {'TOTL': at['CALL2']})
@@ -513,22 +530,9 @@ def load_and_link(workdir, log):
         main_tape = main_tape[:140] + bytes([main_tape[140] ^ 1]) + main_tape[141:]
     if CONTROL == 'bell':
         main_tape = main_tape[:-1]
-    with open(os.path.join(ROM_DIR, 'loader.tape'), 'rb') as f:
-        loader = f.read()
-    origin, image, _ = tape703.read_tape(loader)
-    # up to the image's carriage return: the operator stops the reader there
-    loader = loader[:loader.index(image) + len(image) + 1]
 
     with xray(workdir, log) as session:
-        emu = session.emu
-        session.directive('AL', FILL)
-        session.tape('loader.tape', loader)
-        session.until(FILLED, 'AL', reason='hlt')
-        want = {origin + i // 2: image[i] << 8 | image[i + 1] for i in range(0, len(image), 2)}
-        have = session.core(origin, len(want))
-        compare('the loader', dict(zip(sorted(want), have)), want)
-        session.until(PROMPT, 'AL')
-
+        loader = load_loader(session)
         session.load('IL', RLOAD, 'main.tape', main_tape)
         coun = 'COUN  %04X' % symbols['COUN']
         expect('ET, half loaded', session.run_directive('ET'), [coun, 'TOTL  0000 _'])
@@ -547,7 +551,7 @@ def load_and_link(workdir, log):
         if CONTROL == 'answer':
             total ^= 1
         expect('T', session.run_directive('T '), [LINE.rstrip(), '%04X' % total])
-        return '%d words of loader and %d of program, %04X printed' % (len(want), len(core), total)
+        return '%d words of loader and %d of program, %04X printed' % (loader, len(core), total)
 
 
 def commands(workdir, log):

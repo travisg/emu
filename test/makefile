@@ -294,7 +294,7 @@ ray703-fortran-test:
 
 # SYM I assembles PTIOS's source off the reader, and what it punches has to
 # be PTIOS's binary tape.
-ray703-sym-test:
+ray703-sym-test: ray703-listings
 	./run_ray703_sym_test.py
 
 # The decks in 703/disasm: write them again from their tapes, runs and

@@ -1077,6 +1077,22 @@ BYTES   TEXT    "ABCD"
     reload703.load(asm703.object_stream(one), [0x1000], trace=codes)
     check('a module of one segment names none', not {0x0c, 0x0d} & {code for code, _ in codes}, codes)
 
+    # Off a tape as SYM I punches one, the last records only as long as what
+    # is in them, a legend in front and a BELL behind.
+    def framed(text):
+        body = bytes([0]) + bytes(text)
+        body += bytes([((sum(body) >> 8) + sum(body)) & 0xff])
+        return b'\x8a' + len(body).to_bytes(2, 'big') + body + b'\x8d'
+
+    text = [0x0a, 0, 47] + [b for n in range(47) for b in (0xc0, n, n)]
+    tape = bytes(9) + b'\x8a\x41' + framed(text[:92]) + bytes(3) + framed(text[92:]) + framed([0x06, 0x80, 0x03])
+    try:
+        core, entry, _, _ = reload703.load(reload703.unframe(tape + b'\x87' + bytes(20)), [0x1000])
+        got = core == {0x1000 + n: n << 8 | n for n in range(47)} and entry == 0x1003
+    except reload703.LoadError as e:
+        got = str(e)
+    check('a tape with short records, its END naming word 3', got is True, got)
+
     # Text the reference loader is given out of order is refused in its
     # own words, whatever the code that came too early.
     def record(text):

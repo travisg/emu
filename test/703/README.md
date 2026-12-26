@@ -146,8 +146,8 @@ The loader reads ahead. By the time it has a module's END it has asked for
 one more record, which it waits for and drops, so a tape carries a BELL (`87`)
 behind every module for it to take and one more that is the end of file.
 Raytheon's math library tape is punched that way and `--punch` writes the
-same. An END address of zero means none, so a program cannot start at its own
-word 0.
+same. An END address of zero means none, so a program of `asm703.py`'s cannot
+start at its own word 0; SYM I sets the address's top bit, and one of its can.
 
 The 1968 loader takes the math library off the museum's tape too, all
 twenty-seven modules, and the 1,505 words and seventy-three names it makes of
@@ -378,7 +378,8 @@ At its `??` it reads a line feed and two characters, no carriage return:
 `CH`, `CT` or `CK` takes the source from the high speed reader, the
 teletype's reader or the keyboard, `CJ` or `CP` punches the object on the
 high speed punch or the teletype's; `SA` assembles absolute and `S ` (a
-space) relocatable. It stops for the operator by rolling a code through the
+space) relocatable. With `CK` a card is a line feed, the card and a carriage
+return, `END` the last. It stops for the operator by rolling a code through the
 accumulator's lamps until SENSE 3 goes up and comes down: 1 to ready the
 source, 2 to ready the punch once the listing is done, 3 when it has
 punched; a code above F00 is fatal, and the card goes to the teletype with
@@ -405,10 +406,32 @@ not), its NOP (0A00, `SRL 0`, where the 1968 listings' assembler has 0900 and th
 and the tape's check word, the image's byte sum folded once, which
 `tape703.py` now checks on any absolute tape.
 
-`S ` lists the program from word 0 and punches relocatable text in the 1968
-loader's records, which `tools/reload703.py` decodes, but the run stops
-short of the last record and its END code, with or without `--fast-io`:
-what that wants is not yet known. `P` (PREP) checks each card as it is
+The I/O Monitor document (DN 391476) prints a sample program as SYM I listed
+it, card by card and then whole, and SYM I prints the same here, but that the
+document has the two references to `RWC` one too high (0846, with `RWC` at
+0845 on the same page).
+
+`S ` lists the program from word 0 and punches relocatable text for the 1968
+loader, and the two work together: X-RAY's `IL` and `CL` load SYM I's tapes
+off the teletype's reader and link them. A deck for it differs from an
+absolute one:
+
+- It has no `ORIG`. An operation SYM I does not know is a call of an external
+  of that name -- `TOTL A,B` is a page selection, a `JSX` and two addresses --
+  and in a relocatable deck `ORIG` is one. `LOAD NAME` declares an external
+  for an ordinary instruction to refer to.
+- `NTRY NAME` goes behind the label. In front of it SYM I calls the label a
+  duplicate (`D`) and stops.
+- `END START` sets the top bit of the start address, so a program can start
+  at its word 0. `END` alone gives the loader none, and `T` needs an address.
+
+The records at the end of a module are short, the last of its text and one for
+its names and END, which the loader takes (cards 1592-1594) and
+`tools/reload703.py` does too, `--dump` to read a tape and `--base` to place
+one. SYM I punches one BELL behind a module; the end of a tape wants a second,
+which is the operator's to add.
+
+`P` (PREP) checks each card as it is
 typed and punches the source; `X` and `XH` punch a bootstrap and halt.
 
 Off the teletype's reader (`CT`) it assembles PTIOS as it does off the
