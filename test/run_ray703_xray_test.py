@@ -8,7 +8,7 @@
 # https://opensource.org/licenses/MIT
 """Drive X-RAY EXEC and the relocating loader as an operator did in 1968, both
 from the listings in test/703/listings, with every tape read and punched by
-the machine on the teletype. Two sessions, side by side.
+the machine on the teletype. Three sessions, side by side.
 
 **The loader's** loads, links and runs a program. X-RAY alone is in core at the start. Its AL reads the loader's absolute tape,
 and from there X-RAY's IL, CL, ET and T are the loader's, entered through the
@@ -57,14 +57,29 @@ The left arrow is why the keyboard runs at its own speed here: the driver
 starts the read over with a DIN that drops whatever the teletype holds, and
 under --fast-io that is the line feed of the line typed next.
 
+**The I/O services** are what X-RAY's monitor does for a program that its
+directives never ask of it: an end action, STAT's error return, the dummy
+unit, WEOF and leader, and two tables (FIOTs) for one device. Raytheon's
+sample program from the I/O Monitor document (DN 391476, appendix B) then
+runs as printed, reading a binary record and typing DONE, and again on the
+tape WEOF punched, for the end of file status.
+
+An end action gets its return address in ACR (card 1350), where that
+document, eight months the younger, has it in the index; the index points
+into the monitor's own end action code, and going back there starts it over.
+Two tables on one device depend on the teletype's selected bit holding from
+one character of a line to the next.
+
 Paced on breakpoints at X-RAY's prompt (266) and the routine each directive
 enters, at the teletype's own ten characters a second of machine time.
 
 Negative controls, each of which must FAIL: XRAY_CONTROL=checksum (a frame of
 MAIN's tape changed), =bell (no BELL behind MAIN for the read ahead),
 =unlinked (PART never loaded), =answer (the wrong sum expected), =off (the
-teletype's punch never switched on) and =punched (a frame of the punched tape
-changed before AL reads it).
+teletype's punch never switched on), =punched (a frame of the punched tape
+changed before AL reads it), =index (the end action goes back on the index),
+=error (the wrong status bit set for STAT) and =record (a frame of the sample
+program's record changed).
 """
 
 import concurrent.futures
@@ -91,7 +106,7 @@ EMU_BIN = os.path.abspath(os.environ.get('EMU_BIN', os.path.join(ROOT, 'target',
 ROM_DIR = os.path.join(ROOT, 'roms', '703')
 LOG_FILE = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(HERE, 'ray703_xray_test.log')
 CONTROL = os.environ.get('XRAY_CONTROL', '')
-CONTROLS = ('checksum', 'bell', 'unlinked', 'answer', 'off', 'punched')
+CONTROLS = ('checksum', 'bell', 'unlinked', 'answer', 'off', 'punched', 'index', 'error', 'record')
 TIMEOUT = float(os.environ.get('XRAY_TIMEOUT', '180'))
 
 # X-RAY: its prompt and AL's routine. The loader: where its tape begins, IL's
@@ -186,6 +201,155 @@ LEFT    DATA    0
         END     ONE
 '''
 
+# M.OPENR's value in an end action, the way back into the interrupt service
+# routine: behind the JSX of IRH0 (card 1361).
+SERVED = 0x222
+# One start for each service: ACTION, ERRORS, DUMMY, TWO and MARK.
+SERVICES = '''\
+FIOT    RES     8
+FIO2    RES     8
+ONE     DATA    1
+BAD     DATA    %(bad)d
+THREE   DATA    3
+SIZE    DATA    %(size)d
+LINES   DATA    0
+N       DATA    0
+SUM     DATA    0
+BACK    DATA    0
+TABLE   DATA    L1,L2,L3
+TABP    DATA    TABLE
+ENDP    DATA    ENDA
+L1      DATA    %(l1)s
+L2      DATA    %(l2)s
+L3      DATA    %(l3)s
+; The first line is started here and the rest by the end action, while this
+; adds up 1, 2, 3...
+ACTION  SML     0
+        JSX     X'42',FIOT,L1,SIZE,3,X'E',0
+        LDW     ENDP
+        STW     FIOT+6
+        SML     0
+        JSX     X'44',FIOT
+LOOP    LDW     N
+        ADD     ONE
+        STW     N
+        ADD     SUM
+        STW     SUM
+        LDW     LINES
+        CMW     THREE
+        SEQ
+        JMP     LOOP
+        CLR                         ; OPEN leaves the end action in place
+        STW     FIOT+6
+        SML     0
+        JMP     X'40'
+ENDA    %(save)s     BACK
+        LDW     LINES
+        ADD     ONE
+        STW     LINES
+        CMW     THREE
+        SNE
+        JMP     LAST
+        ADD     TABP
+        CAX
+        LDW     *0
+        STW     FIOT
+        SML     0
+        JSX     X'44',FIOT
+LAST    LDX     BACK
+        JMP     *0
+; STAT with an error return: not taken, then taken, the status word set by
+; hand since the teletype has no error to give.
+ERRORS  SML     0
+        JSX     X'42',FIOT,L1,SIZE,3,X'E',0
+        SML     0
+        JSX     X'44',FIOT
+        SML     0
+        JSX     X'46',FIOT,ERR
+        LDW     BAD
+        STW     FIOT+3
+        SML     0
+        JSX     X'46',FIOT,ERR
+        SML     0
+        JSX     X'44',FIOT,L3,SIZE
+        SML     0
+        JSX     X'46',FIOT
+        SML     0
+        JMP     X'40'
+ERR     STW     BACK
+        SML     0
+        JSX     X'44',FIOT,L2,SIZE
+        SML     0
+        JSX     X'46',FIOT
+        LDX     BACK
+        JMP     *2
+; Unit 6, assigned to the dummy, and 30, which there is not.
+DUMMY   SML     0
+        JSX     X'42',FIOT,L1,SIZE,6,X'E',0
+        SML     0
+        JSX     X'42',FIO2,L1,SIZE,30,X'E',0
+        SML     0
+        JSX     X'44',FIOT
+        SML     0
+        JSX     X'46',FIOT,ERR
+        SML     0
+        JSX     X'44',FIO2,L2,SIZE
+        SML     0
+        JSX     X'46',FIO2,ERR
+        SML     0
+        JMP     X'40'
+; The second table's request is made while the first one's line prints.
+TWO     SML     0
+        JSX     X'42',FIOT,L1,SIZE,3,X'E',0
+        SML     0
+        JSX     X'42',FIO2,L2,SIZE,3,X'E',0
+        SML     0
+        JSX     X'44',FIOT
+        SML     0
+        JSX     X'44',FIO2
+        SML     0
+        JSX     X'46',FIOT
+        SML     0
+        JSX     X'46',FIO2
+        SML     0
+        JMP     X'40'
+; WEOF comes first: the leader's buffer address stays in the table and
+; would make the call one without a format.
+MARK    SML     0
+        JSX     X'42',FIOT,L1,SIZE,3,X'E',0
+        HLT
+PUNCH   SML     0
+        JSX     X'50',FIOT
+        SML     0
+        JSX     X'46',FIOT
+        SML     0
+        JSX     X'44',FIOT,X'7FFF'
+        SML     0
+        JSX     X'46',FIOT
+        SML     0
+        JMP     X'40'
+        END     ACTION
+'''
+SERVICE_LINES = 'FIRST LINE  ', 'SECOND LINE ', 'THIRD LINE  '
+
+# The sample program, DN 391476 appendix B, from 800. RBUF is 821, RFIT 82B
+# and TFIT 83A.
+SAMPLE = '''
+0080 2042 082B 0821 0844 0001 0009 8001     OPEN  RFIT,RBUF,RWC,BINT,READ,BIN
+0080 2042 083A 0821 0844 0003 000E 8000     OPEN  TFIT,RBUF,RWC,LIST,WRIT,ALPH
+0080 2044 882B                              DOIO  RFIT
+0080 2046 082B 8833                         STAT  RFIT,RERR
+0080 2044 083A 0842 8845                    DOIO  TFIT,FMES,=2
+0080 2046 883A                              STAT  TFIT
+0080 2040                                   DONE
+0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+0000 0000 0000 0000 0000 0000 0000 0000
+7039 0080 2044 883A 9039 1802 0000          RERR, RER
+0000 0000 0000 0000 0000 0000 0000 0000
+C4CF CEC5 000A 0002                         FMES, RWC, =2
+'''
+RBUF, RFIT, READING = 0x821, 0x82b, 0x813
+
 
 class Failed(Exception):
     pass
@@ -210,6 +374,13 @@ def assemble(workdir, name, source):
         symbols = {n: int(v, 16) for n, v in re.findall(r'^  (\S+) +([0-9A-F]{4})$', f.read(), re.M)}
     with open(path + '.obj', 'rb') as f:
         return f.read(), symbols
+
+
+def absolute(origin, words):
+    """An absolute tape of the words, its frames as X-RAY's P punches them."""
+    tape = b'\x8a\0\x02' + origin.to_bytes(2, 'big') + b'\x8d' + bytes(3)
+    tape += b'\x8a' + (2 * len(words)).to_bytes(2, 'big')
+    return tape + b''.join(w.to_bytes(2, 'big') for w in words) + b'\x8d'
 
 
 def link(obj, entries, externals):
@@ -425,8 +596,7 @@ def commands(workdir, log):
         session.emu.tty_punch_off(path)
         with open(path, 'rb') as f:
             tape = f.read()
-        want = bytes.fromhex('8a000209008d') + bytes(3) + b'\x8a' + (2 * len(body)).to_bytes(2, 'big')
-        want += b''.join(w.to_bytes(2, 'big') for w in body) + b'\x8d'
+        want = absolute(0x900, body)
         if tape.strip(b'\0') != want:
             raise Failed('P punched %s, not %s' % (tape.strip(b'\0').hex(), want.hex()))
         if not tape.startswith(bytes(50)) or not tape.endswith(bytes(50)):
@@ -441,6 +611,86 @@ def commands(workdir, log):
         compare('AL of what P punched', dict(enumerate(session.core(0x900, 8), 0x900)),
                 dict(enumerate(body + [0], 0x900)))
         return 'X-RAY\'s other directives, %d frames punched and read back' % len(tape)
+
+
+def services(workdir, log):
+    line = dict(zip(('l1', 'l2', 'l3'), map(words, SERVICE_LINES)))
+    obj, at = assemble(workdir, 'services', SERVICES % dict(
+        line, size=len(SERVICE_LINES[0]) // 2, bad=2 if CONTROL == 'error' else 1,
+        save='STX' if CONTROL == 'index' else 'STW'))
+    core, _ = placed([obj])
+    first, second, third = (text.rstrip() for text in SERVICE_LINES)
+    sample = [int(w, 16) for w in re.findall(r'\b[0-9A-F]{4}\b', re.sub(r'  +\S.*', '', SAMPLE))]
+    record = list(range(0x1234, 0x1234 + 0x1111 * 10, 0x1111))
+
+    with xray(workdir, log) as session:
+        emu = session.emu
+        emu.writew(BASE, [core.get(a, 0) for a in range(BASE, max(core) + 1)])
+
+        def start(name):
+            """T to one of the program's starts, stopped as it is typed."""
+            session.printed()
+            emu.key('\nT %X\r' % (BASE + at[name]))
+            emu.step()
+
+        def run(name, lines):
+            expect(name, session.run_directive('T %X' % (BASE + at[name])), lines)
+
+        def table(name):
+            return session.core(BASE + at[name], 8)
+
+        start('ACTION')
+        for n in range(3):
+            session.until(BASE + at['ENDA'], 'end action %d' % n)
+            if emu.reg('AC') != SERVED:
+                raise Failed('end action %d was given %04X to go back to' % (n, emu.reg('AC')))
+            if table('FIOT')[0] & 0x8000:
+                raise Failed('end action %d came with its table still busy' % n)
+            emu.step()
+        session.until(PROMPT, 'the end actions')
+        expect('the end actions', session.printed().split('\r\n', 1)[1], [first, second, third])
+        count, total = session.core(BASE + at['N'], 2)
+        if count < 10000 or total != count * (count + 1) // 2 & 0xffff:
+            raise Failed('added up %d numbers to %04X while the end actions printed' % (count, total))
+
+        run('ERRORS', [first, second, third])
+        run('DUMMY', [])
+        for name in 'FIOT', 'FIO2':
+            if table(name)[2:4] != [0x00ce, 0]:
+                raise Failed('the dummy unit left %s as %04X %04X' % (name, *table(name)[2:4]))
+        run('TWO', [first, second])
+
+        start('MARK')
+        session.until(BASE + at['PUNCH'], 'the punch', reason='hlt')
+        emu.tty_punch_on()
+        session.until(PROMPT, 'WEOF')
+        path = os.path.join(workdir, 'mark.tape')
+        emu.tty_punch_off(path)
+        with open(path, 'rb') as f:
+            mark = f.read()
+        if mark.strip(b'\0') != b'\x87' or not mark.endswith(bytes(50)):
+            raise Failed('WEOF and leader punched %s' % mark.hex())
+
+        session.directive('AL', FILL)
+        session.tape('sample.tape', absolute(BASE, sample))
+        session.until(FILLED, 'AL', reason='hlt')
+        session.tape('none', b'')
+        compare('the sample program', dict(enumerate(session.core(BASE, len(sample)))), dict(enumerate(sample)))
+        session.until(PROMPT, 'AL')
+        frames = b'\x8a\0\x14' + b''.join(w.to_bytes(2, 'big') for w in record) + b'\x8d'
+        if CONTROL == 'record':
+            frames = frames[:9] + bytes([frames[9] ^ 1]) + frames[10:]
+        for what, tape, status, left in (('a record', frames, 0, record), ('a file mark', mark, 0x10, [0] * 10)):
+            emu.writew(RBUF, [0] * 10)
+            session.directive('T %X' % BASE, READING)
+            session.tape('unit1.tape', bytes(8) + tape + bytes(8))
+            session.until(PROMPT, 'the sample program on ' + what)
+            session.tape('none', b'')
+            expect('the sample program on ' + what, session.printed().split('\r\n', 1)[1], ['DONE'])
+            if session.core(RFIT + 3, 1) != [status]:
+                raise Failed('%s read with status %04X' % (what, *session.core(RFIT + 3, 1)))
+            compare(what, dict(enumerate(session.core(RBUF, 10), RBUF)), dict(enumerate(left, RBUF)))
+        return 'the I/O services, %d numbers added up behind them, and the sample program' % count
 
 
 @contextlib.contextmanager
@@ -491,7 +741,7 @@ def main():
     try:
         os.chdir(workdir)
         with concurrent.futures.ThreadPoolExecutor() as pool:
-            outcomes = list(pool.map(one, (load_and_link, commands)))
+            outcomes = list(pool.map(one, (load_and_link, commands, services)))
     finally:
         os.chdir(HERE)
         shutil.rmtree(workdir, ignore_errors=True)

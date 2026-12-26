@@ -154,6 +154,41 @@ twenty-seven modules, and the 1,505 words and seventy-three names it makes of
 them are the ones `reload703.py` does. That tape is not in this repository, so
 the harness, `../run_ray703_xray_test.py`, links two modules of its own.
 
+## X-RAY's I/O services
+
+A program calls X-RAY's I/O monitor through words 42 (`OPEN`), 44 (`DOIO`), 46
+(`STAT`) and 50 (`WEOF`), a page selection in front of each. The I/O Monitor
+document (DN 391476, October 1968) describes the calls and the eight-word
+table, the FIOT, that each takes, and its appendix B has a sample program that
+runs here as printed. It describes the larger standard monitor of eight months
+later, and X-RAY's own, held to its listing, differs:
+
+- **An end action goes back by ACR.** Its address is in FIOT word 6 and it is
+  entered with the return address in ACR (card 1350), not in the index as the
+  document has it: `STW` it on entry, `LDX` it and `JMP *0`. Going back on the
+  index starts the end action over. `OPEN` leaves word 6 alone, so an end
+  action stays until the program clears it.
+- **`DOIO` returns to an end action** that starts the next request on the same
+  device, where the document has it leave the end action.
+- **The dummy unit** (12, what the unassigned units and any unknown number
+  become) finishes at once with status 0. It leaves through the argument word,
+  which as an instruction does no more than change ACR or the index, and it
+  disables level 0: a line the teletype is printing stops, and its table stays
+  busy.
+- **A second table's request waits for the device, if it has one argument.**
+  `DOIO FIOT,BUF,WC` for a teletype still printing from another table goes
+  wrong: the driver goes back to try again (cards 663-665) with the return
+  already moved past the optional arguments (591-594), takes the word count
+  for the table and writes over the words behind it. A `STAT` on the first
+  table avoids it, or `OPEN` with the buffer and count and a `DOIO` of the
+  table alone.
+- **The teletype has no error status**, so `STAT`'s error return is never
+  taken for it. A file mark, the BELL `WEOF` writes, is status 0010, which is
+  not an error.
+
+`../run_ray703_xray_test.py` runs these services and the sample program; the
+two failures, the dummy unit's and the second table's, it leaves out.
+
 ## Raytheon's diagnostics
 
     tools/fetch-roms.py                  # the tapes, into roms/703/diag
@@ -423,9 +458,6 @@ Roughly in the order that unblocks the most.
 
 ### 1. Emulator gaps
 
-- **X-RAY's I/O monitor is run as far as its directives use it.** What a
-  program could ask of it and none here has: `WEOF` (50), an end action in the
-  FIOT, the error return from `STAT`, and the dummy unit.
 - **The punches and the readers take their tapes from the debug port only**
   (`tape`, `savetape`, `ttypunch`); `ray703-ptb -r` is the one way onto the high speed
   reader from the command line.

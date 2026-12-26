@@ -96,7 +96,8 @@ jobs:
       run: make -C test ray703-verify
 
     # Two of those listings run: X-RAY loads the relocating loader off tape,
-    # which loads, links and starts a program. Needs only python3.
+    # which loads, links and starts a program, and serves another's I/O.
+    # Needs only python3.
     - name: 703 X-RAY and loader test
       run: make -C test ray703-xray-test
 
