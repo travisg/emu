@@ -54,23 +54,6 @@ disks/altair8800-cpm.dsk        21598ab22d09a19ed95cdcdc219bba0636602a435eb470ec
 # with --disk, or put it in drive 1 beside the CP/M disk and run ZORK1 on B:.
 disks/altair8800-zork.dsk       daa4daed556523b2c2537603bd7842a6d9dd77c7da3e0943c88f0a45f70e1772  https://deramp.com/downloads/altair/software/8_inch_floppy/CPM/CPM%202.2/Zork/zork.dsk
 
-# Raytheon 703: Raytheon's own 1970 diagnostics for the 700 series, as the
-# paper tapes the University of Stuttgart's computer museum read off its 704
-# (its labels.txt beside them has what is written on each). They are tapes,
-# not core images -- tools/tape703.py reads one -- and
-# test/run_ray703_diag_test.py runs them.
-roms/703/diag/390392C.bin       6ab98087e77008456f93bf62e36baef06e3fb7eecac0df0d3199df31d1d8fd38  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390392C.bin
-roms/703/diag/390389C.bin       638dad37850e3d304bd0687a62ac092f9fd737de69f12b91d6c3b43896b19e79  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390389C.bin
-roms/703/diag/390390C.bin       59cf55bf76335890fcbdaae1ed7908d1a2c0cfb9931d931cd9c74b0a0c02c770  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390390C.bin
-roms/703/diag/390391C.bin       9c4b4486ad54ab3d14b9eae5848b9e5b1b87c5ab03935bb8367be1c249fce8f7  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390391C.bin
-roms/703/diag/390388C.bin       a54b25fbdfd0345919e42671b0b69bbafcaaf58267579cb248d91d9d3b511ce8  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390388C.bin
-roms/703/diag/390387C.bin       b0bb8385804228723a0c2bdfd172e0ca58e100cf39a24f14da2571385db7b714  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390387C.bin
-roms/703/diag/390894B.bin       ce95757c9b9a0ad709ea0ac3f56992914e02df5722067023f294fb9fddd5d003  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390894B.bin
-roms/703/diag/390403C.bin       0e77d9e983284ac24a213e0da21145b8631d9d2c37a8e83daf70680ef39f072a  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390403C.bin
-roms/703/diag/390332B.bin       238faa450ca8539415437222f5eb3fb68c5768579ac4c6338693134f36315821  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390332B.bin
-roms/703/diag/390443B.bin       adb163c55d8a49b836794a072db7f838877d49d8fbf0f164f317075c86d650f9  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390443B.bin
-roms/703/diag/390444B.bin       1384bc138f7f1fdd761437d4c3a9b55bb1313a1cd4503f6cc627f493f60b61a9  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390444B.bin
-
 # Kaypro floppy: CP/M 2.2 with MBASIC and games.
 # The original source is a Kaypro II disk image, which has been converted to a raw floppy image.
 disks/mbasic-games.img          e0d3fe74578b5914cdb8e36d028fb0e3ec70f434df3a710ea41ea1534304101b  https://github.com/travisg/emu/releases/download/v0.0.1-assets/mbasic-games.img
@@ -89,6 +72,33 @@ disks/cpm/prelim.com            3b3578f19030a4df7e25ce852f763af26053b12582a576c4
 disks/cpm/zexdoc.com            34923a7ed82285d3038b2d54bd64899e12173eebb61f9d07b4fc72e78af2ae8f  https://raw.githubusercontent.com/agn453/ZEXALL/master/zexdoc.com
 disks/cpm/zexall.com            6e2da55147a04f28d303d5da6a1e6b771557ac244653590a0f24a2d39c8537e8  https://raw.githubusercontent.com/agn453/ZEXALL/master/zexall.com
 
+# DEC PDP-8/E: OS/8 V3D on an RK05 pack, as the PiDP-8/I software project
+# builds it from DEC's distribution tapes -- its `boot` image: the system
+# patched, with BASIC, FORTRAN IV, U/W FOCAL, PAL8, TECO, a C compiler and
+# the project's other add-ons. In simh's layout, a word to two bytes low
+# byte first, and shorter than a whole pack: it stops at the last block
+# written. Writes go through to it, so it stops matching this hash once it
+# has been written to (test/run_pdp8_os8_test.sh works on a copy, and
+# deletes the files it makes before making them, so a played-on pack does).
+disks/pdp8-os8.rk05             df718d488e03815d5d2f6a71a1ee340d6a290b1f7bae542072cbddd00fce9e76  https://tangentsoft.com/pidp8i/uv/v3d.rk05
+
+# Raytheon 703: Raytheon's own 1970 diagnostics for the 700 series, as the
+# paper tapes the University of Stuttgart's computer museum read off its 704
+# (its labels.txt beside them has what is written on each). They are tapes,
+# not core images -- tools/tape703.py reads one -- and
+# test/run_ray703_diag_test.py runs them.
+roms/703/diag/390392C.bin       6ab98087e77008456f93bf62e36baef06e3fb7eecac0df0d3199df31d1d8fd38  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390392C.bin
+roms/703/diag/390389C.bin       638dad37850e3d304bd0687a62ac092f9fd737de69f12b91d6c3b43896b19e79  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390389C.bin
+roms/703/diag/390390C.bin       59cf55bf76335890fcbdaae1ed7908d1a2c0cfb9931d931cd9c74b0a0c02c770  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390390C.bin
+roms/703/diag/390391C.bin       9c4b4486ad54ab3d14b9eae5848b9e5b1b87c5ab03935bb8367be1c249fce8f7  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390391C.bin
+roms/703/diag/390388C.bin       a54b25fbdfd0345919e42671b0b69bbafcaaf58267579cb248d91d9d3b511ce8  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390388C.bin
+roms/703/diag/390387C.bin       b0bb8385804228723a0c2bdfd172e0ca58e100cf39a24f14da2571385db7b714  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390387C.bin
+roms/703/diag/390894B.bin       ce95757c9b9a0ad709ea0ac3f56992914e02df5722067023f294fb9fddd5d003  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390894B.bin
+roms/703/diag/390403C.bin       0e77d9e983284ac24a213e0da21145b8631d9d2c37a8e83daf70680ef39f072a  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390403C.bin
+roms/703/diag/390332B.bin       238faa450ca8539415437222f5eb3fb68c5768579ac4c6338693134f36315821  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390332B.bin
+roms/703/diag/390443B.bin       adb163c55d8a49b836794a072db7f838877d49d8fbf0f164f317075c86d650f9  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390443B.bin
+roms/703/diag/390444B.bin       1384bc138f7f1fdd761437d4c3a9b55bb1313a1cd4503f6cc627f493f60b61a9  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390444B.bin
+
 # Raytheon 703: more of the museum's tapes, which the 703 loads through its
 # paper tape reader or tools/reload703.py places. PTIOS is the Paper Tape
 # I/O System the museum's site ran in place of X-RAY (DN 393954), an absolute
@@ -106,12 +116,4 @@ roms/703/tapes/390470.BIN       cc0df9070e4463359b14100161a05fef1264a11e24cc5724
 roms/703/tapes/PTIOS_SYM.bin    034df3b3668b8796f2f8dd4ecc319a1c0d15e682295ac8e508beff2b6bedbf1a  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/PTIOS_SYM.bin
 roms/703/tapes/SYMED_B.bin      c95841da7161fdb1f8fd295e502376a0f80400d2ce7fd54591a46c0514ab5563  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/SYMED_B.bin
 
-# DEC PDP-8/E: OS/8 V3D on an RK05 pack, as the PiDP-8/I software project
-# builds it from DEC's distribution tapes -- its `boot` image: the system
-# patched, with BASIC, FORTRAN IV, U/W FOCAL, PAL8, TECO, a C compiler and
-# the project's other add-ons. In simh's layout, a word to two bytes low
-# byte first, and shorter than a whole pack: it stops at the last block
-# written. Writes go through to it, so it stops matching this hash once it
-# has been written to (test/run_pdp8_os8_test.sh works on a copy, and
-# deletes the files it makes before making them, so a played-on pack does).
-disks/pdp8-os8.rk05             df718d488e03815d5d2f6a71a1ee340d6a290b1f7bae542072cbddd00fce9e76  https://tangentsoft.com/pidp8i/uv/v3d.rk05
+
