@@ -201,7 +201,7 @@ D00E1    DATA    X'0000'          ; 00E1 0000  read by 00AA
          JMP     R0078            ; 0123 1078  runs at 0041
          SNE                      ; 0124 0870  runs at 0042 = R0042
          JMP     R005B            ; 0125 105B  runs at 0043
-S0126    LLB     X'8A'            ; 0126 068A  read by 0107
+S0126    LLB     X'8A'            ; 0126 068A  read by 0107; called by 0091 0093 00B6 00BD 0129 0158 015C
          JMP     R0051            ; 0127 1051
          JMP     *1               ; 0128 1801  runs at 0046
          JSX     R0044            ; 0129 2044  runs at 0047 = R0047
@@ -240,11 +240,11 @@ D013C    DATA    X'0FFF'          ; 013C 0FFF  runs at 005A; written by 008A
          STW     R0072            ; 014A 7072  runs at 0068
          LDX     R0007            ; 014B 9007  runs at 0069
          SNE                      ; 014C 0870  runs at 006A
-         DIN     0,0              ; 014D 0200  runs at 006B = R006B; written by 013A; read by 00F3 0148
+         DIN     0,0              ; 014D 0200  runs at 006B = R006B; written by 013A; read by 00F3 0148; called by 0105 010E 0110 0115 0146
          SRCL    1                ; 014E 0AC1  runs at 006C
          SAM                      ; 014F 0820  runs at 006D
          JMP     R006B            ; 0150 106B  runs at 006E
-         STX     R004F            ; 0151 604F  runs at 006F = R006F
+         STX     R004F            ; 0151 604F  runs at 006F = R006F; called by 0103
          LDX     *0               ; 0152 9800  runs at 0070
          LDB     *0               ; 0153 5800  runs at 0071
          DATA    X'0000'          ; 0154 0000  runs at 0072 = R0072; run: an instruction stored here; written by 00F6 014A; read by 0143

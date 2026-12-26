@@ -26,8 +26,9 @@ commenting. The tapes stay out of git, in `roms/703/tapes`
   module doc says what each session does; the run files in `runs/` are what
   is kept;
 - **notes**: what a person knows, in `NAME.notes`, by the tape's address --
-  a name, a comment on the line, lines of commentary over it, and `code` or
-  `data` where the runs do not settle it.
+  a name, a comment on the line, lines of commentary over it, `code` or
+  `data` where the runs do not settle it, and `noreturn` for a routine that
+  never comes back, whose caller then has no arguments behind it.
 
 What is code is decided by execution. A word a run executed is an
 instruction; so is one reached from those by a branch, a skip or falling
@@ -36,7 +37,7 @@ the runs saw that routine return past them. Everything else is DATA, with
 its characters, or what it would be as an instruction, beside it. Each
 line's comment begins with the tape's address and word, then what the
 tool found: where the word runs, if somewhere else; who reads and writes
-it; that it is an argument.
+it, who calls it; that it is an argument.
 
 **A deck is never edited by hand.** A comment goes in the notes and the
 deck is written again, so a comment survives new runs and a better tool;
@@ -85,6 +86,19 @@ and comparing with what the other fifteen executed.
   what the compiler makes: the compiled program sits from X'CFD' up, past
   the library's last word, and no word there ran.
 
+## SYM I, routine by routine
+
+`sym1.asm` has pass 1: a name and a line for every routine and most cells, blocks
+over the ones that need more, and at the top how the program goes and what is
+where. Each routine's `called by` is the call graph; the calls through
+0829-0834, the ways from one 2K page into the other, show there and not at the
+routine they lead to. The names are made up, Raytheon's not being known.
+
+"(seen)" marks what a run showed, and the sessions from `forms` on in
+`runs.py` were made for it: with them 1,937 words of the program have run and
+44 more are reached only by reading. `../README.md` lists what they showed
+that someone writing for SYM I should know.
+
 ## Limits
 
 - An instruction stored at run time is shown as the word the tape has.
@@ -99,5 +113,6 @@ and comparing with what the other fifteen executed.
 
 ## Not yet
 
-Pass 1 for each program -- routine boundaries, a call graph, a name and a
-line for every routine.
+Pass 1 -- routine boundaries, a call graph, a name and a line for every
+routine -- for Conversational FORTRAN's compiler and library, and for PTIOS,
+whose own SYM source has the names.

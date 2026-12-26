@@ -58,6 +58,14 @@ machine wanders to a HLT at word 3. The words that ran only that way are
 pinned as data in sym1.notes. `keyboard-errors` ends in SYM I's own loop at
 its END, `NTRY START` there coming ahead of START. None of that depends on
 --fast-io.
+
+The sessions from `forms` on are for what the first ones left unrun:
+`forms` and `forms-sa` every kind of card, MPY and DIV, page selections, the
+conditions and a library's names among them; `mistakes` each error letter
+but V; `limits` V, from an object with no room for another label, one with no
+room at all and a program past its page; `edit` RUBOUT and the left arrow;
+`reader-error` an error with the source on the reader, which stops the
+assembly; and `prep-full` more cards than PREP has room for.
 """
 
 import json
@@ -151,6 +159,113 @@ RET      DATA  0
 """
 
 
+FORMS = """\
+         LIBR  FORM,MORE
+FIVE     EQU   5
+A        MPY   B
+         DIV   A
+         MPY   FWD
+         SMB   A
+         SMB   FWD
+         SMB   64
+         JSX   A,,FIVE
+         TOTL  A,FWD
+         DATA  B,-1,2-1,/A+1,$,/$,FWD,LATE
+         SRA D 4
+         SRC D 7
+         SLC L 2
+         SRC R 3
+         HLT   5
+         LLB   -1
+         LDW * B
+         STB * /A
+         TRUE  FIVE=6
+         TRUE  FIVE=5
+         DATA  2
+         ENDC
+         ENDC
+         FALS  FIVE<6
+         DATA  4
+         ENDC
+         TRUE  FIVE<6
+         DATA  7
+         ENDC
+         TRUE  FIVE>6
+         DATA  8
+         ENDC
+B        DATA  7
+FWD      HLT
+         A     FIVE
+LATE     EQU   5
+         NTRY  A,B
+         LOAD  EXTA,EXTB
+         END   A
+"""
+
+FORMS_SA = """\
+         ORIG  X'900'
+A        MPY   B
+         SMB   A
+         SMB   X'1234'
+         SMB   FWD
+         FOO
+         ORIG  X'200'
+B        DATA  7
+FWD      HLT
+         END
+"""
+
+MISTAKES = """\
+         ORIG  X'300'
+A        HLT
+1ABC     DATA  1
+         DATA  40000
+         DATA  X'10000'
+         DATA  A-X'400'
+         LLB   X'1FF'
+         DIN   16,1
+         DIN   3
+         HLT   16
+         LDW   /A
+         MPY   /A
+         SMB   /A
+         RES   -1
+         RES   A
+         ORIG  B
+A        HLT
+B        EQU   ZZ
+         EQU   5
+         TRUE  5
+         STB   LATER
+         LIBR  LIB
+LATER    HLT
+         END   A
+"""
+
+LIMITS = """\
+A        HLT
+         RES   690
+C        HLT
+D        HLT
+E        HLT
+F        HLT
+G        HLT
+H        HLT
+         RES   700
+         RES   50
+         RES   700
+         LDW   A
+         END   A
+"""
+
+EDIT = """\
+A        HLX\x7fT
+\x7f\x7fJUNK_
+         DATA  12\x7f\x7f34
+         END   A
+"""
+
+
 def one(card):
     return "         ORIG  X'300'\n" + card + "         END   A\n"
 
@@ -159,8 +274,10 @@ PTIOS_SOURCE = ('tape', 'PTIOS_SYM.bin')
 
 # name: (steps, keyboard source or None, fast io)
 # A step is a directive at `??`, ('tape', NAME) for the high speed reader,
-# ('teletype', NAME) for the teletype's reader at the first source read, or
-# ('sense', N) for the SENSE switches other than 3.
+# ('teletype', NAME) for the teletype's reader at the first source read,
+# ('source', CARDS) for cards on the high speed reader, or ('sense', N) for
+# the SENSE switches other than 3. A keyboard card that ends in a left arrow
+# is typed without a carriage return, the read having started over.
 SESSIONS = {
     'ptios-sa': (['CH', 'CJ', PTIOS_SOURCE, 'SA'], None, True),
     'ptios-s': (['CH', 'CJ', PTIOS_SOURCE, 'S '], None, True),
@@ -178,6 +295,13 @@ SESSIONS = {
     'prep': (['CK', 'CJ', 'P '], FEATURES, True),
     'boot': (['CJ', 'X '], None, True),
     'boot-h': (['CJ', 'XH'], None, True),
+    'forms': (['CK', 'CJ', 'S '], FORMS, True),
+    'forms-sa': (['CK', 'CJ', 'SA'], FORMS_SA, True),
+    'mistakes': (['CK', 'CJ', 'SA'], MISTAKES, True),
+    'limits': (['CK', 'CJ', 'SA'], LIMITS, True),
+    'edit': (['CK', 'CJ', 'S '], EDIT, True),
+    'reader-error': (['CH', 'CJ', ('source', one("A        LDW   (B\n")), 'SA'], None, True),
+    'prep-full': (['CK', 'CJ', 'P '], ''.join('L%03d     DATA  %d,%d,%d,%d\n' % ((n,) * 5) for n in range(110)), True),
 }
 
 
@@ -462,6 +586,11 @@ def sym1_session(name, steps, cards, fast_io, fifo, tmp):
                     kind, value = steps.pop(0)
                     if kind == 'tape':
                         emu.tape(0, os.path.join(TAPE_DIR, value))
+                    elif kind == 'source':
+                        path = os.path.join(tmp, 'cards')
+                        with open(path, 'wb') as f:
+                            f.write(harness_test.source_tape(value))
+                        emu.tape(0, path)
                     elif kind == 'teletype':
                         teletype.append(os.path.join(TAPE_DIR, value))
                     elif kind == 'sense':
@@ -478,7 +607,8 @@ def sym1_session(name, steps, cards, fast_io, fifo, tmp):
                     emu.tape(1, teletype.pop(0))
                 elif device == KEYS:
                     listen()
-                    emu.key('\n' + (cards.pop(0) if cards else '         END') + '\r')
+                    card = cards.pop(0) if cards else '         END'
+                    emu.key('\n' + card + ('' if card.endswith('_') else '\r'))
             elif ev.pc == PAUSE:
                 emu.set_reg('SS', sense | 8)
             elif ev.pc == SWITCH_DOWN:

@@ -195,6 +195,7 @@ class Notes:
         0835 > a line of commentary over it, as many as wanted
         0863 data           ; data whatever the runs say
         0950 code           ; an instruction, and a place to reach code from
+        0C63 noreturn       ; a routine that never comes back to its caller
 
     A name replaces the label the tool would make, wherever the address is
     referred to. Notes are keyed by the tape's address."""
@@ -217,12 +218,12 @@ class Notes:
                     continue
                 body, _, comment = rest.partition(';')
                 for token in body.split():
-                    if token in ('code', 'data'):
+                    if token in ('code', 'data', 'noreturn'):
                         self.hints[addr] = token
                     elif re.fullmatch(r'[A-Z][A-Z0-9.]{0,7}', token):
                         self.names[addr] = token
                     else:
-                        raise SystemExit('%s:%d: %r is neither code, data nor a name' % (path, n, token))
+                        raise SystemExit('%s:%d: %r is neither a hint nor a name' % (path, n, token))
                 if comment.strip():
                     self.comments[addr] = comment.strip()
 
@@ -374,6 +375,8 @@ class Deck:
             w = self.word(a)
             if w >> 12 != 2 or w & 0x800 or a not in self.ran:
                 continue
+            if self.notes.hints.get(self.target(a)[1]) == 'noreturn':
+                continue
             rc = self.where(a)
             for k in range(1, 8):
                 if any(src != rc for src in back.get(rc + k, ())):
@@ -399,6 +402,16 @@ class Deck:
             img = self.image_of(t >> 1 if kind == 'b' else t)
             if img is not None:
                 out[img].append((a, 'w' if op in ('STW', 'STX', 'STB') else 'r'))
+        return out
+
+    def callers(self):
+        """routine -> the direct JSXs to it, by image address."""
+        out = collections.defaultdict(list)
+        for a in sorted(self.code):
+            if self.op(a) == 'JSX' and not self.word(a) & 0x800:
+                img = self.image_of(self.target(a)[1])
+                if img is not None:
+                    out[img].append(a)
         return out
 
     def successors(self, a):
@@ -459,6 +472,7 @@ class Deck:
                 equs[t] = self.notes.names[img]
         self.names = names
         access = self.accesses()
+        callers = self.callers()
         argument = {}
         for a in self.code:
             n = self.args_of(a)
@@ -504,6 +518,8 @@ class Deck:
                     if by:
                         notes.append('%s by %s' % (word, ' '.join('%04X' % x for x in by[:4])
                                                    + (' ...' if len(by) > 4 else '')))
+            if a in callers:
+                notes.append('called by ' + ' '.join('%04X' % x for x in callers[a]))
             where = self.where(a)
             if where != a:
                 notes.insert(0, 'runs at %04X' % where + (' = ' + equs[where] if where in equs else ''))

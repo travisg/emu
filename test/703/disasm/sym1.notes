@@ -1,7 +1,835 @@
 # Notes on SYM I/PREP, read by tools/dis703.py when it writes sym1.asm:
 # names, comments and code/data hints by the tape's address (see Notes in
 # the tool). Say how each thing is known: seen in a run, or read from the
-# code only.
-0800 > Where SYM I starts: the tape's last record is 8800.
+# code only. The names are made up here, Raytheon's own not being known, and
+# FORMS, MISTAKES and the other sessions are in runs.py.
+
+05B0 > The names are ours; Raytheon's are not known. What is said of the program was read from its code,
+05B0 > and "(seen)" marks what a run was seen to do.
+05B0 >
+05B0 > How it goes. DIRECT asks for a directive. SA and S (a blank) come to NEXTCARD, once round for each card:
+05B0 > READCARD reads it, LABFIELD takes its label, and OPFIELD looks its operation up in OPTABLE and goes to the
+05B0 > routine for its class, or to EXTCALL if it is not there. Those routines read the operand with EXPR, build the
+05B0 > word in VALUE, and leave it to PUTWORD, which lists it and stores it. There is one pass, and nothing is
+05B0 > punched before END: the object collects in core from X'16' up while the symbol table grows down from X'5AF'.
+05B0 > A name used before it is defined holds a chain through the words that want it, which RESOLVE fills when the
+05B0 > name turns up. DOEND prints the names still undefined, then LIST prints the program and PUNCHOUT punches it.
+05B0 > PREP assembles the same way for the sake of the errors, and keeps the cards and not the words.
+05B0 >
+05B0 > What is where. 05B0 the listing, 0608 PREP's store and punch, 06D9 the driver for the teletype, reader and
+05B0 > punch, 0785 devices, the operator's pause and the bootstrap; from 0800, the other 2K page, 0829 the ways into
+05B0 > the first one, 0835 directives, 085D cards, 08A4 scanning, 0926 operations, 098F symbols, 09BA expressions,
+05B0 > 0A99 on the operations' routines, with 0ACD forward references, 0B98 names on the tape, 0C56 the location and
+05B0 > errors among them, 0D65 END and the object tape, 0EB4 printing in hexadecimal, 0F07 the operations' table.
+05B0 >
+05B0 > A routine called by JSX keeps its return address in a cell of its own, in front of it, and goes back through
+05B0 > it by JSX *0: JMP would do. One that answers yes or no comes back to the word behind the call for one and
+05B0 > to the word after that for the other. IXS skips when the index comes out positive, and often the word it
+05B0 > skips is used for a cell.
+05B0 >
+
+# ---- 05B0 the listing
+05B0 > LIST: pause 1, then the program from core, a line to a word: its address, the word, and the label, if one
+05B0 > has that address (seen). SENSE 0 up stops it, or keeps it from starting (seen).
+05B0 LIST ; pause 1: the assembly is done, the listing next
+05B2 ; absolute: a word at a time from X'16'
+05BA ; relocatable: past the SIZE pair, and each word has its loader code in front
+05C0 ; LOC counts the listing's lines, and is put back after
+05C5 LISTNEXT
+05CA LISTDONE ; pause 2: ready the punch
+05D1 LISTSTEP ; core words to a listed word: 1, or 2 in a relocatable program
+05D2 LISTPTR ; the next word in core
+05D3 LISTWORD
+05D7 ; SENSE 0 up: no more listing
+05E4 LISTSYM ; is there a label here? every symbol is looked at
+05F3 LISTLAB
+05FA LISTLF
+0604 LASTLOC ; LOC as the assembly left it
+0605 ; two blanks and the label, for PRINT
+0606 LISTNAM1
+0607 LISTNAM2
+
+# ---- 0608 PREP
+0608 > PREPCARD: keep the card just assembled, for PREP. Each goes behind the last from X'16' up, its length in
+0608 > words in front. A card with an error never comes here, so it is not on the tape (seen). When there is no room
+0608 > above the symbol table, the cards so far are punched first (seen).
+0608 PREPCARD ; the words read: 61 less what was left of the 60 characters, halved
+0611 PREPKEEP
+0617 PREPTO
+0619 PREPPTR ; where the next card goes
+061F ; 61
+0620 CARDLEFT ; the characters of the card that were not typed; then its length in words
+0621 ; 30, the END card's length in characters
+0622 BLANKS2
+0623 PREPBEG ; where the first card went
+0624 > PREPEND: END under PREP. Pause 2, then the source tape (seen): 120 blank frames, and for each card a carriage
+0624 > return, three blank frames, the number of the card before in three places, a blank, a line feed and the card.
+0624 > SYM I and the editor read from a line feed to a carriage return, so the number is for the eye. The END card
+0624 > goes last, 30 characters of it, then a return, a BELL and pause 3.
+0624 PREPEND
+0625 PREPPUN ; pause 2: ready the punch
+0627 ; the leader is punched once, whatever number of batches follow
+062E ; no number behind the return in front of the first card
+0631 PREPOUT
+0634 PREPNEXT ; the card's length, then its words, into PREPREC
+0637 ; eight frames more: the blanks, the number and the line feed
+063E ; past the length
+0640 PREPLEN
+0641 PREPFROM
+0643 PREPPUT
+0645 PREPCNT
+0646 PREPNUM ; count it, and put the number in PREPREC for the next
+064A UNITS
+064C TENS
+064E HUNDREDS
+0655 ; on to the next card
+065C ; a full store, or END?
+065F ; pause 3, the batch punched; the store starts over with the card that did not fit
+0665 PREPTAIL
+0668 PREPLAST ; -2 to -1 on the first time round: punch END; to 0 on the second: done
+0674 PREPBELL
+0677 ; pause 3, and to DIRECT
+0682 PREPREC ; a card as it is punched: three blanks, three digits, a blank, a line feed and the text
+0683 PREPDIG1
+0684 PREPDIG2
+0686 ; the text, 30 words
+06A4 CARDNUM ; how many cards have been punched
+06A5 ENDTIMES
+06A6 ATEND ; nonzero once PREP has met END
+06A7 LEADDONE ; nonzero once PREP has punched its leader
+06AA ; a BELL, the end of the file
+
+# ---- 06AB small routines
+06AB MOVE ; MOVE n,from,to: n words. The work is at MOVEIT, in the other page
+06AD > DIGIT: the low decimal digit of A as a character, into the word behind the call; A comes back a tenth of what
+06AD > it was. Nothing at all gives blanks, so a number has no zeros in front.
+06AD DIGIT
+06B2 ; a tenth: 1.5, 1.594 and so on of A, over 16
+06BC ; ten times that, taken from A, is the digit
+06C2 DIGITOUT ; into the word behind the call
+06C5 ; a blank and a zero
+
+# ---- 06C6 the driver
+06C6 INRECORD ; nonzero from a record's line feed on
+06C7 BUFBYTE ; the buffer's byte address
+06C8 ; the device's half of a device code
+06C9 ; four words to a level, from word 0
+06CA ; DIN: with a device code, function 5, read
+06CB ; DOT 0,0
+06CC ; ENB 0
+06CD ; INR 0
+06CF LEVEL ; the device's interrupt level: 0 for all of them
+06D0 IOLEFT ; the characters still to go, and what a read gives back in A
+06D1 INCHAR
+06D3 > The devices, as the device and function that start them; the C directives change the two in use.
+06D3 SRCDEV ; the source: E9 the teletype's reader, EB its keyboard, D1 the high speed reader
+06D4 KEYDEV
+06D5 TTYDEV
+06D6 OBJDEV ; the object: EE the teletype, C6 the high speed punch
+06D7 DEVICE ; the one now at work
+06D8 IORETURN ; the call's arguments
+06D9 > The driver. PRINT, READKEYS, READSRC and PUNCH each take a buffer's word address and a count of characters,
+06D9 > start the first transfer and wait on a JMP to itself. The interrupt routine does the rest, a character at a
+06D9 > time, and ends the wait by changing the address it was to go back to. An input record is what is between a line
+06D9 > feed and a carriage return or the count's running out: whatever is in front of the line feed is dropped.
+06D9 > The IXS in OUTINT and ININT skip a cell that holds the routine's address for the level's words.
+06D9 PRINT ; PRINT buffer,count on the teletype
+06DC OUTPUT
+06DE ; the level's service address: OUTINT
+06E3 ; the transfer, DOT device, built in both places
+06E8 ; the high speed punch wants its motor on
+06ED OUTWAIT
+06EE ; back past the arguments
+06F1 OUTINT ; one character has gone
 06F2 data ; the print routine's linkage constant, which the IXS in front skips: only a runaway print, its index gone negative, runs it (seen in the range and expression sessions)
-0EA6 data ; the checksum's running sum, which the IXS in front skips: an empty object runs the loop until the index turns and then runs the sum (seen in the range and expression sessions)
+06F9 OUTMORE
+06FC READKEYS ; READKEYS buffer,count from the keyboard
+06FF INPUT
+070F INWAIT ; an interrupt that leaves the wait on goes back to the UNM in front
+0710 ; back past the arguments
+0713 ININT ; a character has come
+0716 ; a line feed opens the record
+071B INOPEN
+071F INSTORE ; a return ends it; RUBOUT and the left arrow (seen); else it is stored
+0730 INMORE
+0731 ; ININT
+0733 > IODONE: disconnect, and send the wait on past its JMP.
+0733 IODONE ; DOT device,0, put here by SETSTOP
+073A INAGAIN ; back to the wait, by way of its UNM
+0741 IOEXIT ; reset the level, which leaves the interrupt
+0746 INSAVE
+0747 READSRC ; READSRC buffer,count from the source device
+074B PUNCH ; PUNCH buffer,count to the object device
+074F STARTRET
+0750 > IOSTART: enable the level in A and take the arguments: IOLEFT and IOCOUNT, INRECORD off, the buffer's byte
+0750 > address, and IODONE's disconnect.
+0750 IOSTART
+0762 IOCOUNT ; the count asked for
+0763 > SETLEVEL: LEVEL from the device code in A. Teletype, reader and punch are all on level 0; the three LLBs are
+0763 > where an installation with others would change it. A device of no kind goes straight back to the caller.
+0763 SETLEVEL
+076F LEVELE ; the teletype's level
+0771 LEVELD ; the reader's
+0773 LEVELC ; the punch's
+0774 LEVELSET
+0776 SETSTOP ; build DOT device,0 at IODONE
+077B LEVELRET
+077C LEVELADR ; A becomes four times LEVEL, where that level's words are
+077F LEVELADD
+0783 LEVELBY4
+
+# ---- 0785 the C directives
+0785 > DOC: the C directives, by their second letter (seen, all five). Any other does nothing.
+0785 DOC
+0787 ; CT: source from the teletype's reader
+078A ; CP: object to the teletype, whose punch the operator turns on
+078D ; CK: source from the keyboard
+0790 ; CH: source from the high speed reader
+0793 ; CJ: object to the high speed punch
+0796 RESTART
+0798 SRCHIGH
+079A OBJHIGH
+079C SETSRC
+079F SRCKEYS
+07A1 OBJTTY
+07A2 SETOBJ
+07A5 SRCTTY
+07A7 RUBOUT ; take back a character, if there is one
+07AF LINEDEL ; the left arrow: end the read, but go back into READCARD, which clears the card and reads another
+07B5 ; one word in front of READCARD, which the return address is counted from
+07B6 PAUSERET
+
+# ---- 07B7 the operator
+07B7 > PAUSE code: roll the code round the accumulator's lamps until SENSE 3 goes up, wait for it to come down, and
+07B7 > go on (seen). 1 the source is read and the listing next, 2 the punch is wanted, 3 the punching is done,
+07B7 > FFF an error.
+07B7 PAUSE
+07B9 ROLL ; four bits a turn, LAMPS going round with it
+07C2 ROLLWAIT
+07C8 ROLLDONE
+07CC DEBOUNCE
+07D1 SWITCHUP ; SENSE 3 is up: wait for it to come down
+07D4 LAMPS ; what is left in the lamps from one turn to the next
+07D6 QUOTIENT ; DIGIT's tenth, and PAUSE's code
+07D7 DIVIDEND
+07D8 > FATAL: an error in a source that is not typed (seen). Pause FFF, then the error's letter and the first of the
+07D8 > card, and back to DIRECT: the assembly is lost.
+07D8 FATAL ; the letter, in the word in front of the card
+07DF ; a carriage return behind 28 characters of the card
+07E6 CR ; a carriage return, punched alone too
+07E7 > BOOTHIGH, BOOT: XH and X. Copy the bootstrap at 07F2 to word 0 and stop (seen); nothing is punched. X leaves it
+07E7 > as it is, for the teletype's reader until an XH has changed it for the high speed one.
+07E7 BOOTHIGH
+07EB BOOT
+07EF code ; the halt
+07F0 ; DOT 13,9 and DIN 13,13, for the high speed reader
+07F2 > The bootstrap's eleven words, which run at 0. Words 0 and 1 are also level 0's: the address it is to go back
+07F2 > to and the service address, 4.
+07F2 ; 0: ENB 0
+07F3 ; 1: LDW 4
+07F4 BOOTDOT ; 2: DOT 14,9, start the reader
+07F5 ; 3: JMP 3, wait
+07F6 BOOTDIN ; 4: DIN 14,13, a frame
+07F7 ; 5: SAZ
+07F8 ; 6: IXS 1
+07F9 ; 7: INR 0
+07FA ; 8: LLB X'38'
+07FB ; 9: STB X'A', the byte that is the left half of word 5
+07FC ; A: INR 0
+
+# ---- 0800 constants and cells
+0800 > Where SYM I starts: the tape's last record is 8800.
+0802 SYMBASE ; the end of the symbol table's room: SYM I's own first word
+0803 SYMFREE ; the next free entry; the table grows down
+0804 > Small numbers, most used for more than one thing. X'C0', X'80', X'90', X'A0' and X'B0' are the 1968 loader's
+0804 > codes for the kinds of word: absolute, an 11-bit address, 15 bits, a byte address in 16 and one in 11.
+0804 K00C0
+0805 K0002
+0806 K0005
+0807 K0001
+0808 K0080 ; also the L of a shift, and the SMB in an external call
+0809 K00B0 ; also the character 0
+080A K0090
+080B K00A0 ; also the R of a shift
+080C K0006 ; the loader code END
+080D K0004
+080E K0003 ; the loader code for a page selection; see SMBCODE
+080F K0007
+0810 KSIZEB
+0811 SIZECODE ; which SIZE code the tape gets: A a word page, B a byte page, once the program refers to a byte
+0812 KSIZEW
+0813 ORGLOW ; ORIG's address in its page
+0815 K0000
+0816 K8000
+0817 ; nothing refers to it
+0818 SYMAT ; the flags word of the symbol an expression named last
+0819 > What is known of a value, a bit each: in FLAGS for an expression, and in a symbol's third word.
+0819 FBYTE ; a byte address, the operand having begun with a slash
+081A FABS ; absolute
+081B FREL ; relocatable
+081C FUNDEF ; a name not yet defined, its value the head of its chain
+081D FNTRY ; a name in an NTRY
+0814 FLABEL ; defined as a label, not by EQU
+081E OPERATE ; EXPADD or EXPSUB
+081F VALUE ; an expression's value, and the word to be put out
+0820 VALUE1 ; the value to the left of a + or -; also HEX2's
+0821 FLAGS
+0822 FLAGS1 ; the flags to the left; also HEX2's
+0823 LCODE ; the loader code of the word in VALUE
+0824 ABSOLUTE ; nonzero for SA
+0825 SKIPPING ; how many conditions deep the cards are being passed over
+0826 SYMTOP ; the table's end; the first entry is the four words below
+0827 ; cleared, and never used
+0828 PREP ; nonzero for P
+0829 > Ways into the first page: a JSX reaches only its own page, and these take the call across, the return address
+0829 > still in the index.
+0829 XPRINT
+082B XREADKEY
+082D XREADSRC
+082F XPUNCH
+0831 XPREPEND
+0833 XPREPCRD
+
+# ---- 0835 directives
+0835 > DIRECT: print ??, read the two characters of a directive, and do it (all seen but D). A in the second place
+0835 > makes the assembly absolute. A letter that is none of these asks again.
+0835 DIRECT
+083E ; everything is cleared, whatever the directive
+0844 ; X: the bootstrap
+0847 ; S: assemble
+084A ; P: PREP
+084F NOTPREP ; D: ask again
+0852 ; C: a device
+0857 DOX ; XH, or X and anything
+085D > NEXTCARD: the card is done with; the next. An error goes to CARD instead, so that PREP does not keep the card
+085D > and the location does not move.
+085D NEXTCARD
+0860 CARD
+0863 ; a line feed, ?? and a return
+0865 DIRTEXT ; the directive; PUTSMB saves a value here
+0866 RESETRET
+0867 > RESET: clear the cells of an assembly and empty the symbol table and the object. The devices stay as they are.
+0867 RESET
+0884 LABRET
+
+# ---- 0885 a card's fields
+0885 > LABFIELD: a card with * or ' in column 1 is a comment, and goes back to NEXTCARD. A name there is kept in
+0885 > LABEL1 and LABEL2, and defined by the operation's routine, by DEFLABEL.
+0885 LABFIELD
+0892 LABNAME
+0898 LABDONE
+0899 ; nothing else on the card
+089E CHAR ; the character being looked at
+089F CHARNEXT ; and the one behind it
+08A0 LABELED ; nonzero if the card has a label
+08A1 LABEL1
+08A2 LABEL2
+08A3 NAMERET
+08A4 > GETNAME: a name from CHAR on into NAME1 and NAME2, blanks behind it: a letter, then letters, digits and
+08A4 > points. All of it is read and four characters kept (seen: LONGNAME and LONG are one name).
+08A4 GETNAME
+08A9 ERRL ; L: no letter where a name should be, or LIBR not in front of everything
+08AB NAMEINIT
+08AE NAMEKEEP
+08BC NAMEREST
+08BE NAMEDONE
+08C0 NAMCHRET
+08C1 NAMECHAR ; the next character; back to the word behind the call if a name can go on with it, else one past
+08CD NAMESTOP
+08CF NAME1
+08D0 NAME2
+08D1 ; NAME1's byte address
+08D2 CHARRET
+08D3 NEXTCHAR ; step CHAR and CHARNEXT along; A is kept
+08DC SAVEA ; A, for the routines from here to ISBLANK; the IXS skips it
+08E1 BLANKRET
+08E2 BLANKS ; to the next character that is not a blank. Past the card it stops at the FF in CHAINEND
+08E3 BLANKNXT
+08E7 BLANKGO
+08E9 > IFANY mask, IFNONE mask: test FLAGS. IFANY passes over the word behind the mask if any of the flags is set,
+08E9 > IFNONE if none is. A is kept.
+08E9 IFANY
+08F2 IFSAVEA
+08F3 K7FFF
+08F4 IFNONE
+08FC > ISLETTER, ISDIGIT, ISHEX, ISBLANK: what is CHAR? Back to the word behind the call for yes, one past it for no.
+08FC ISLETTER
+0904 ISNO
+0905 NAMELEN ; the characters in the name so far; the IXS skips it
+0906 ISYES
+0908 ISDIGIT
+0911 ISHEX
+0920 ISBLANK
+
+# ---- 0926 operations
+0926 > OPFIELD: find the operation in OPTABLE. An entry's third word is the instruction with the class, 1 to A, in its
+0926 > low four bits; or those are zero and the bits above them are the class, B to 16. CLASSES has a routine for each.
+0926 OPFIELD
+092B OPNEXT
+0930 OPSTEP
+0931 ; OPTABLE; the IXS skips it
+0932 ; A zero word ends the table
+0935 OPSECOND ; the name's other half
+0939 ; the class, wherever it is, into the index
+0943 ; under a condition that failed? A name not in the table has not been asked this: EXTCALL assembles it (seen)
+0946 ; local, for this one reference: the index is added to an address in SYM I's own page
+0949 OPWORD ; the instruction
+094A SKIPCARD ; only TRUE and FALS, one deeper, and ENDC, one back, count. END does not end anything here (seen)
+0952 SKIPDEEP
+0955 > EXTCALL: an operation that is not in the table is a name to be called (seen): an SMB for its page, a JSX, and
+0955 > the operands behind that as addresses, X'8000' on the last. The name can be one the program defines, by label
+0955 > or EQU (seen).
+0955 EXTCALL ; back to the front of the name, to read it as an expression
+0959 ; SMB
+0960 ; not defined: the JSX goes on the same chain as the SMB
+0964 EXTJSX
+096B ; any operands?
+0970 EXTKNOWN ; defined, with the loader code its value asks for
+0976 OPSTART ; where the operation began on the card
+0977 KJSX
+0978 > CLASSES: the routine for each class, 1 to 16, X'177' being where class 0 would be.
+0978 CLASSES ; 1: a word reference -- DOWORD
+0979 ; 2: a byte reference -- DOBYTREF
+097A ; 3: a number of four bits -- DOFOUR
+097B ; 4: a shift -- DOSHIFT
+097C ; 5: HLT -- DOHLT
+097D ; 6: no operand -- DOPLAIN
+097E ; 7: eight bits -- DOEIGHT
+097F ; 8: DIN and DOT -- DODIO
+0980 ; 9: MPY and DIV -- DOMPY
+0981 ; A: SMB -- DOSMB
+0982 ; B: EQU -- DOEQU
+0983 ; C: DATA and D -- DODATA
+0984 ; D: RES -- DORES
+0985 ; E: ORIG -- DOORIG
+0986 ; F: NTRY -- DONTRY
+0987 ; 10: LOAD -- DOLOAD
+0988 ; 11: LIBR -- DOLIBR
+0989 ; 12: END -- DOEND
+098A ; 13: BYTE -- DOBYTE
+098B ; 14: ENDC -- NEXTCARD
+098C ; 15: TRUE -- DOTRUE
+098D ; 16: FALS -- DOFALS
+098E LOOKRET
+
+# ---- 098F symbols
+098F > LOOKUP: the symbol in NAME1 and NAME2, made if it is not there. A comes back with the address of its flags word;
+098F > the return is behind the call for an old one, one past for a new. An entry is four words: the name in two, the
+098F > flags, and the value, or for a name not yet defined the location of the last word to want it, FFFF at first.
+098F LOOKUP
+0991 LOOKNEXT
+09A3 LOOKNEW
+09A4 ; EQU's operand has to be defined already
+09B2 ; Is there room? OBJPTR is a byte address, twice what SYMFREE is to be held against, so new names are refused, as V,
+09B2 ; once the object is about 690 words, or 345 relocatable, though twice that would go in (seen)
+09B9 TERMRET
+
+# ---- 09BA expressions
+09BA > TERM: one term of an expression into VALUE, its kind or-ed into FLAGS. A name; a decimal number; X'...'; one or
+09BA > two characters in quotes; $ for the location; or nothing, in front of a comma, for zero.
+09BA TERM
+09CE noreturn
+09CE ERRP ; P: an expression that cannot be made out, or not of the kind wanted here
+09D0 TERMX
+09D6 HEXNEXT
+09D8 QUOTE ; the quote at the end
+09DE HEXADD
+09E6 ; a fifth hexadecimal digit
+09ED K000F
+09EE TERMNAME
+09F0 ; nothing: LOOKUP comes back here for an old name, and past it for a new
+09F7 ; a label's value
+09FA ; doubled for a byte address. EQU's is taken as it is
+09FD TERMVAL
+09FF TEMP ; OPFIELD's class, and RESOLVE's loader code
+0A00 TERMNUM
+0A03 NUMADD ; ten times what there is and the digit; past 32767 is M (seen)
+0A16 TERMCHAR ; one character is on the right with a zero in front
+0A24 TERMLOC
+0A29 LOCVAL
+0A31 TERMABS
+0A32 TERMKIND
+0A34 TERMEND
+0A36 > EXPR, EXPRBYTE: an expression into VALUE and FLAGS: terms with + and - between, a slash in front for a byte
+0A36 > address. EXPRBYTE is for the byte instructions, which need no slash.
+0A36 EXPRBYTE
+0A39 EXPRRET
+0A3A EXPR
+0A3C EXPRSET
+0A44 EXPRSIGN
+0A49 EXPRNEXT ; a + or a - goes on; anything else is the end of it
+0A54 EXPROP ; put the left side by, read the right, and go to add or subtract
+0A5F ; EXPADD
+0A60 ; EXPSUB
+0A61 EXPRNEG ; a minus in front: the term must be absolute, unless it comes out zero or positive
+0A6B code
+0A6C > EXPADD, EXPSUB: relocatable and absolute may be added, and absolute taken from relocatable, or relocatable from
+0A6C > relocatable, which gives an absolute. An undefined name can only stand alone. The new kind is or-ed over the
+0A6C > old, not put in its place, so that B-A+C, all labels, comes out absolute (seen), and 100-B relocatable (seen).
+0A6C EXPADD
+0A73 EXPBAD
+0A74 EXPREL
+0A75 EXPSUM
+0A7D EXPABS
+0A7F EXPSUB
+0A89 ; relocatable and absolute, either way round: taken for relocatable unless it is negative
+0A8E SUMFLAGS ; both sides' flags added: 2 relocatable twice, 3 one of each, 4 absolute twice; anything else is an error
+0A98 K001F
+
+# ---- 0A99 the operations
+0A99 > DODATA: DATA and D. An expression to a word, commas between.
+0A99 DODATA
+0A9B DATANEXT
+0AA3 LASTARG ; X'8000' while the last operand of a call is put out
+0AA4 DATARET
+0AA5 > DATAWORD: put out a word of 15 bits, for DATA and a call's operands. A name not yet defined goes on its chain as
+0AA5 > 3000, or 3800 for a call's last: a store-byte word, which nothing else on a chain can be.
+0AA5 DATAWORD
+0AAE DATAKIND
+0AB1 DATACODE
+0AB4 DATAPUT
+0AB9 DATAFWD
+0ABF K3000
+0AC0 DOBYTE ; BYTE a,b: one word. The comma is not looked at, and more than two are dropped (seen)
+0AC6 noreturn
+0AC6 ERRM ; M: a number too big
+0AC8 noreturn
+0AC8 ERRB ; B: a byte address where a word's is wanted
+0ACA noreturn
+0ACA ERRV ; V: no room, or an address in another 2K page
+0ACC FWDRET
+0ACD > FORWARD: if VALUE is a name not yet defined, make this word the head of its chain. VALUE becomes the old head
+0ACD > in eleven bits, all ones at the chain's end; the listing gets a *. A byte reference cannot wait: P.
+0ACD FORWARD
+0AD4 FWDLINK
+0ADB ; the old head: X'80', to be relocated, or X'C0' if there was none
+0AE0 FWDDONE
+0AE2 ; * and a blank
+0AE3 ATKEYS ; does the source come from the keyboard? One past the call for yes
+0AE9 PUTRET
+0AEA > PUTWORD: the word in VALUE at LOC, with its loader code LCODE: store it and, if the source is typed and SENSE 0
+0AEA > down, print it. Under PREP neither.
+0AEA PUTWORD
+0AF0 PUTSTORE
+0AF9 PUTSTAR
+0AFB PUTDONE
+0AFD > FIRST: at location 0 of a relocatable program, leave a pair in the object for the SIZE code, whose number is
+0AFD > known only at END. RES 0 as the first card leaves two, and only the second is filled in: a bad tape (seen).
+0AFD FIRST
+0B0C DEFRET
+0B0D > DEFLABEL: the card's label, if it has one, is LOC. A new name is entered; one waited for is resolved; any
+0B0D > other, even one that is only in an NTRY, is a duplicate (seen), so NTRY goes behind the label it names.
+0B0D DEFLABEL
+0B11 DEFDONE
+0B13 DEFNAME
+0B1A SETRET
+0B1B SETSYM ; VALUE into the symbol whose flags word A has: a label, of the assembly's kind
+0B28 > RESOLVE: a name that has been waited for. Give it its value, and put that in each word on its chain by the
+0B28 > word's kind: no operation code, an SMB for the value's page; 3000, all fifteen bits; 3800, those and X'8000';
+0B28 > any other, the low eleven bits. EQU comes here too, with a value that then counts as a label's, so that a
+0B28 > constant used in front of its EQU in a relocatable program is relocated by the loader (seen).
+0B28 RESOLVE
+0B36 FILLNEXT
+0B38 ; the end of the chain
+0B41 ; in a relocatable object a pair to a word
+0B42 FILLWORD
+0B46 ; the next on the chain, before this is written over
+0B4B ; a page selection, absolute: in a relocatable program that is the page counted from its own start
+0B50 FILLPUT ; and the loader code in front, if there is one
+0B58 FILLKIND
+0B61 FILLLAST
+0B66 FILLDATA
+0B6A LINK
+0B6B OBJBASE ; where location 0, or ORIG's page, is in the object
+0B6C ; SML 0
+0B6D LOWVALUE ; the value's low eleven bits
+0B6E ERRD ; D: a name defined twice
+0B70 > DOLIBR: LIBR, the names a library module goes by, code 1 and the name in eight characters. Only in front of
+0B70 > everything, and not for SA (seen in the forms session).
+0B70 DOLIBR
+0B74 LIBRNEXT
+0B85 DONTRY ; NTRY: mark each name
+0B87 DOLOAD ; LOAD: the flag a name not defined has anyway, so this only enters it, and the tape names it as wanted
+0B88 MARKSET
+0B89 MARKNEXT
+0B8B ; nothing: LOOKUP comes back here for an old name, and past it for a new
+0B96 WANTED ; the flags NTRY or LOAD sets, or that NEXTWITH looks for
+0B97 NTRYRET
+0B98 PUTNTRY ; the names in NTRYs that are labels, code 5
+0BA0 EXTNRET
+0BA1 PUTEXTN ; the names not defined, code 2
+0BA8 NAMESRET
+0BA9 PUTNAMES ; for each: the code in LCODE, the name in eight characters, and its value or its chain's head
+0BB0 PUTNAME
+0BC3 NAMESEND
+0BC5 ; nothing refers to it
+0BC6 WITHRET
+0BC7 NEXTWITH ; the next symbol with all the flags in WANTED; behind the call if there are no more, else one past
+0BC8 WITHNEXT
+0BD2 WITHNONE
+0BD4 SYMRET
+0BD5 NEXTSYM ; the next symbol, its address in A and SYMNOW; behind the call if there are no more, else one past
+0BDE SYMNONE
+0BE0 SYMNOW
+0BE1 > DOTRUE, DOFALS: two expressions with =, < or > between. TRUE goes on assembling if that holds and FALS if it does
+0BE1 > not (seen, all three); else the cards up to the ENDC are passed over. The skip for the test is put in the code.
+0BE1 DOTRUE
+0BE3 DOFALS
+0BE4 CONDSET
+0BF3 ; C: none of the three
+0BF5 CONDTEST
+0C00 FALSTEST ; SEQ, SLS or SGR
+0C02 CONDSKIP
+0C06 TRUETEST ; SEQ, SLS or SGR
+0C09 ; SEQ
+0C0A ; SLS
+0C0B ; SGR
+0C0C ISTRUE ; 1 for TRUE, 0 for FALS
+0C0D SAVE ; CONDTEST's left side, and FIRST's return
+0C0E > DORES: RES n, n absolute and not negative. The words are zeros in the object, and are not listed as they go in.
+0C0E DORES
+0C1C RESNEXT
+0C20 RESWORD
+0C24 > DOORIG: ORIG, in an absolute program with nothing in it yet. Anywhere else the card is a call of an external
+0C24 > named ORIG (seen).
+0C24 DOORIG
+0C2B ORIGSET
+0C37 > DOEQU: EQU, which must have a label, and an operand all of whose names are defined; its kind goes with it.
+0C37 DOEQU
+0C3A ERRE ; E: EQU without a label, or of something not defined
+0C3C EQUSET
+0C42 EQUNAME
+0C4C EQUOLD ; the name is known already: RESOLVE, to come back to CARDDONE
+0C4F ; CARDDONE
+0C50 GETLABEL ; the card's label into NAME1 and NAME2
+0C55 ADVRET
+0C56 ADVANCE ; move LOC on by STEP. A program is held to the 2K page it starts in (seen)
+0C62 STEP ; the words to go on by: 1, but for RES
+0C63 > ERROR: its letter is in A. With a typed source it is printed and the card forgotten; type it again. Else FATAL.
+0C63 ERROR
+0C6A ERRSTOP
+0C6C ERRCHAR
+0C6D LOC ; the location counter
+0C6E OPRET
+0C6F PUTOP ; put out OPWORD, absolute, and move LOC on
+0C79 CARDDONE ; no label on the next printed line, and no last operand
+0C7F ABSRET
+0C80 NEEDABS ; P unless the expression is absolute
+0C86 INEQU ; nonzero while EQU's operand is read
+0C87 > DOWORD: a word reference. A * in front of the operand or behind the operation is the index. A label's page is held
+0C87 > against LOC's; an absolute address is taken as it is.
+0C87 DOWORD
+0C90 REFER ; DOBYTREF comes in here with LOC doubled
+0C9D REFERPUT
+0CA5 ; not negative for either kind, so this turns nothing away
+0CA8 ; ENDADDR still has the operation's first two letters: JS is JSX, the only one with operands to follow
+0CB0 ARGNEXT
+0CB1 > ARGS: the operands of a call, an address to a word, the last with X'8000' (seen).
+0CB1 ARGS
+0CB8 ARGLAST
+0CBC K07FF
+0CBD HERE ; LOC, or its byte address
+0CBE REFERABS
+0CC1 STARRET
+0CC2 STAR ; a * here: the index bit in OPWORD
+0CCC STARDONE
+0CCE DOBYTREF ; a byte reference: LDB, STB, CMB. One to a label makes the program's SIZE a byte page
+0CD8 BYTELOC
+0CDB REFKIND
+0CDC DOFOUR ; four bits: SML, SMU, INR, ENB, DSB, a shift's count and DOT's function
+0CDE PUTFOUR
+0CE6 > DOSHIFT: a letter alone in front of the count is part of the operation: D for the double shifts, and for those
+0CE6 > with a left and right half L or R (seen, all three).
+0CE6 DOSHIFT
+0CFC SHIFTSET
+0D00 SHIFTD
+0D03 SHIFTL
+0D07 DOHLT ; HLT, with a number or without
+0D0B HLTPUT
+0D0C DOPLAIN ; the instructions with no operand
+0D0F DOEIGHT ; IXS, DXS, LLB, CLB, and the second half of BYTE
+0D15 K00FF
+0D16 EIGHTBIT ; an absolute number from -255 to 255
+0D21 DODIO ; DIN and DOT: device, function
+0D32 > DOMPY: MPY and DIV, two words (seen): 0B0F or 0C0F, and the operand's address in 15 bits. It takes no index.
+0D32 code
+0D32 DOMPY
+0D3F DOSMB
+0D41 SMBRET
+0D42 > PUTSMB: a page selection for the address in the operand, for SMB and EXTCALL. The page in a relocatable program is
+0D42 > counted from the program's own start, and marked absolute (seen): wrong once it is loaded past the first 1K.
+0D42 PUTSMB
+0D48 SMBKIND
+0D4B SMBREL
+0D50 SMBPUT
+0D52 SMBDONE
+0D54 SMBPAGE
+0D5E > SMBCODE: a relocatable name. The loader's code 3 is for this, a page the loader works out, but the test sends it
+0D5E > there only in an absolute program, which has no relocatable names; so SMBASK is never come to.
+0D5E SMBCODE
+0D62 SMBASK
+
+# ---- 0D65 END and the object tape
+0D65 > DOEND: END, with or without a start address. A name for it that is not defined is not seen to be missing: the tape
+0D65 > gets FFFF (seen). Then each undefined name is printed, with where its chain starts (seen), the program is
+0D65 > listed, and it is punched.
+0D65 DOEND ; A is zero, SKIPPING having just been looked at
+0D6E ENDNAMES
+0D75 ENDNEXT
+0D83 ENDLIST
+0D85 > PUNCHOUT, relocatable (seen): 120 blank frames, the program in records of 92 bytes with its SIZE filled in, then
+0D85 > in records of their own the NTRYs, the EXTNs and END, a BELL, and 120 blank frames. Pause 3, and to DIRECT.
+0D85 PUNCHOUT
+0D95 ; nothing, twice
+0D97 PUNREST
+0D9B PUNBELL
+0D9E PUNTAIL
+0DA4 > PUNABS, absolute (seen): a record of two bytes with the origin, the whole program in one record, a BELL, and a
+0DA4 > record with the start address; or if END had none, a second BELL.
+0DA4 PUNABS
+0DA8 ; a blank frame, line feed, the count 2, ORIGIN and a return: a record as it is punched
+0DAA ORIGIN ; and at the end the start address
+0DAC SIZEAT ; the pair in the object the SIZE code goes in
+0DAD > ENDADDR: END's address, or zero. Until END it is a cell for whoever wants one: the operation's first two letters,
+0DAD > RES's count, EIGHTBIT's return.
+0DAD ENDADDR
+0DAE LEADRET
+0DAF LEADER ; 120 blank frames
+0DB1 LEADNEXT
+0DBB LEADLEFT
+0DBC PUNSTART
+0DC7 ; CARDBUF
+0DC8 ; 29, for the thirty words
+0DC9 CLEARLFT
+0DCA CHARPTR ; the byte address CHAR is read from
+0DCB CARDRET
+
+# ---- 0DCC cards and frames
+0DCC > READCARD: clear the card to blanks and read up to 60 characters. At the keyboard, first print a return and 15
+0DCC > blanks, to move the carriage over from what was printed last.
+0DCC READCARD
+0DD1 CLEARNXT
+0DD5 CLEARPTR ; the IXS skips it
+0DE1 READIN
+0DEB CARDHEAD ; the card's length for PREPCARD, and the letter for FATAL
+0DEC CARDBUF ; the card, 60 characters
+0DFA CARDCUT ; where FATAL puts a return
+0E0A CHAINEND ; the end of a chain, and behind the card the FF that BLANKS stops at
+0E0B BYTERET
+0E0C PUNBYTE ; punch the low byte of CHAR
+0E15 LFRET
+0E16 PUNLF
+0E1C ; a line feed
+0E1D CRRET
+0E1E PUNCR
+0E24 CODERET
+0E25 PUTCODE ; the loader code in A, if relocatable, and VALUE into the object
+0E2C PUTVALUE
+0E30 OBJRET
+0E31 PUTOBJ ; the word in A into the object, unless it is PREP. No room between it and the symbols is V (seen)
+0E45 OBJDONE
+0E47 OBJPTR ; the byte address the next word goes to
+0E48 OBJBEGIN ; X'16', as a byte address
+0E49 OBJCOUNT ; the bytes in the object not yet punched
+0E4A K005C ; 92, a full record
+0E4B RECRET
+0E4C > PUTRECS: punch what is in the object, and empty it. A record is a line feed, a count of two bytes, a zero, the
+0E4C > bytes, their checksum and a return (seen); the count is of the bytes, the zero and the checksum. A relocatable one
+0E4C > has up to 92 bytes, and the last what is left; three blank frames go between.
+0E4C PUTRECS
+0E55 RECNEXT
+0E64 RECBYTE
+0E6F RECEND
+0E76 RECDONE
+0E78 RECMORE
+0E85 RECCOUNT
+0E86 RECABS ; all of it in one record, the zero behind the bytes
+0E93 RECABSN
+0E99 SUMRET
+0E9A CHECKSUM ; of the A bytes in front of CHARPTR: their sum with its high byte added in; PUNBYTE takes the low byte
+0EA1 SUMNEXT
+0EA6 data SUM ; the running sum, which the IXS in front skips: an empty object runs the loop until the index turns and then runs the sum (seen in the range and expression sessions)
+0EB2 SUMLEFT
+
+# ---- 0EB4 printing in hexadecimal
+0EB3 HEXLRET
+0EB4 HEXLOC ; LOC into the print line
+0EC0 LINE ; the print line: a return, a * or blanks, LOC, blanks, VALUE and a line feed
+0EC1 LINESTAR
+0EC2 LINELOC ; or in DOEND a name
+0EC3 LINELOC2
+0EC4 BLANKS1
+0EC5 LINEVAL
+0EC7 LINELF
+0EC8 ; LINELOC
+0EC9 HEXVRET
+0ECA HEXVALUE ; VALUE into the print line
+0ED6 HEX2RET
+0ED7 HEX2 ; A's low byte as two characters
+0EDF HEXLOW
+0EE2 HEX1 ; A's low four bits as one character
+0EE8 MOVERET
+0EE9 MOVEIT ; MOVE's work; the count is not negative
+0EF4 MOVENEXT
+0EF7 MOVEWORD
+0F02 MOVEDONE
+0F04 MOVELEFT
+0F05 MOVETO
+0F06 MOVEFROM
+
+# ---- 0F07 the operations' table
+0F07 > OPTABLE: three words to an operation, four characters and the word OPFIELD takes apart. NOP is SRL 0 here; the
+0F07 > 1968 listings have SRA 0.
+0F07 OPTABLE
+0F09 ; JMP: class 1
+0F0C ; JSX: class 1
+0F0F ; STX: class 1
+0F12 ; STW: class 1
+0F15 ; LDW: class 1
+0F18 ; LDX: class 1
+0F1B ; ADD: class 1
+0F1E ; SUB: class 1
+0F21 ; ORI: class 1
+0F24 ; ORE: class 1
+0F27 ; AND: class 1
+0F2A ; CMW: class 1
+0F2D ; STB: class 2
+0F30 ; CMB: class 2
+0F33 ; LDB: class 2
+0F36 ; SML: class 3
+0F39 ; SMU: class 3
+0F3C ; INR: class 3
+0F3F ; ENB: class 3
+0F42 ; DSB: class 3
+0F45 ; SRA: class 4
+0F48 ; SLA: class 4
+0F4B ; SRL: class 4
+0F4E ; SLL: class 4
+0F51 ; SRC: class 4
+0F54 ; SLC: class 4
+0F57 ; HLT: class 5
+0F5A ; SLM: class 6, as are the rest to NOP
+0FB4 ; IXS: class 7
+0FB7 ; DXS: class 7
+0FBA ; LLB: class 7
+0FBD ; CLB: class 7
+0FC0 ; DIN: class 8
+0FC3 ; DOT: class 8
+0FC6 ; MPY: class 9
+0FC9 ; DIV: class 9
+0FCC ; SMB: class A, the instruction being SML
+0FCF ; EQU: class B
+0FD2 ; DATA: class C
+0FD5 ; D: class C
+0FD8 ; RES: class D
+0FDB ; ORIG: class E
+0FDE ; NTRY: class F
+0FE1 ; LOAD: class 10
+0FE4 ; LIBR: class 11
+0FE7 ; END: class 12
+0FEA ; BYTE: class 13
+0FED ; ENDC: class 14
+0FF0 ; TRUE: class 15
+0FF3 ; FALS: class 16
+0FF4 ; the end of the table
+0FF5 ; not SYM I's: the tape's check word, its bytes' sum folded once

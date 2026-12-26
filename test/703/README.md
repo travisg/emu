@@ -380,19 +380,27 @@ teletype's reader or the keyboard, `CJ` or `CP` punches the object on the
 high speed punch or the teletype's; `SA` assembles absolute and `S ` (a
 space) relocatable. With `CK` a card is a line feed, the card and a carriage
 return, `END` the last. It stops for the operator by rolling a code through the
-accumulator's lamps until SENSE 3 goes up and comes down: 1 to ready the
-source, 2 to ready the punch once the listing is done, 3 when it has
-punched; a code above F00 is fatal, and the card goes to the teletype with
-a letter in front. `../run_ray703_sym_test.py` drives it and is the
-reference.
+accumulator's lamps until SENSE 3 goes up and comes down: 1 with the source
+read and the listing next, 2 to ready the punch once the listing is done, 3
+when it has punched. An error in a source off a reader is code FFF: the card
+goes to the teletype with a letter in front and the assembly is lost. At the
+keyboard the letter is printed and the card can be typed again.
+`../run_ray703_sym_test.py` drives it and `disasm/sym1.asm` is its code, with
+comments.
+
+The letters: `L` no name where one should be, or `LIBR` not first; `P` an
+expression that cannot be made out, or not of the kind wanted; `M` a number
+too big; `B` a byte address where a word's is wanted; `V` no room, or a
+program past its 2K page; `D` a name defined twice; `E` an `EQU` with no label
+or of something not yet defined; `C` a condition without `=`, `<` or `>`.
 
 SENSE 0 is the listing. SYM I assembles into core and lists afterwards,
 walking what it made, one line per word, and tests SENSE 0 before each:
 up, the listing stops there and the punch is wanted; down, it goes on. So
 the operator can skip a listing or cut one short, at ten characters a
 second worth having. With the source at the keyboard, SENSE 0 down also
-has each card answered as it is typed, one card behind: the previous
-card's address and word, `*` in front when it holds a forward reference
+has each card answered as it is typed, with its
+address and word, `*` in front when it holds a forward reference
 not yet resolved (`* 0100 87FF` for `LDW ONE` before `ONE` is defined; the
 final listing has it as `0100 8102`). SENSE 1 and 2 and the external sense
 line are tested nowhere in SYM I; SENSE 3 is the operator's continue.
@@ -431,8 +439,29 @@ its names and END, which the loader takes (cards 1592-1594) and
 one. SYM I punches one BELL behind a module; the end of a tape wants a second,
 which is the operator's to add.
 
-`P` (PREP) checks each card as it is
-typed and punches the source; `X` and `XH` punch a bootstrap and halt.
+Some things a deck can run into, each seen in a run:
+
+- `ORIG` counts only in an absolute program and only in front of every word.
+  Anywhere else it too is a call of an external.
+- An operation that is not in the table is assembled even in cards a
+  condition passes over, and `END` in such cards ends nothing.
+- A constant used in front of its `EQU` is taken for a label, so in a
+  relocatable program the loader relocates it. Put the `EQU` first.
+- `SMB` of the program's own label, in a relocatable program, gives the page
+  counted from the program's start and marks it absolute, which is wrong once
+  it is loaded past the first 1K. An external's or a constant's is right.
+- A name used before it is defined stands alone: `LATER+1` is `P`, and so is any
+  byte reference to `LATER`.
+- `BYTE` takes two operands and drops any more.
+- New names are refused (`V`) once the object is about 690 words, or 345
+  relocatable, though it has room for twice that: a word address is held
+  against a byte address.
+- `RES 0` as the first card of a relocatable program spoils the tape.
+- An undefined name on `END` is not flagged as a bad start; the tape gets FFFF.
+
+`P` (PREP) checks each card as it comes and punches the ones without an error
+as a source tape. `X` and `XH` put a bootstrap for the teletype's or the high
+speed reader in words 0-A and halt.
 
 Off the teletype's reader (`CT`) it assembles PTIOS as it does off the
 high speed reader. Both readers keep their frame time under `--fast-io`,
@@ -448,7 +477,8 @@ lose a card.
 `disasm/` holds PTIOS, SYM I and Conversational FORTRAN's compiler and
 library as decks that assemble back to their tapes,
 written by `../../tools/dis703.py` from the tape, traced runs and a notes
-file; its README says how they are made and kept.
+file; its README says how they are made and kept. SYM I's has a name and a
+line for every routine.
 
 ## Where things stand
 

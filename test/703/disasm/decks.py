@@ -62,7 +62,8 @@ class Deck:
 
 SYM1_RUNS = ['sym1-' + name for name in (
     'ptios-sa', 'ptios-s', 'ptios-ss0', 'teletype', 'keyboard-sa', 'keyboard-s', 'keyboard-errors',
-    'undefined', 'operation', 'expression', 'duplicate', 'range', 'external', 'prep', 'boot', 'boot-h')]
+    'undefined', 'operation', 'expression', 'duplicate', 'range', 'external', 'prep', 'boot', 'boot-h',
+    'forms', 'forms-sa', 'mistakes', 'limits', 'edit', 'reader-error', 'prep-full')]
 
 FORTRAN_SESSIONS = ('harness', 'statements', 'errors')
 FORTRAN_RUNS = ['fortran-' + name for name in FORTRAN_SESSIONS]

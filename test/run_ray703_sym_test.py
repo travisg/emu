@@ -61,10 +61,10 @@ out of the code and seen in runs:
   source from the teletype's reader, its keyboard or the high speed reader;
   `CP` or `CJ` punches the object on the teletype or the high speed punch.
   `SA` assembles absolute and `S ` (a space) relocatable; `P` is PREP, `X`
-  punches a bootstrap and `D` starts over.
+  puts a bootstrap in core and halts and `D` starts over.
 - It stops for the operator by showing a code in the accumulator's lamps,
   rolling it round, until SENSE switch 3 goes up and comes down again
-  (`X'7B7'`, the code its argument): 1 to ready the source, 2 when the
+  (`X'7B7'`, the code its argument): 1 with the source read, 2 when the
   listing is done and the punch is wanted, 3 when the object is punched.
   A code above X'F00' is a fatal error, after which it prints the card and
   starts over.
