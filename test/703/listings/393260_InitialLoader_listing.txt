@@ -1,0 +1,172 @@
+RAYTHEON 700 PROGRAMMING SYSTEMS -- LOADER, INITIAL - PAPER TAPE VERSION
+DRAWING 393260, REVISION A, 03/20/69   ID CODE CBL   LABEL INITLOAD
+(assembled by SYM II; AUTHOR: JEFF)
+
+Transcribed by hand from 393260_InitialLoaderPTP_Mar69.pdf, 400 dpi, PDF pages
+6-9, printed as PAGE 2 through PAGE 5. PAGE 1 is not in the scan and held one
+card. Cards 4-9 and 125-182 are not listed: 124 is the ENDC of the paper tape
+routines, and the ones for cards and magnetic tape were not assembled.
+
+A later SYM II than the 1968 listings', with a plainer sheet: a word address in
+four digits with no byte beside it, the word, the card number and the card. The
+word is not printed again split into its fields. SUBR's card number is on its
+second line here. The symbol table is names and values, no references. NOP is
+0A10, and IS is an EQU that may be given again.
+
+This printer slashes the letter O and leaves the digit 0 plain, and drops the
+tops and feet of its 0, 2, 4 and 7. The words were read off the film and then
+held to the tape (393260A.bin), which has them all. The card sequence field at
+the right margin (BL 00010 to BL 01870) is left out.
+
+================================================================
+PAGE 2      PAPER TAPE INITIAL LOADER  DN 393260
+
+                    2  '  PAPER TAPE INITIAL LOADER   DN 393260 REV A
+                    3            ENDC
+         0001      10  PTAPE     IS    1
+         0002      11  CARDS     IS    2
+         0003      12  MTAPE     IS    3
+                   13  ************************************************************************
+                   14  ************************************************************************
+                   15  *  PLACE DEVICE DEFINITION CARD FOR DESIRED DEVICE LAST
+         0003      16  DEVICE    IS    MTAPE
+         0002      17  DEVICE    IS    CARDS
+         0001      18  DEVICE    IS    PTAPE
+                   19  ************************************************************************
+                   20  ************************************************************************
+         000D      21  PTRU      IS    13
+         0008      22  CDRU      IS    8
+         0007      23  ROMU      IS    7
+                   24            ORIG  0
+                   25  *  GENERALIZED ROUTINES
+                   26  *
+                   27  *
+    0000 0100      28  WWUN      D     X'0100'       FIRST BYTE MUST BE 01 FOR PT BOOT
+    0001 6000      29  GETWORD   STX   WWUN
+    0002 2043      30            JSX   GETBYTE       GET THE LEFT BYTE
+    0003 0A18      31            SLL   8
+    0004 705E      32            STW   WTEMP         SAVE IT
+    0005 2043      33            JSX   GETBYTE       GET THE RIGHT BYTE
+    0006 C05E      34            ORI   WTEMP         MERGE IT
+    0007 9000      35            EXIT  GETWORD       RETURN
+    0008 2800
+         0009      36  BOOT      EQU   $
+    0009 2031      37  BOOT3     JSX   GOWR          GET A ONE WORD RECORD
+    000A 102C      38            JMP   TLOC          WAS FILE MARK,GET TRANSFER
+    000B 0A11      39            SLL   1             CHANGE TO BYTE LOC
+    000C 7060      40            STW   LOC           REMEMBER LOC
+    000D 204C      41  BOOT4     JSX   SELECT        START NEW RECORD
+    000E 2043      42  BOOT1     JSX   GETBYTE       LOOK FOR START OF NEXT RECORD
+    000F 078A      43            CLB   X'8A'         IS THIS IT?
+    0010 0860      44            SEQ
+    0011 100E      45            JMP   BOOT1         NO
+    0012 2001      46            JSX   GETWORD       YES, GET BYTE COUNT
+    0013 0130      47            CAX
+    0014 0501      48            DXS   1             SO IT WILL GO - AT CHECKSUM BYTE
+    0015 0100      49            CLR                 ZERO CHECKSUM INITIALLY
+    0016 705E      50  BOOT2     STW   WTEMP         SAVE ACCUMULATING CHECKSUM
+    0017 605D      51            STX   COUNT         SAVE
+    0018 2043      52            JSX   GETBYTE       GET THE NEXT BYTE
+    0019 9060      53            LDX   LOC           GET LOC POINTER
+    001A 3800      54            STB * 0             STORE DATUM
+    001B 304D      55            STB   CHEKER+1      SET LAST BYTE LOADED FOR CHECKSUM
+    001C 0401      56            IXS   1             BUMP LOC
+    001D 0A10      57            NOP                 MAY NOT SKIP
+    001E 6060      58            STX   LOC           SAVE
+    001F A05E      59            ADD   WTEMP         ACCUMULATE CHECKSUM
+    0020 905D      60            LDX   COUNT
+    0021 0501      61            DXS   1             COUNT DOWN , TEST FOR END
+    0022 1016      62            JMP   BOOT2         NOT END
+
+================================================================
+PAGE 3      PAPER TAPE INITIAL LOADER  DN 393260
+
+    0023 805E      63            LDW   WTEMP         GET SUM BEFORE LAST BYTE WAS ADDED
+    0024 0A08      64            SRL   8
+    0025 A05E      65            ADD   WTEMP         FOLD CHECKSUM
+    0026 0700      66  CHEKER    CLB   0             STUFFED WITH RIGHT CHECKSUM
+    0027 0870      67            SNE
+    0028 1009      68            JMP   BOOT3         CHECKS OK
+    0029 204A      69  ERRSTOP   JSX   DISCO         STOP DEVICE
+    002A 0000      70            HLT                 STOP HERE IF BAD
+    002B 1009      71            JMP   BOOT
+    002C 2031      72  TLOC      JSX   GOWR          GO GET TRANSFER ADDRESS
+    002D 1029      73            JMP   ERRSTOP       PAUSE FOR SECOND FILE MARK
+    002E 0130      74            CAX
+    002F 104A      75            JMP   DISCO         DISCO WILL EXIT TO PROGRAM
+    0030 0000
+    0031 6030      76  GOWR      SUBR                GET ONE WORD RECORD
+    0032 204C      77  GOWR2     JSX   SELECT        GET A NEW RECORD
+    0033 2043      78  GOWR1     JSX   GETBYTE       GET A BYTE
+    0034 9030      79            LDX   GOWR-1
+    0035 0870      80            SNE                 TOGGLE KNOWS IF IT'S FILE MARK
+    0036 1800      81            JMP * 0             YES RETURN NON-SKIP
+    0037 078A      82            CLB   X'8A'         IS IT LINE FEED
+    0038 0860      83            SEQ
+    0039 1033      84            JMP   GOWR1         NO, KEEP LOOKING
+    003A 2001      85            JSX   GETWORD       YES GET THE BYTE COUNT
+    003B F05F      86            CMW   D2
+    003C 0860      87            SEQ
+    003D 1029      88            JMP   ERRSTOP       NO, ERROR
+    003E 2001      89            JSX   GETWORD       GET THE ONE WORD
+    003F 705E      90            STW   WTEMP         SAVE IT
+    0040 805E      91            LDW   WTEMP
+    0041 9030      92            EXIT  GOWR,1        AND RETURN SKIP
+    0042 2801
+                   93            TRUE  DEVICE=PTAPE
+                   94  *
+                   95  *   SPECIALIZED ROUTINES FOR PAPER TAPE DEVICES
+                   96  *
+                   97  *
+    0043 02D0      98  GETBYTE   DIN   PTRU,0        GET STATUS
+    0044 0AC1      99            SRC L 1             MOVE BIT SEVEN
+    0045 0820     100            SAM
+    0046 1043     101            JMP   GETBYTE
+    0047 02D5     102  DDIN      DIN   PTRU,5        READ DATUM
+    0048 0787     103            CLB   X'87'         COULD IT BE A FILEMARK
+    0049 1800     104            JMP * 0
+    004A 03D0     105  DISCO     DOT   PTRU,0        DISCONNECT DEVICE
+    004B 1800     106            JMP * 0
+    004C 02D0     107  SELECT    DIN   PTRU,0        SEE IF THE PHOTOREADER IS SELECTED
+    004D 0130     108  SELECT1   CAX
+    004E 0100     109  X100      CLR
+    004F 0500     110            SXM                 WAS IT?
+    0050 0610     111            LLB   X'10'         NO, CHANGE TO TTY
+    0051 A04C     112            ADD   SELECT        BUILD STATUS DIN
+    0052 7043     113            STW   GETBYTE
+    0053 A05C     114            ADD   XD            BUILD DATA DIN
+    0054 7047     115            STW   DDIN          SET DATA DIN
+    0055 7032     116            STW   GOWR2         USE IT FOR SELECT ALSO
+
+================================================================
+PAGE 4      PAPER TAPE INITIAL LOADER  DN 393260
+
+    0056 700D     117            STW   BOOT4
+    0057 0A04     118            SRL   4
+    0058 0A14     119            SLL   4
+    0059 A04E     120            ADD   X100          CHANGE TO DOT DISCONNECT
+    005A 704A     121            STW   DISCO
+    005B 1009     122            JMP   BOOT
+    005C 000D     123  XD        D     X'D'
+                  124            ENDC
+    005D 0000     183  COUNT     D     0
+    005E 0000     184  WTEMP     D     0
+    005F 0002     185  D2        D     2
+    0060 0000     186  LOC       D     0
+    0061          187            RES   X'7F'-$
+    007F 1009     188            JMP   9
+         0009     189            END   BOOT
+
+NO ERRORS
+
+================================================================
+PAGE 5      PAPER TAPE INITIAL LOADER  DN 393260
+
+    BOOT      0009   BOOT1     000E   BOOT2     0016   BOOT3     0009
+    BOOT4     000D   CARDS     0002   CDRU      0008   CHEKER    0026
+    COUNT     005D   D2        005F   DDIN      0047   DEVICE    0001
+    DISCO     004A   ERRSTOP   0029   GETBYTE   0043   GETWORD   0001
+    GOWR      0031   GOWR1     0033   GOWR2     0032   LOC       0060
+    MTAPE     0003   PTAPE     0001   PTRU      000D   ROMU      0007
+    SELECT    004C   SELECT1   004D   TLOC      002C   WTEMP     005E
+    WWUN      0000   X100      004E   XD        005C

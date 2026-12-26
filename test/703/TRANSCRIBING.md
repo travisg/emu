@@ -344,3 +344,24 @@ printed object to check a transcription against, which is not true of X-RAY.
 - Both `*` and `'` appear as comment-card markers, sometimes on adjacent cards.
 - The tail is a `SYMBOL TABLE` cross reference by PAGE 26, in the same shape as
   X-RAY's: value, name, then every referencing address.
+
+### Loader, Initial - Paper Tape Version (DN 393260, 03/20/69)
+
+`393260_InitialLoaderPTP_Mar69.pdf`, 9 pages at 400 dpi: prose on 1-3, the
+divider on 5, and **pages 6-9 are the listing, PAGE 2 through PAGE 5**, printed
+sideways (`pdfimages -png`, then `convert -rotate 90`).
+
+- **A plainer sheet**, from a later SYM II: a four-digit address, the word, the
+  card number, the card. The word is not repeated split into fields, so the
+  built-in check above is not there; `xraylist.py --verify` and the museum's
+  tape, `393260A.bin`, are what hold the words. Transcribe an EQU's value under
+  the word column, where it prints, with the address column blank:
+  `xraylist.py` tells the two apart by the column.
+- `SUBR`'s card number is on its second line, the `STX`.
+- `IS` is an `EQU` that may be given again: the three `DEVICE IS` cards are for
+  the operator to put in order. `NOP` is `0A10`.
+- The letter `O` is slashed and the digit is not, as on the relocating loader's
+  printer. The drum loses the tops of `0`, `2` and `7` and the `E`'s foot.
+- Untaken conditionals are left out with their `TRUE` and `ENDC`, so whole
+  sections of card numbers are gone (125-182).
+- The tail is a symbol table of names and values, four to a line.

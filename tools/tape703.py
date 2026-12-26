@@ -19,14 +19,16 @@ are a core image behind a twelve-frame header:
     00 ss                 a check word, counted with the image
     8D
 
-and often a last record of two frames after it, which looks like where to
-start: its low fourteen bits are 26A on X-RAY's tape, 545 on the relocating
-loader's. SYM I punches X'8000' with its END card's address there (8080 on
-PTIOS's tape, 8800 on its own), and the check word: the image's byte sum
-folded once, (sum >> 8) + sum, in the low half. Fifteen of the museum's
-absolute tapes carry it; X-RAY's site copy, BRAINWASH and the SYM I/PREP
-rev F tape do not. The rest of that reading is this tool's; no Raytheon
-document at hand describes the format.
+and often a file mark, 87, and a last record of one word, where to start. The
+check word is the image's byte sum folded once, (sum >> 8) + sum, in the low
+half. What reads all this is Raytheon's Initial Loader, DN 393260, whose
+listing (test/703/listings) is the format's definition: any number of pairs of
+an origin record and a counted one, the file mark, and the start, which it
+jumps to by its low fifteen bits. SYM I punches X'8000' with its END card's
+address there (8080 on PTIOS's tape, 8800 on its own). Fifteen of the museum's
+absolute tapes carry the check word; X-RAY's site copy, BRAINWASH and the SYM
+I/PREP rev F tape do not, and its document says tapes punched by Trace/Debug
+lack it. This tool reads the first pair of records and the start.
 
 The header is twelve frames because that is what the PTB bootstrap takes to
 rewrite itself (DN 390364), so the same tape loads with nothing in core:

@@ -89,16 +89,20 @@ jobs:
     - name: Web page check
       run: make -C web check
 
-    # Re-assembles the 1968 listing transcripts and diffs them against the
+    # Re-assembles the period listing transcripts and diffs them against the
     # object code printed beside the source and the cross reference behind it.
     # Pure python.
     - name: Verify the transcribed listings
       run: make -C test ray703-verify
 
-    # The same two listings run: X-RAY loads the relocating loader off tape,
+    # Two of those listings run: X-RAY loads the relocating loader off tape,
     # which loads, links and starts a program. Needs only python3.
     - name: 703 X-RAY and loader test
       run: make -C test ray703-xray-test
+
+    # The third: the initial loader boots a tape off each reader.
+    - name: 703 initial loader test
+      run: make -C test ray703-initload-test
 
     # The disassemblers: the 703's against the 1968 listings' mnemonics and
     # a round trip of every word through asm703.py, over the debug port.

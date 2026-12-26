@@ -129,7 +129,7 @@ MKDISC703    := ../tools/mkdisc703.py
 RAY703_ROMS  := ../roms/703
 RAY703_DISKS := ../disks
 
-.PHONY: ray703 ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-test ray703-basic-test ray703-disc-test ray703-boot-test ray703-dis-test ray703-asm-test ray703-diag-test ray703-math-test ray703-fortran-test ray703-sym-test ray703-disasm ray703-disasm-test ray703-listings ray703-verify ray703-xray-test ray703-punch-test ray703-boot-disc ray703-blank-disc
+.PHONY: ray703 ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-test ray703-basic-test ray703-disc-test ray703-boot-test ray703-dis-test ray703-asm-test ray703-diag-test ray703-math-test ray703-fortran-test ray703-sym-test ray703-disasm ray703-disasm-test ray703-listings ray703-verify ray703-xray-test ray703-punch-test ray703-initload-test ray703-boot-disc ray703-blank-disc
 
 ray703: ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-listings
 
@@ -178,8 +178,8 @@ $(RAY703_ROMS)/tape.tape: 703/tape.asm $(ASM703)
 	$(ASM) $< -o 703/tape.bin -t $@ -l 703/tape.lst
 
 # --- the transcribed period software -------------------------------------
-# X-RAY EXEC and the relocating loader, from the hand transcriptions of their
-# 1968 assembly listings in 703/listings. Every card that generated a word
+# X-RAY EXEC, the relocating loader and the initial loader, from the hand
+# transcriptions of their assembly listings in 703/listings. Every card that generated a word
 # printed its own absolute address beside it, so a listing already *is* a core
 # image and no assembler is on the path: xraylist.py --core writes one out.
 # The loader does not stand alone (it calls a resident X-RAY), so its image
@@ -208,6 +208,7 @@ $(RAY703_ROMS)/loader.tape: $(LISTINGS)/390682C_RelocatingLoader_listing.txt ../
 ray703-verify:
 	$(XRAYLIST) $(LISTINGS)/390682C_RelocatingLoader_listing.txt --verify
 	$(XRAYLIST) $(LISTINGS)/390779_XRAY_listing.txt --verify
+	$(XRAYLIST) $(LISTINGS)/393260_InitialLoader_listing.txt --verify
 
 # --- disc images ----------------------------------------------------------
 # disks/ is gitignored like roms/, so the images a machine mounts are made
@@ -239,6 +240,11 @@ ray703-test: ray703-demo
 # loading, linking and running a program off the teletype's tape reader.
 ray703-xray-test: ray703-listings
 	./run_ray703_xray_test.py
+
+# Needs only python3: the initial loader, from its listing, loading a tape
+# behind it off each of the two readers.
+ray703-initload-test:
+	./run_ray703_initload_test.py
 
 # Raytheon's punch and reader test under that X-RAY, off the tape
 # tools/fetch-roms.py puts in roms/703/diag.

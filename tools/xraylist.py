@@ -52,7 +52,7 @@ OPCODES = set("""
     SAZ SAP SAM SAO SLS SXE SEQ SNE SGR SLE SNO SSE SS0 SS1 SS2 SS3
     SRA SLA SRAD SLAD SRL SLL SRLD SLLD SRC SLC SRCD SLCD
     SRLL SLLL SRLR SLLR SRCL SLCL SRCR SLCR
-    EQU DATA D WORD BYTE RES ORG ORIG TEXT TRUE FALS ENDC END SMB SUBR EXIT SXP SXM EXCH NOP
+    EQU IS DATA D WORD BYTE RES ORG ORIG TEXT TRUE FALS ENDC END SMB SUBR EXIT SXP SXM EXCH NOP
 """.split())
 
 # Shift mnemonics that take a trailing D, L or R to name their double-length
@@ -141,6 +141,44 @@ TRAILER_ROW = re.compile(r'^\s*\d+(\s+\d+){2,5}\s*$')
 # The page header the printer repeats above a cross reference.
 BANNER = re.compile(r'^\S.*\b(PASS\s+\w|PAGE\s+\d+)\s*$')
 
+# What the later SYM II makes of NOP, a logical shift left by nothing, where the
+# 1968 one made 0900. asm703.py's is the 1968 one.
+LATER_NOP = 0x0a10
+
+# The initial loader's sheet, from a later SYM II, is plainer: a four-digit
+# address, the word, the card number, and no split fields. A value that is not
+# a word's -- an EQU's, an IS's, the END card's -- prints in the word's column
+# with nothing in the address's. Its symbol table is names and values alone,
+# four to a line.
+FLANKED = re.compile(rf'^\s*{FLANK}\s')
+COMPACT = re.compile(r'^(?P<lead>\s*)(?P<first>[0-9A-F]{4})(?:\s(?P<obj>[0-9A-F]{4}))?'
+                     r'(?=\s|$)(?P<rest>.*)$')
+WORD_COLUMN = 8
+SYMTAB_ROW = re.compile(r'^\s*(?:[A-Z][A-Z0-9_.]*\s+[0-9A-F]{4}(?:\s+|$))+$')
+
+
+def is_compact(paths):
+    """Whether a listing prints its addresses the later way."""
+    for path in paths:
+        with open(path, encoding='utf-8') as f:
+            if any(FLANKED.match(line) for line in f):
+                return False
+    return True
+
+
+def flank(line):
+    """A line of the later sheet as the 1968 one would print it, its word
+    repeated for the fields it does not split."""
+    m = COMPACT.match(line)
+    if not m:
+        return line
+    first, obj, rest = m.group('first', 'obj', 'rest')
+    if len(m.group('lead')) >= WORD_COLUMN:
+        return f'{first}  {first} {rest}'
+    addr = int(first, 16)
+    place = f'{addr >> 11:X} {addr & 0x7ff:03X} 0 '
+    return f'{place}{obj}  {obj} {rest}' if obj else place + rest
+
 
 # A row of it whole: value, name, references. A symbol named on an NTRY card has
 # DEF in front.
@@ -196,6 +234,7 @@ def read_transcript(paths):
     """Parse every page file into a list of Cards, in card order."""
     cards, page, problems, in_xref = [], 0, [], False
     after_trailer_head = False
+    compact = is_compact(paths)
     for path in paths:
         # A master transcript opens with a header block of prose, and that
         # block explains the column layout by showing a sample listing line.
@@ -228,6 +267,10 @@ def read_transcript(paths):
                 if in_xref and (XREF_CONT.match(line) or XREF_ROW.match(line)
                                 or XREF_BARE.match(line)):
                     continue
+                if compact:
+                    if SYMTAB_ROW.match(line):
+                        continue
+                    line = flank(line)
                 if TRAILER_HEAD.match(line):
                     after_trailer_head = 'CARDS' in line
                     continue
@@ -416,6 +459,11 @@ def emit_asm(cards, out):
     # --asm's job is producing something that assembles.
     origin = next((c.addr for c in cards if c.addr is not None), None)
     placed_origin = False
+    last_is = {}
+    for c in cards:
+        label, op, _, _ = split_card(c.text, c.has_label)
+        if op == 'IS':
+            last_is[label] = c
     depth = 0
     for c in cards:
         label, op, operand, comment = split_card(c.text, c.has_label)
@@ -436,6 +484,16 @@ def emit_asm(cards, out):
             # a comment card, or a blank one
             out.write(f'; {comment}\n' if comment else '\n')
             continue
+        if op == 'IS':
+            # An IS may be given again, and the last one before the code is
+            # what the deck is assembled with: the initial loader's three
+            # DEVICE cards are for the operator to reorder.
+            if last_is[label] is not c:
+                out.write(f'; {label} IS {operand}   <- given again below\n')
+                continue
+            op = 'EQU'
+        if op == 'NOP' and c.obj == LATER_NOP:
+            op, operand = 'SLL', '0'
         line = f'{label or "":<12}'
         line += f'{op or "":<8}'
         if operand:
@@ -491,6 +549,9 @@ def check_encoding(card):
                 return f'{op} {operand} is {indexed} in the word printed'
         return None
 
+    if op == 'NOP' and card.obj == LATER_NOP:
+        return None
+
     # Generics: assemble outright when the operand needs no symbol table.
     try:
         word = asm703.encode(card.card, op, operand, {}, card.addr or 0)
@@ -515,11 +576,12 @@ def build_symbols(cards):
         label, op, _, _ = split_card(c.text, c.has_label)
         if not label:
             continue
-        if op == 'EQU' and c.obj is not None:
+        if op in ('EQU', 'IS') and c.obj is not None:
             symbols[label] = c.obj
         elif c.addr is not None:
-            # SUBR names its second word, the STX, not the return slot
-            symbols[label] = c.addr + 1 if op == 'SUBR' else c.addr
+            # SUBR names its second word, the STX, not the return slot. The
+            # 1968 sheet has the card on the slot's line, the later on the STX's
+            symbols[label] = c.addr + 1 if op == 'SUBR' and c.obj == 0 else c.addr
     return symbols
 
 
@@ -725,11 +787,18 @@ def word_of(flanked):
 
 def read_xref(paths):
     """The cross reference: each symbol's value, and how many times each
-    address refers to it."""
+    address refers to it -- None for a table that lists values alone."""
     table, refs = {}, None
+    compact = is_compact(paths)
     for path in paths:
         with open(path, encoding='utf-8') as f:
             for line in f:
+                if compact:
+                    if SYMTAB_ROW.match(line):
+                        names = line.split()
+                        table.update((n, (int(v, 16), None))
+                                     for n, v in zip(names[::2], names[1::2]))
+                    continue
                 if not table and not XREF_ROW.match(line):
                     continue
                 m = XREF_ENTRY.match(line)
@@ -824,6 +893,8 @@ def verify_xref(cards, table, symbols):
                   f'{symbols[name] & 0xffff:04X}')
             bad += 1
             continue
+        if refs is None:
+            continue
         printed, made = refs - found[name], found[name] - refs
         if lost is not None and not made and printed == collections.Counter([lost]):
             unseen.append(name)
@@ -836,7 +907,8 @@ def verify_xref(cards, table, symbols):
     if unseen:
         print(f'{", ".join(unseen)}: one reference each at {lost:03X} that no card here '
               f'makes; card 1, which opens a conditional, is not in the scan')
-    print(f'{len(table)} symbols and {sum(sum(r.values()) for _, r in table.values())} '
+    count = sum(sum(r.values()) for _, r in table.values() if r is not None)
+    print(f'{len(table)} symbols and {count} '
           f'references compared with the cross reference, {bad} symbols disagree')
     return bad
 

@@ -13,13 +13,15 @@ to-do list; the detail is in the documents it points at.
 | `XRAY-STATUS.md` | X-RAY EXEC - BASIC (DN 390779). Transcribed, re-assembles to the printed object exactly, runs, answers commands. |
 | `LOADER-STATUS.md` | Relocating Loader - Basic (DN 390682C). Transcribed, and re-assembles to the printed object exactly. |
 
+The third listing, the Initial Loader, is short enough to be covered here.
+
 ## The tools
 
     ../../tools/scanstrip.sh         cut a 600 dpi page into readable bands
     ../../tools/split-transcript.sh  master transcript -> per-page files + header.txt
     ../../tools/sync-transcript.sh   the per-page files back into the master
     ../../tools/xraylist.py          transcript -> source, object, core image
-    ../../tools/asm703.py            a SYM II assembler, enough to rebuild both decks
+    ../../tools/asm703.py            a SYM II assembler, enough to rebuild the decks
     ../../tools/reload703.py         a reference loader for the relocatable object text asm703.py --object writes
     ../../tools/tape703.py           a Raytheon absolute paper tape -> what is on it, and a core image
 
@@ -27,11 +29,12 @@ The **master transcripts are the source of everything** and live here:
 
     listings/390779_XRAY_listing.txt              X-RAY EXEC - BASIC
     listings/390682C_RelocatingLoader_listing.txt Relocating Loader - Basic
+    listings/393260_InitialLoader_listing.txt     Loader, Initial - Paper Tape Version
 
-They are hand transcriptions of 1968 Raytheon program listings, made from the
-600 dpi scans in `~/dropbox/tech_docs/computers/ray703/70x/`, which is where
+They are hand transcriptions of Raytheon program listings of 1968 and 1969, made
+from the scans in `~/dropbox/tech_docs/computers/ray703/70x/`, which is where
 the PDFs stay -- they are large and they are the only thing here that cannot be
-regenerated. Everything else can: the split/sync pair round-trips both masters
+regenerated. Everything else can: the split/sync pair round-trips the 1968 masters
 byte-exactly, header included, and `xraylist.py` reads a master directly, so
 the per-page working files are scratch and may be deleted freely.
 
@@ -188,6 +191,36 @@ reader, which X-RAY as listed gives it, and on the high speed ones, under an
 X-RAY assembled from the same cards with `NPCH` and `NPTR` set to `YES`.
 `../run_ray703_punch_test.py` has the session.
 
+## The initial loader
+
+    make -C test ray703-initload-test
+
+`INITLOAD` (DN 393260, March 1969) is 128 words that go on the front of an
+absolute tape and load it. The operator keys twelve words in at 7F, sets the
+program counter to 80 and presses RUN:
+
+    7F  1081 03U9 02U0 0AC1 0820 1081 02UD 3800 0501 0402 0130 107F
+
+with `E` for `U` to read the teletype's reader and `D` the high speed one. Those
+read the tape into word 0 up, from the first frame that is not blank, until the
+last word of INITLOAD lands on 7F and turns their loop into a jump to it. It
+then reads what is behind it: a record of an origin and a record of words with
+their check word, as often as they come, and after a file mark a record of where
+to start. It stops at 2A for a check word that is wrong, for a record of more
+than a word where it wants one, and for a second file mark; RUN goes on.
+
+That makes its listing the definition of the absolute tape format
+(`../../tools/tape703.py`). The museum has its tape too, `393260A.bin`, the
+listing's 128 words behind blank leader with no header at all; put on the front
+of any of the museum's tapes that has a start record, it loads the whole of it.
+On the relocating loader's, `390682C.bin`, which has no check word, it halts, as
+its document says of tapes punched by Trace/Debug.
+
+It is one program for both readers. `SELECT` asks the high speed reader for its
+status, and if bit 0 is clear changes its own instructions to the teletype's.
+That is one of the two programs that say what the bit means; X-RAY's driver is
+the other (`docs/ray703.md`).
+
 ## FORTRAN and the math library
 
     tools/fetch-roms.py                  # the tapes, into roms/703/tapes
@@ -267,7 +300,8 @@ line are tested nowhere in SYM I; SENSE 3 is the operator's continue.
 frame for frame (`-a` punches it as SYM I does), and the harness requires
 that too. What it took: SYM I's comment cards (`*`), its byte form of a
 data word (`D /PYTECT+PYTECT-A`, the locations doubled and the constants
-not), its NOP (0A00, `SRL 0`, where the 1968 listings' assembler has 0900)
+not), its NOP (0A00, `SRL 0`, where the 1968 listings' assembler has 0900 and the
+1969 one's 0A10)
 and the tape's check word, the image's byte sum folded once, which
 `tape703.py` now checks on any absolute tape.
 
@@ -295,19 +329,21 @@ file; its README says how they are made and kept.
 
 ## Where things stand
 
-Both listings are transcribed in full and reconcile against their own trailers.
-The extractor takes every card of both: X-RAY's numbering runs 2..1862
+The listings are transcribed in full, and the 1968 two reconcile against their
+own trailers. The extractor takes every card: X-RAY's numbering runs 2..1862
 unbroken, card 1 lost with the missing PAGE 1. X-RAY boots, takes a `D 0300,0310`
 and prints a dump that matches its image byte for byte.
 
-Both re-assemble with zero mismatches, X-RAY to its **890 printed words** and
-the loader to its **596** (`make -C test ray703-verify`). That is the strongest
+They re-assemble with zero mismatches, X-RAY to its **890 printed words**, the
+relocating loader to its **596** and the initial loader to its **98** (`make -C test ray703-verify`). That is the strongest
 statement available about a transcription: the source text and the object column
 are independent readings of the same card, and an assembler that saw neither
-agrees with both. The same run holds each deck's symbols, and the address of
+agrees with both. The initial loader has a third, Raytheon's tape of it, which
+is the same words. The same run holds each deck's symbols, and the address of
 every reference to them, to the cross reference at the end of the listing: 278
-symbols and 778 references in X-RAY, 175 and 579 in the loader, all agreeing.
-Two of the loader's references are on no card here, one each to `LOADER` and
+symbols and 778 references in X-RAY, 175 and 579 in the relocating loader, all agreeing; the initial
+loader's table is 31 names and values, with no references.
+Two of the relocating loader's references are on no card here, one each to `LOADER` and
 `BASIC`: its lost card 1 named both.
 
 The checks reach only the two thirds of X-RAY that was assembled. Its listing
@@ -330,15 +366,14 @@ Roughly in the order that unblocks the most.
 ### 2. More listings
 
 Bitsavers has the Symbolic Program Editor (DN 390941E, with a full assembly
-listing in the same format and the same clean print), the I/O Monitor (DN
-391476, prose — it documents the FIOT and the STAT call), and an Initial Loader
-(DN 393260). SYM II's own listing is not among them and probably does not
+listing in the same format and the same clean print) and the I/O Monitor (DN
+391476, prose — it documents the FIOT and the STAT call). SYM II's own listing is not among them and probably does not
 survive; it does not need to, because each of these is another sample of the
 language and another oracle for `asm703.py`.
 
 ## Readings that rest on the film alone
 
-Everything else in both transcripts is corroborated by object code, by the
+Everything else in the transcripts is corroborated by object code, by the
 cross reference, by re-assembly, or by the documentation. These are not:
 
 - **Loader card 652's third digit** was inferred from its position between 651
