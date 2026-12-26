@@ -356,6 +356,39 @@ tears off what the punch has punched:
     ./target/debug/emu -s ray703 -r roms/703/tapes/PTIOS.bin --debug /tmp/emu.sock
     tools/emudbg.py /tmp/emu.sock -c 'tape 0 roms/703/tapes/393295B.bin'   # from another terminal
 
+At the compiler, `G` compiles from unit 2 and `P` (PREP) takes statements from
+the keyboard, checks each one as it comes and at `END` punches the good ones on
+unit 5. A `C` behind either allows continuation cards, a character in column 6;
+`END` then needs one more card behind it that is no comment. An `L` at the end
+lists the source, until SENSE 0 goes up. Without a listing the first ten errors
+come at `END`, each with its card's number. `B` punches the compiled program on
+unit 5, `I` starts afresh, `E` goes to the loader. A subroutine is compiled with
+its own `G`, before or after the main program.
+
+The errors: `ID` a name is wanted; `NA` it cannot be assigned to, or is no
+array; `ML`, `MR` a `(` or a `)` missing; `MC` a comma missing, or dimensions in a
+`SUBROUTINE` card; `OP` an operator is wanted; `TR` something behind the
+statement's end; `SL` a label is wanted, or is over 32767; `DD` defined twice;
+`CN` a constant too big, or not one; `NI` not an integer; `MX` integer and real
+in one operation; `DS` an array of 16384 words or more; `CM` a second `COMMON`;
+`LL` `LOCAT`'s form or address; `RT` `RETURN` in a main program; `SZ` no room;
+and at `END`, `DN` a `DO` left open and `LA` a label not defined, with its number.
+
+What to know before writing for it, all of it seen in runs:
+
+- `-X**2` is `(-X)**2`, and `**` groups from the left. `^` will do for it.
+- `DO 10 I=1,K*2` goes wrong if a statement inside needs a temporary: the limit
+  is kept in the same one. Compute it into a variable first.
+- An array cannot be an argument by its name (`ML`); pass `A(1)`.
+- `LOCAT A(5),X'1800'` puts an array at an address above `X'C1C'`, and the code
+  below it, so it has to come before anything executable.
+- `DIMENSION` has to come before the name is used, or it writes over the symbol
+  behind it.
+- There is no `FUNCTION`. A real needs its point (`1.E3`), `X=I` converts and
+  `X=I+1.5` is `MX`, and an array has two dimensions at most.
+- Not caught: a `)` too many at the end, an `IF` with two labels, the number and
+  mode of a function's arguments.
+
 The math library is not loaded by the machine: `tools/reload703.py --library`
 places its twenty-seven modules on the host and fills the references between
 them, and `../run_ray703_math_test.py` calls the result routine by routine.
@@ -477,8 +510,8 @@ lose a card.
 `disasm/` holds PTIOS, SYM I and Conversational FORTRAN's compiler and
 library as decks that assemble back to their tapes,
 written by `../../tools/dis703.py` from the tape, traced runs and a notes
-file; its README says how they are made and kept. SYM I's has a name and a
-line for every routine.
+file; its README says how they are made and kept. SYM I's and
+the FORTRAN compiler's have a name and a line for every routine.
 
 ## Where things stand
 

@@ -10,9 +10,10 @@ A0CFD    EQU     X'0CFD'
 
          ORG     X'0080'
 ; Where the library starts: PTIOS's loader enters it at X'80', the tape's last record being 8080.
-; It is loaded over the compiler and runs the program the compiler left from X'D00' up.
-; The program it runs is interpreted: it sits from X'CFD' up, where the compiler's B punches it from, and no word past
-; the library's last ran while the library ran one (all the sessions).
+; It is loaded over the compiler and runs the program the compiler left: symbols, and the variables in them, from
+; X'CFE' up, code from near the top of core down, and at X'CFD' where the main program starts. The program is
+; interpreted, and no word past the library's last ran while the library ran one (all the sessions). What the
+; code is made of is at the top of fortran.asm.
 E0080    SML     2                ; 0080 0082
          JMP     J0AD5            ; 0081 12D5
          DATA    X'10FF'          ; 0082 10FF  JMP X'FF'
@@ -46,9 +47,9 @@ E0080    SML     2                ; 0080 0082
          DATA    X'0B17'          ; 009E 0B17
 J009F    JMP     J0698            ; 009F 1698
          DATA    X'0B11'          ; 00A0 0B11
-         DATA    X'0083'          ; 00A1 0083
-         DATA    X'24D5'          ; 00A2 24D5  JSX X'4D5'
-         DATA    X'0B17'          ; 00A3 0B17
+J00A1    SML     3                ; 00A1 0083
+         JSX     S0CD5            ; 00A2 24D5
+         DATA    X'0B17'          ; 00A3 0B17  argument 1 of 00A2
 J00A4    JMP     J0661            ; 00A4 1661
          DATA    X'0B1D'          ; 00A5 0B1D
 J00A6    JMP     J0782            ; 00A6 1782
@@ -304,7 +305,7 @@ S019D    STX     D0530            ; 019D 6530  called by 0365 0437 0AA5
          STW     D052F            ; 01A0 752F
          SUB     *0               ; 01A1 B800
          JMP     J01A8            ; 01A2 11A8
-S01A3    STX     D0530            ; 01A3 6530  called by 0428 048C 04A1 04A5 04AC 04B9 04BB 05F1 0639 0641 0A9C 0BE6 0C3C 0C58
+S01A3    STX     D0530            ; 01A3 6530  called by 0428 048C 04A1 04A5 04AC 04B9 04BB 05F1 0639 0641 0A9C 0AB5 0BE6 0C3C 0C58
          LDX     *0               ; 01A4 9800
          LDW     D0528            ; 01A5 8528
          STW     D052F            ; 01A6 752F
@@ -324,7 +325,7 @@ J01B3    ORE     D052B            ; 01B3 D52B
          STW     D0537            ; 01B4 7537
          ORE     D052B            ; 01B5 D52B
          SAP                      ; 01B6 0810
-         JMP     J01E1            ; 01B7 11E1  not run
+         JMP     J01E1            ; 01B7 11E1
          STW     D0535            ; 01B8 7535
          STX     D0536            ; 01B9 6536
 J01BA    LDW     D052B            ; 01BA 852B
@@ -366,15 +367,15 @@ J01DC    LDW     D0537            ; 01DC 8537
          JSX     S050B            ; 01DE 250B
 J01DF    LDX     D0530            ; 01DF 9530
          JMP     *1               ; 01E0 1801
-J01E1    DXS     1                ; 01E1 0501  not run
+J01E1    DXS     1                ; 01E1 0501
          ADD     D0520            ; 01E2 A520  not run
-         CMP                      ; 01E3 0110  not run
-         STW     D0535            ; 01E4 7535  not run
-         CXA                      ; 01E5 0140  not run
-         INV                      ; 01E6 0120  not run
-         AND     D051F            ; 01E7 E51F  not run
-         STW     D0536            ; 01E8 7536  not run
-         JMP     J01BA            ; 01E9 11BA  not run
+         CMP                      ; 01E3 0110
+         STW     D0535            ; 01E4 7535
+         CXA                      ; 01E5 0140
+         INV                      ; 01E6 0120
+         AND     D051F            ; 01E7 E51F
+         STW     D0536            ; 01E8 7536
+         JMP     J01BA            ; 01E9 11BA
 J01EA    LDX     D052C            ; 01EA 952C
          SLLD    1                ; 01EB 0A31
          LDW     D052B            ; 01EC 852B
@@ -875,7 +876,7 @@ D03DA    DATA    X'FA02'          ; 03DA FA02  CMW *X'202'; read by 040A 0425
          DATA    X'6442'          ; 03DB 6442  STX X'442'
          DATA    X'13EB'          ; 03DC 13EB  JMP X'3EB'
 D03DD    DATA    X'0110'          ; 03DD 0110  read by 03DE
-         LDW     D03DD            ; 03DE 83DD
+S03DE    LDW     D03DD            ; 03DE 83DD  called by 0ABB
          STW     D0442            ; 03DF 7442
          STX     D0532            ; 03E0 6532
          LDX     *0               ; 03E1 9800
@@ -925,11 +926,11 @@ J040C    JSX     S04EA            ; 040C 24EA
          DATA    X'0535'          ; 040D 0535  argument 1 of 040C
 J040E    SAM                      ; 040E 0820
          JMP     J0415            ; 040F 1415
-         JSX     S04EA            ; 0410 24EA  not run
+         JSX     S04EA            ; 0410 24EA
          DATA    X'03D8'          ; 0411 03D8  argument 1 of 0410
-         LDW     D0538            ; 0412 8538  not run
-         SUB     D0520            ; 0413 B520  not run
-         STW     D0538            ; 0414 7538  not run
+J0412    LDW     D0538            ; 0412 8538
+         SUB     D0520            ; 0413 B520
+         STW     D0538            ; 0414 7538
 J0415    LLB     X'C'             ; 0415 060C
 J0416    LDX     D03C5            ; 0416 93C5
          STX     D052A            ; 0417 652A
@@ -1004,7 +1005,7 @@ D0452    DATA    X'007D'          ; 0452 007D  read by 047F
          DATA    X'007F'          ; 045C 007F
          DATA    X'5555'          ; 045D 5555  LDB X'555'
          DATA    X'2AAB'          ; 045E 2AAB  JSX *X'2AB'
-         STX     D0532            ; 045F 6532
+S045F    STX     D0532            ; 045F 6532  called by 0AB2
          LDX     *0               ; 0460 9800
          STX     D0463            ; 0461 6463
          JSX     S04C1            ; 0462 24C1
@@ -1111,7 +1112,7 @@ S04C1    STX     D052E            ; 04C1 652E  called by 02E3 0363 036A 0378 03E
          STW     D052C            ; 04C7 752C
          LDW     *1               ; 04C8 8801
          JMP     J04F6            ; 04C9 14F6
-S04CA    STX     D052E            ; 04CA 652E  called by 00FC 0433 0488 049F 04A3 05EB 05F3 0611 0623 0643 0895 0BE9 0BF2 0C3F 0C4D 0C5B
+S04CA    STX     D052E            ; 04CA 652E  called by 00FC 0433 0488 049F 04A3 05EB 05F3 0611 0623 0643 0895 0AB8 0BE9 0BF2 0C3F 0C4D 0C5B
          LDX     *0               ; 04CB 9800
          LDW     D052A            ; 04CC 852A
          STW     *0               ; 04CD 7800
@@ -1297,7 +1298,7 @@ J0579    CAX                      ; 0579 0130
          JMP     J0542            ; 0581 1542  not run
          CMP                      ; 0582 0110  not run
          JMP     J0542            ; 0583 1542  not run
-S0584    STX     D052E            ; 0584 652E  called by 0243 0259 029D 02A5 02AA 0302 0406 0B83
+S0584    STX     D052E            ; 0584 652E  called by 0243 0259 029D 02A5 02AA 0302 0406 0B3E 0B83
          STW     D0535            ; 0585 7535
          SAP                      ; 0586 0810
          CMP                      ; 0587 0110  not run
@@ -1309,7 +1310,7 @@ S0584    STX     D052E            ; 0584 652E  called by 0243 0259 029D 02A5 02A
          SLLD    1                ; 058D 0A31
          LDW     D052B            ; 058E 852B
          SAP                      ; 058F 0810
-         JMP     J05BF            ; 0590 15BF  not run
+         JMP     J05BF            ; 0590 15BF
          SUB     D0534            ; 0591 B534
          SAP                      ; 0592 0810
          JMP     J05CA            ; 0593 15CA  not run
@@ -1345,7 +1346,7 @@ J0598    SLCD    1                ; 0598 0A71
          SLCD    1                ; 05B1 0A71
          SRL     1                ; 05B2 0A01
          IXS     0                ; 05B3 0400
-         CMP                      ; 05B4 0110  not run
+         CMP                      ; 05B4 0110
          STW     D052B            ; 05B5 752B
          CXA                      ; 05B6 0140
          ORE     D0535            ; 05B7 D535
@@ -1353,20 +1354,20 @@ J0598    SLCD    1                ; 0598 0A71
          CXA                      ; 05B9 0140
          AND     D051F            ; 05BA E51F
          SNO                      ; 05BB 08A0
-         CMP                      ; 05BC 0110  not run
+         CMP                      ; 05BC 0110
 J05BD    STW     D052C            ; 05BD 752C
 J05BE    JMP     J04DD            ; 05BE 14DD
-J05BF    CXA                      ; 05BF 0140  not run
-         CMP                      ; 05C0 0110  not run
-         CAX                      ; 05C1 0130  not run
-         SAZ                      ; 05C2 0800  not run
-         LDW     D0520            ; 05C3 8520  not run
-         ADD     D052B            ; 05C4 A52B  not run
-         CMP                      ; 05C5 0110  not run
-         SUB     D0534            ; 05C6 B534  not run
-         ORE     D051E            ; 05C7 D51E  not run
-         SAP                      ; 05C8 0810  not run
-         JMP     J0594            ; 05C9 1594  not run
+J05BF    CXA                      ; 05BF 0140
+         CMP                      ; 05C0 0110
+         CAX                      ; 05C1 0130
+         SAZ                      ; 05C2 0800
+         LDW     D0520            ; 05C3 8520
+         ADD     D052B            ; 05C4 A52B
+         CMP                      ; 05C5 0110
+         SUB     D0534            ; 05C6 B534
+         ORE     D051E            ; 05C7 D51E
+         SAP                      ; 05C8 0810
+         JMP     J0594            ; 05C9 1594
 J05CA    LDW     D0535            ; 05CA 8535  not run
          JMP     J05BE            ; 05CB 15BE  not run
 S05CC    STX     D052E            ; 05CC 652E  called by 048A 0890 0BEC
@@ -1469,7 +1470,7 @@ J062C    JSX     S010E            ; 062C 210E
          DATA    X'8656'          ; 062D 8656  argument 1 of 062C; LDW X'656'
 J062E    LDW     D052B            ; 062E 852B
          SAP                      ; 062F 0810
-         JMP     J063C            ; 0630 163C  not run
+         JMP     J063C            ; 0630 163C
          JSX     S04C1            ; 0631 24C1
          DATA    X'8650'          ; 0632 8650  argument 1 of 0631; LDW X'650'
 J0633    JMP     J05ED            ; 0633 15ED
@@ -1481,16 +1482,16 @@ J0634    LDW     D064F            ; 0634 864F
 J0639    JSX     S01A3            ; 0639 21A3
          DATA    X'8656'          ; 063A 8656  argument 1 of 0639; LDW X'656'
 J063B    JMP     J0623            ; 063B 1623
-J063C    LDW     D064F            ; 063C 864F  not run
-         SUB     D0520            ; 063D B520  not run
-         STW     D064F            ; 063E 764F  not run
-         JSX     S04C1            ; 063F 24C1  not run
+J063C    LDW     D064F            ; 063C 864F
+         SUB     D0520            ; 063D B520
+         STW     D064F            ; 063E 764F
+         JSX     S04C1            ; 063F 24C1
          DATA    X'8650'          ; 0640 8650  argument 1 of 063F; LDW X'650'
-         JSX     S01A3            ; 0641 21A3  not run
+J0641    JSX     S01A3            ; 0641 21A3
          DATA    X'8653'          ; 0642 8653  argument 1 of 0641; LDW X'653'
-         JSX     S04CA            ; 0643 24CA  not run
+J0643    JSX     S04CA            ; 0643 24CA
          DATA    X'8650'          ; 0644 8650  argument 1 of 0643; LDW X'650'
-         JMP     J062C            ; 0645 162C  not run
+J0645    JMP     J062C            ; 0645 162C
 D0646    DATA    X'0000'          ; 0646 0000  written by 05E4; read by 07A1 07BD
 D0647    DATA    X'0000'          ; 0647 0000  written by 0CC5
          DATA    X'0000'          ; 0648 0000
@@ -1828,7 +1829,7 @@ J0782    LDW     D0527            ; 0782 8527
          JSX     S07F8            ; 0794 27F8  not run
          LDW     D064F            ; 0795 864F
          SAP                      ; 0796 0810
-         CLR                      ; 0797 0100  not run
+         CLR                      ; 0797 0100
          ADD     D0521            ; 0798 A521
          ADD     D0774            ; 0799 A774
          CMP                      ; 079A 0110
@@ -1842,7 +1843,7 @@ J07A1    LDB     D0646            ; 07A1 548C
          JSX     S0746            ; 07A2 2746
 J07A3    LDW     D064F            ; 07A3 864F
          SAP                      ; 07A4 0810
-         CLR                      ; 07A5 0100  not run
+         CLR                      ; 07A5 0100
          STW     D0772            ; 07A6 7772
          JSX     S07EE            ; 07A7 27EE
          DATA    X'27DE'          ; 07A8 27DE  argument 1 of 07A7; JSX X'7DE'
@@ -1940,7 +1941,7 @@ J0803    JMP     J0865            ; 0803 1065
          DATA    X'0B11'          ; 0804 0B11
 J0805    JMP     J0B2D            ; 0805 132D
          DATA    X'0B11'          ; 0806 0B11
-         DATA    X'1334'          ; 0807 1334  JMP X'334'
+J0807    JMP     J0B34            ; 0807 1334
          DATA    X'0B17'          ; 0808 0B17
 J0809    JMP     J086A            ; 0809 106A
          DATA    X'0B17'          ; 080A 0B17
@@ -2008,11 +2009,11 @@ J0847    JMP     J0A48            ; 0847 1248
          DATA    X'0B17'          ; 0848 0B17
          DATA    X'1257'          ; 0849 1257  JMP X'257'
          DATA    X'0B11'          ; 084A 0B11
-         DATA    X'1262'          ; 084B 1262  JMP X'262'
+J084B    JMP     J0A62            ; 084B 1262
          DATA    X'0B11'          ; 084C 0B11
 J084D    JMP     J0A89            ; 084D 1289
          DATA    X'0B11'          ; 084E 0B11
-         DATA    X'12A8'          ; 084F 12A8  JMP X'2A8'
+J084F    JMP     J0AA8            ; 084F 12A8
 J0850    LDX     D09EB            ; 0850 91EB
          LDW     *0               ; 0851 8800
          LDX     D09EC            ; 0852 91EC
@@ -2324,7 +2325,7 @@ J0978    LDX     D09EA            ; 0978 91EA
          LDX     *0               ; 0982 9800
          SLLD    4                ; 0983 0A34
          DXS     0                ; 0984 0500
-         JMP     J098A            ; 0985 118A  not run
+         JMP     J098A            ; 0985 118A
          LDW     D0AC2            ; 0986 82C2
          SLL     1                ; 0987 0A11
          ADD     D0AC2            ; 0988 A2C2
@@ -2333,7 +2334,7 @@ J098A    LDX     D09EB            ; 098A 91EB
          LDW     *3               ; 098B 8803
          CAX                      ; 098C 0130
          SAP                      ; 098D 0810
-         LDW     *0               ; 098E 8800  not run
+         LDW     *0               ; 098E 8800
          ADD     D0AC2            ; 098F A2C2
          LDX     D09EC            ; 0990 91EC
          STW     *0               ; 0991 7800
@@ -2427,8 +2428,8 @@ D09E8    DATA    X'0000'          ; 09E8 0000  written by 085E 092D 0947 0A4D ..
 D09E9    DATA    X'0000'          ; 09E9 0000  written by 09E5 0A2A 0A3E 0B08; read by 00AB 00D4 00E6 0842 ...
 D09EA    DATA    X'0000'          ; 09EA 0000  written by 00DE 0963 0972 0B22; read by 05DC 0665 06DC 070B ...
 D09EB    DATA    X'0000'          ; 09EB 0000  written by 0A30 0A32 0B1C 0BDE ...; read by 066A 0850 0865 086A ...
-D09EC    DATA    X'0000'          ; 09EC 0000  written by 0A10 0A25 0A36 0A98 ...; read by 0852 0867 08B0 08B8 ...
-D09ED    DATA    X'0000'          ; 09ED 0000  written by 0B10; read by 08B6 0937 093E 09C4
+D09EC    DATA    X'0000'          ; 09EC 0000  written by 0A10 0A25 0A36 0A7C ...; read by 0852 0867 08B0 08B8 ...
+D09ED    DATA    X'0000'          ; 09ED 0000  written by 0A75 0A82 0B10; read by 08B6 0937 093E 09C4 ...
          DATA    X'81E8'          ; 09EE 81E8  LDW X'1E8'
          DATA    X'B287'          ; 09EF B287  SUB X'287'
          DATA    X'B1EB'          ; 09F0 B1EB  '1k'
@@ -2472,7 +2473,7 @@ J0A11    LDX     D09EB            ; 0A11 91EB
          SUB     D0A41            ; 0A16 B241
          CAX                      ; 0A17 0130
          JMP     J0B04            ; 0A18 1304
-D0A19    DATA    X'7FFF'          ; 0A19 7FFF  STW *X'7FF'; read by 08D5 0A15
+D0A19    DATA    X'7FFF'          ; 0A19 7FFF  STW *X'7FF'; read by 08D5 0A15 0A70
 D0A1A    DATA    X'0B8A'          ; 0A1A 0B8A  written by 0BA6; read by 0BAB
          DATA    X'090C'          ; 0A1B 090C
          DATA    X'003E'          ; 0A1C 003E
@@ -2545,44 +2546,44 @@ D0A56    DATA    X'CCCC'          ; 0A56 CCCC  'LL'; read by 09DE
          DATA    X'2000'          ; 0A5F 2000  JSX 0
          DATA    X'8776'          ; 0A60 8776  LDW X'776'
          DATA    X'12FF'          ; 0A61 12FF  JMP X'2FF'
-         DATA    X'91EB'          ; 0A62 91EB  LDX X'1EB'
-         DATA    X'8800'          ; 0A63 8800  LDW *0
-         DATA    X'91EC'          ; 0A64 91EC  LDX X'1EC'
-         DATA    X'9800'          ; 0A65 9800  LDX *0
-         DATA    X'0500'          ; 0A66 0500
-         DATA    X'1273'          ; 0A67 1273  JMP X'273'
-         DATA    X'0810'          ; 0A68 0810
-         DATA    X'0110'          ; 0A69 0110
-         DATA    X'B287'          ; 0A6A B287  SUB X'287'
-         DATA    X'0820'          ; 0A6B 0820
-         DATA    X'1272'          ; 0A6C 1272  JMP X'272'
-         DATA    X'A241'          ; 0A6D A241  ADD X'241'
-         DATA    X'0820'          ; 0A6E 0820
-         DATA    X'1274'          ; 0A6F 1274  JMP X'274'
-         DATA    X'8219'          ; 0A70 8219  LDW X'219'
-         DATA    X'1286'          ; 0A71 1286  JMP X'286'
-D0A72    DATA    X'0100'          ; 0A72 0100  written by 0CA7; read by 0CCE
-         DATA    X'0800'          ; 0A73 0800
-         DATA    X'8241'          ; 0A74 8241  LDW X'241'
-         DATA    X'71ED'          ; 0A75 71ED  STW X'1ED'
-         DATA    X'0140'          ; 0A76 0140
-         DATA    X'0400'          ; 0A77 0400
-         DATA    X'0110'          ; 0A78 0110
-         DATA    X'B241'          ; 0A79 B241  SUB X'241'
-         DATA    X'0810'          ; 0A7A 0810
-         DATA    X'1285'          ; 0A7B 1285  JMP X'285'
-         DATA    X'71EC'          ; 0A7C 71EC  STW X'1EC'
-         DATA    X'91EB'          ; 0A7D 91EB  LDX X'1EB'
-         DATA    X'6281'          ; 0A7E 6281  STX X'281'
-         DATA    X'81ED'          ; 0A7F 81ED  LDW X'1ED'
-         DATA    X'23B0'          ; 0A80 23B0  JSX X'3B0'
-         DATA    X'8000'          ; 0A81 8000  LDW 0
-         DATA    X'71ED'          ; 0A82 71ED  STW X'1ED'
-         DATA    X'81EC'          ; 0A83 81EC  LDW X'1EC'
-         DATA    X'1279'          ; 0A84 1279  JMP X'279'
-         DATA    X'81ED'          ; 0A85 81ED  LDW X'1ED'
-         DATA    X'1054'          ; 0A86 1054  JMP X'54'
-D0A87    DATA    X'0002'          ; 0A87 0002  read by 08F9 0902 0A24
+J0A62    LDX     D09EB            ; 0A62 91EB
+         LDW     *0               ; 0A63 8800
+         LDX     D09EC            ; 0A64 91EC
+         LDX     *0               ; 0A65 9800
+         DXS     0                ; 0A66 0500
+         JMP     J0A73            ; 0A67 1273
+         SAP                      ; 0A68 0810  not run
+         CMP                      ; 0A69 0110  not run
+         SUB     D0A87            ; 0A6A B287  not run
+         SAM                      ; 0A6B 0820  not run
+         JMP     J0A72            ; 0A6C 1272  not run
+         ADD     D0A41            ; 0A6D A241  not run
+         SAM                      ; 0A6E 0820  not run
+         JMP     J0A74            ; 0A6F 1274  not run
+         LDW     D0A19            ; 0A70 8219  not run
+         JMP     J0A86            ; 0A71 1286  not run
+J0A72    DATA    X'0100'          ; 0A72 0100  written by 0CA7; read by 0CCE
+J0A73    SAZ                      ; 0A73 0800
+J0A74    LDW     D0A41            ; 0A74 8241
+         STW     D09ED            ; 0A75 71ED
+         CXA                      ; 0A76 0140
+         IXS     0                ; 0A77 0400
+         CMP                      ; 0A78 0110  not run
+J0A79    SUB     D0A41            ; 0A79 B241
+         SAP                      ; 0A7A 0810
+         JMP     J0A85            ; 0A7B 1285
+         STW     D09EC            ; 0A7C 71EC
+         LDX     D09EB            ; 0A7D 91EB
+         STX     D0A81            ; 0A7E 6281
+         LDW     D09ED            ; 0A7F 81ED
+         JSX     S0BB0            ; 0A80 23B0
+D0A81    DATA    X'8000'          ; 0A81 8000  argument 1 of 0A80; LDW 0; written by 0A7E
+         STW     D09ED            ; 0A82 71ED
+         LDW     D09EC            ; 0A83 81EC
+         JMP     J0A79            ; 0A84 1279
+J0A85    LDW     D09ED            ; 0A85 81ED
+J0A86    JMP     J0854            ; 0A86 1054
+D0A87    DATA    X'0002'          ; 0A87 0002  read by 08F9 0902 0A24 0A6A
 D0A88    DATA    X'0003'          ; 0A88 0003  read by 090F 0A0E
 J0A89    SML     1                ; 0A89 0081
          JSX     S04C1            ; 0A8A 24C1
@@ -2593,7 +2594,7 @@ J0A8C    LDW     D09EB            ; 0A8C 81EB
          LDW     *0               ; 0A8F 8800
 J0A90    SAZ                      ; 0A90 0800
          JMP     J0A95            ; 0A91 1295
-         LDX     D09EA            ; 0A92 91EA
+J0A92    LDX     D09EA            ; 0A92 91EA
          SML     0                ; 0A93 0080
          JMP     J00CD            ; 0A94 10CD
 J0A95    SAP                      ; 0A95 0810
@@ -2615,28 +2616,28 @@ J0AA0    ADD     D0A41            ; 0AA0 A241  not run
          JSX     S019D            ; 0AA5 219D  not run
 D0AA6    DATA    X'8000'          ; 0AA6 8000  argument 1 of 0AA5; LDW 0; written by 0AA3
          JMP     J0A9E            ; 0AA7 129E  not run
-         DATA    X'81EC'          ; 0AA8 81EC  LDW X'1EC'
-         DATA    X'24ED'          ; 0AA9 24ED  JSX X'4ED'
-         DATA    X'72B6'          ; 0AAA 72B6  STW X'2B6'
-         DATA    X'81EB'          ; 0AAB 81EB  LDW X'1EB'
-         DATA    X'24ED'          ; 0AAC 24ED  JSX X'4ED'
-         DATA    X'72B3'          ; 0AAD 72B3  STW X'2B3'
-         DATA    X'81EA'          ; 0AAE 81EA  LDW X'1EA'
-         DATA    X'72B9'          ; 0AAF 72B9  STW X'2B9'
-         DATA    X'72BC'          ; 0AB0 72BC  STW X'2BC'
-         DATA    X'0081'          ; 0AB1 0081
-         DATA    X'245F'          ; 0AB2 245F  JSX X'45F'
-         DATA    X'8000'          ; 0AB3 8000  LDW 0
-         DATA    X'0080'          ; 0AB4 0080
-         DATA    X'21A3'          ; 0AB5 21A3  JSX X'1A3'
-         DATA    X'8000'          ; 0AB6 8000  LDW 0
-         DATA    X'0081'          ; 0AB7 0081
-         DATA    X'24CA'          ; 0AB8 24CA  JSX X'4CA'
-         DATA    X'8000'          ; 0AB9 8000  LDW 0
-         DATA    X'0080'          ; 0ABA 0080
-         DATA    X'23DE'          ; 0ABB 23DE  JSX X'3DE'
-         DATA    X'8000'          ; 0ABC 8000  LDW 0
-         DATA    X'1292'          ; 0ABD 1292  JMP X'292'
+J0AA8    LDW     D09EC            ; 0AA8 81EC
+         JSX     S0CED            ; 0AA9 24ED
+         STW     D0AB6            ; 0AAA 72B6
+         LDW     D09EB            ; 0AAB 81EB
+         JSX     S0CED            ; 0AAC 24ED
+         STW     D0AB3            ; 0AAD 72B3
+         LDW     D09EA            ; 0AAE 81EA
+         STW     D0AB9            ; 0AAF 72B9
+         STW     D0ABC            ; 0AB0 72BC
+         SML     1                ; 0AB1 0081
+         JSX     S045F            ; 0AB2 245F
+D0AB3    DATA    X'8000'          ; 0AB3 8000  argument 1 of 0AB2; LDW 0; written by 0AAD
+J0AB4    SML     0                ; 0AB4 0080
+         JSX     S01A3            ; 0AB5 21A3
+D0AB6    DATA    X'8000'          ; 0AB6 8000  argument 1 of 0AB5; LDW 0; written by 0AAA
+J0AB7    SML     1                ; 0AB7 0081
+         JSX     S04CA            ; 0AB8 24CA
+D0AB9    DATA    X'8000'          ; 0AB9 8000  argument 1 of 0AB8; LDW 0; written by 0AAF
+J0ABA    SML     0                ; 0ABA 0080
+         JSX     S03DE            ; 0ABB 23DE
+D0ABC    DATA    X'8000'          ; 0ABC 8000  argument 1 of 0ABB; LDW 0; written by 0AB0
+J0ABD    JMP     J0A92            ; 0ABD 1292
          DATA    X'D3CF'          ; 0ABE D3CF  'SO'
 D0ABF    DATA    X'000A'          ; 0ABF 000A  read by 0B81
 D0AC0    DATA    X'0080'          ; 0AC0 0080  read by 087E
@@ -2724,7 +2725,7 @@ J0B11    LDX     D09E8            ; 0B11 91E8
          DXS     3                ; 0B12 0503
          LDX     *0               ; 0B13 9800
          IXS     0                ; 0B14 0400
-         LDX     *0               ; 0B15 9800  not run
+         LDX     *0               ; 0B15 9800
          STX     D09EC            ; 0B16 61EC
 J0B17    LDX     D09E8            ; 0B17 91E8
          DXS     2                ; 0B18 0502
@@ -2755,18 +2756,18 @@ J0B2D    LDX     D09EC            ; 0B2D 91EC
          JSX     S0BB0            ; 0B31 23B0
 D0B32    DATA    X'8000'          ; 0B32 8000  argument 1 of 0B31; LDW 0; written by 0B2E
          JMP     J0854            ; 0B33 1054
-         DATA    X'91EB'          ; 0B34 91EB  LDX X'1EB'
-         DATA    X'8800'          ; 0B35 8800  LDW *0
-         DATA    X'0081'          ; 0B36 0081
-         DATA    X'752C'          ; 0B37 752C  STW X'52C'
-         DATA    X'090F'          ; 0B38 090F
-         DATA    X'0081'          ; 0B39 0081
-         DATA    X'752B'          ; 0B3A 752B  STW X'52B'
-         DATA    X'91EC'          ; 0B3B 91EC  LDX X'1EC'
-         DATA    X'8800'          ; 0B3C 8800  LDW *0
-         DATA    X'0081'          ; 0B3D 0081
-         DATA    X'2584'          ; 0B3E 2584  JSX X'584'
-         DATA    X'1054'          ; 0B3F 1054  JMP X'54'
+J0B34    LDX     D09EB            ; 0B34 91EB
+         LDW     *0               ; 0B35 8800
+         SML     1                ; 0B36 0081
+         STW     D052C            ; 0B37 752C
+         SRA     15               ; 0B38 090F
+         SML     1                ; 0B39 0081
+         STW     D052B            ; 0B3A 752B
+         LDX     D09EC            ; 0B3B 91EC
+         LDW     *0               ; 0B3C 8800
+         SML     1                ; 0B3D 0081
+         JSX     S0584            ; 0B3E 2584
+J0B3F    JMP     J0854            ; 0B3F 1054
 J0B40    LDW     D0A41            ; 0B40 8241  not run
          JMP     J0B43            ; 0B41 1343  not run
 J0B42    CLR                      ; 0B42 0100
@@ -2865,7 +2866,7 @@ D0B9A    DATA    X'0000'          ; 0B9A 0000  written by 0B92; read by 0B95
          DATA    X'0000'          ; 0B9F 0000
          DATA    X'0000'          ; 0BA0 0000
          DATA    X'0000'          ; 0BA1 0000
-S0BA2    SML     0                ; 0BA2 0080  called by 0B93 0BA9
+S0BA2    SML     0                ; 0BA2 0080  called by 0B93 0BA9 0CDE
          JMP     A0044            ; 0BA3 1044
 S0BA4    STX     D0B8F            ; 0BA4 638F  called by 00E1 0860 08AC 0931 093B 09E0 0A4E
          LDW     *0               ; 0BA5 8800
@@ -2879,7 +2880,7 @@ J0BAB    LDW     D0A1A            ; 0BAB 821A
          JMP     J0BAB            ; 0BAD 13AB  not run
          LDX     D0B8F            ; 0BAE 938F
          JSX     *2               ; 0BAF 2802
-S0BB0    STX     D0B8F            ; 0BB0 638F  called by 09A7 0B31
+S0BB0    STX     D0B8F            ; 0BB0 638F  called by 09A7 0A80 0B31
          SML     1                ; 0BB1 0081
          STW     D052C            ; 0BB2 752C
          LDX     *0               ; 0BB3 9800
@@ -3126,7 +3127,7 @@ D0C64    DATA    X'0000'          ; 0C64 0000  written by 0BCF 0C18; read by 0C1
          DATA    X'0000'          ; 0CA4 0000
          DATA    X'0000'          ; 0CA5 0000
          DATA    X'0000'          ; 0CA6 0000
-S0CA7    STX     D0A72            ; 0CA7 6272  called by 0618
+S0CA7    STX     J0A72            ; 0CA7 6272  called by 0618
          SLM                      ; 0CA8 0040
          CLR                      ; 0CA9 0100
          SML     1                ; 0CAA 0081
@@ -3139,7 +3140,7 @@ J0CAE    SML     1                ; 0CAE 0081
          ADD     D0A41            ; 0CB1 A241
          CLB     X'B9'            ; 0CB2 07B9
          SLE                      ; 0CB3 0890
-         CLR                      ; 0CB4 0100  not run
+         CLR                      ; 0CB4 0100
          ORI     D0CD2            ; 0CB5 C4D2
          SML     1                ; 0CB6 0081
          STB     *X'48E'          ; 0CB7 3C8E
@@ -3165,38 +3166,38 @@ J0CBD    SML     1                ; 0CBD 0081  not run
 J0CCB    LLB     X'A0'            ; 0CCB 06A0
          SML     1                ; 0CCC 0081
          STB     D064B            ; 0CCD 3496
-         LDX     D0A72            ; 0CCE 9272
+         LDX     J0A72            ; 0CCE 9272
          JSX     *0               ; 0CCF 2800
 D0CD0    DATA    X'0007'          ; 0CD0 0007  read by 0CAD
 D0CD1    DATA    X'0008'          ; 0CD1 0008  read by 0CBC
 D0CD2    DATA    X'00B0'          ; 0CD2 00B0  read by 0CB5
          DATA    X'0690'          ; 0CD3 0690
          DATA    X'14D6'          ; 0CD4 14D6  JMP X'4D6'
-         DATA    X'06E0'          ; 0CD5 06E0
-         DATA    X'91EA'          ; 0CD6 91EA  LDX X'1EA'
-         DATA    X'0A18'          ; 0CD7 0A18
-         DATA    X'C800'          ; 0CD8 C800  ORI *0
-         DATA    X'0A54'          ; 0CD9 0A54
-         DATA    X'74E6'          ; 0CDA 74E6  STW X'4E6'
-         DATA    X'91EB'          ; 0CDB 91EB  LDX X'1EB'
-         DATA    X'8803'          ; 0CDC 8803  LDW *3
-         DATA    X'74E4'          ; 0CDD 74E4  STW X'4E4'
-         DATA    X'23A2'          ; 0CDE 23A2  JSX X'3A2'
-         DATA    X'8CE4'          ; 0CDF 8CE4  LDW *X'4E4'
-         DATA    X'84E4'          ; 0CE0 84E4  LDW X'4E4'
-         DATA    X'0810'          ; 0CE1 0810
-         DATA    X'14E0'          ; 0CE2 14E0  JMP X'4E0'
-         DATA    X'1302'          ; 0CE3 1302  JMP X'302'
-         DATA    X'0000'          ; 0CE4 0000
+S0CD5    LLB     X'E0'            ; 0CD5 06E0  called by 00A2
+         LDX     D09EA            ; 0CD6 91EA
+         SLL     8                ; 0CD7 0A18
+         ORI     *0               ; 0CD8 C800
+         SLC     4                ; 0CD9 0A54
+         STW     D0CE6            ; 0CDA 74E6
+         LDX     D09EB            ; 0CDB 91EB
+         LDW     *3               ; 0CDC 8803
+         STW     D0CE4            ; 0CDD 74E4
+         JSX     S0BA2            ; 0CDE 23A2
+         DATA    X'8CE4'          ; 0CDF 8CE4  argument 1 of 0CDE; LDW *X'4E4'
+J0CE0    LDW     D0CE4            ; 0CE0 84E4
+         SAP                      ; 0CE1 0810
+         JMP     J0CE0            ; 0CE2 14E0  not run
+         JMP     J0B02            ; 0CE3 1302
+D0CE4    DATA    X'0000'          ; 0CE4 0000  written by 0CDD; read by 0CE0
          DATA    X'89EC'          ; 0CE5 89EC  LDW *X'1EC'
-         DATA    X'0000'          ; 0CE6 0000
+D0CE6    DATA    X'0000'          ; 0CE6 0000  written by 0CDA
          DATA    X'0000'          ; 0CE7 0000
          DATA    X'0000'          ; 0CE8 0000
          DATA    X'0000'          ; 0CE9 0000
          DATA    X'0000'          ; 0CEA 0000
          DATA    X'0000'          ; 0CEB 0000
 D0CEC    DATA    X'0000'          ; 0CEC 0000  written by 0CED; read by 0CF3
-S0CED    STX     D0CEC            ; 0CED 64EC  called by 0A8D
+S0CED    STX     D0CEC            ; 0CED 64EC  called by 0A8D 0AA9 0AAC
          CAX                      ; 0CEE 0130
          LDW     *0               ; 0CEF 8800
          AND     D0CF5            ; 0CF0 E4F5

@@ -1,21 +1,880 @@
 # Notes on the Conversational FORTRAN compiler, read by tools/dis703.py when
 # it writes fortran.asm: names, comments and code/data hints by the tape's
 # address (see Notes in the tool). Say how each thing is known: seen in a
-# run, or read from the code only.
-0080 > Where the compiler starts: PTIOS's loader enters it at X'80', the tape's last record being 8080.
-0080 > It runs over PTIOS's resident words, below X'80', and compiles into memory from X'D00' up.
-00A7 > The command, read off the teletype through PTIOS's X'44' and waited for at its X'46'. Its first letter is
-00A7 > I (start again at X'80'), P (PREP: statements typed at the keyboard, each checked as it comes, an error
-00A7 > printed with an arrow under its column; at END it pauses at 0B07, punches the statements it accepted and pauses
-00A7 > again), B (punches what has been compiled as an absolute tape, records from X'CFD' and from X'1EFD', where
-00A7 > the symbols are), E (to PTIOS's loader, through X'40') or G (compile from unit 2). L as the second letter, or
-00A7 > the third after C, lists the source as it is read; C reads on past END. The letters were seen in the runs'
-00A7 > sessions, but C, tried once by hand (the reader ran out of tape); what P and B punch was read off tapes torn
-00A7 > off in sessions by hand.
-0227 > The report of an error the compiler finds in a statement: a JSX with the code behind it. The errors session
-0227 > printed ID MR NA CN DD MX from here, and DN LA SL OP RT, which come from elsewhere.
-0846 > The names the compiler knows, four words each: a code byte and five characters of name, then a word the
-0846 > compiler takes when it finds that name. The functions IAND IOR IEOR NOT ABS IABS SIGN ISIGN EXP ALOG SIN COS
-0846 > SQRT ATAN ISWCH FLOAT IFIX; after the word at 088A, the statements COMMON DIMENSION LOCAT FORMAT END RETURN
-0846 > GO GOTO IF CONTINUE CALL DO PAUSE REWIND BACKSPACE ENDFILE READ WRITE PRINT SUBROUTINE STOP. Read from the tape.
-0B07 > The operator's pause: SENSE 3 up, then down. PREP comes here before it punches and after (errors session).
+# run, or read from the code only. The names are made up here, Raytheon's own
+# not being known, and STATEMENTS, FORMS, MISTAKES and the other programs are
+# in runs.py.
+
+0080 > The names are ours; Raytheon's are not known. What is said of the program was read from its code,
+0080 > and "(seen)" marks what a run was seen to do.
+0080 >
+0080 > PTIOS's loader enters it at X'80', the tape's last record being 8080. It runs over PTIOS's resident words,
+0080 > below X'80', which do its input and output: X'44' starts a transfer, X'46' waits for the teletype's line.
+0080 >
+0080 > How it goes. COMMAND asks for a letter. G, P and the letters after them come to STMT, once round for each
+0080 > statement: the label, then every statement is read as an expression whose first name may be a statement's.
+0080 > If STNAMES has it and no = follows, its routine takes the rest of the card; if not, it is an assignment. The
+0080 > routines read operands with EXPR, INTEXP and LABREF and put out code a word at a time with EMIT. There is one
+0080 > pass. END is a statement like the others: ENDPASS looks for labels never defined and PRERRS prints the errors.
+0080 > PREP (P) goes the same way for the sake of the errors, and keeps the cards and not the code.
+0080 >
+0080 > What it makes. Code goes DOWN from two words below the top of core that PTIOS gives, X'1EFD' in these runs, and
+0080 > symbols go UP from X'CFE' (seen); where they would meet is error SZ. X'CFD' holds the address of the main
+0080 > program's first word. Several programs can be compiled one after another, a main program and its subroutines,
+0080 > in either order (seen).
+0080 >
+0080 > The code is for the run-time library, which is loaded over the compiler and interprets it. An operation is a
+0080 > word, the address in the library of the pair of words that do it (0085-00A9, and 0800 on), and its operands
+0080 > are the words below it, the result first, addresses mostly:
+0080 >     0800 0085 +    0802 0087 -    0804 0089 *    0806 008B /    integer, real; result, left, right
+0080 >     0808 0822 unary minus, integer and real      080A 0814 a store, integer and real
+0080 >     0810 080C a store of an integer in a real, and of a real in an integer
+0080 >     084A 084C 084E a power: integer of integer, real of integer, real of real
+0080 >     082E a DO begins; 0830 its test: variable, step, limit, where to go when done
+0080 >     0832 GO TO a label   0834 a jump   0836 GO TO one of several   0838 083A IF, integer and real
+0080 >     083C 083E one subscript and two: subscripts, array, result
+0080 >     0840 CALL: subroutine, count, the last argument first   0842 a subroutine's entry   0846 RETURN
+0080 >     0844 a function not in the library: count and one, result, the last argument first, the function
+0080 >     0848 REWIND, BACKSPACE, ENDFILE: PTIOS's routine, unit   082A PAUSE, 0828 STOP: four characters
+0080 >     009E READ, 00A3 WRITE: unit, format; three less without a format: unit, array, its length in words
+0080 >     00A5 00A7 a real and an integer in a list   00A9 the list's end
+0080 > The top bit on an operation says its result is a variable of the program's, which the library's trace prints;
+0080 > on an operand, that it is the address of the address.
+0080 >
+0080 > What is where. 0080 commands; 00E0 statements; 014A symbols and names; 01C3 storage; 0200 cells; 0227 errors;
+0080 > 0243 the statements; 0434 the operators; 0513 pieces of syntax; 0547 expressions; 05A7 constants; 0726
+0080 > temporaries, labels, putting out code; 07AA characters; 07F7 END; 0800 stacks; 0846 the names known; from 08E2,
+0080 > the other 2K page, 08E2 division, 090F END's pass, 0942 tape statements, 095A cards and listing, 09D9 error
+0080 > messages, 0AA8 PREP's store, 0B0D COMMON, 0B39 the errors, 0B4B the punch; 0CFD the program compiled.
+0080 >
+0080 > A routine called by JSX goes back by JSX *0, its return address kept in a cell of its own if it needs one.
+0080 > One that answers yes or no comes back to the word behind the call for one and to the word after that for
+0080 > the other. SML 0 or 1 sends the reference behind it to the first 2K page, and SML 2 to the second.
+
+# ---- 0080 commands
+0080 RESTART ; and the command I: forget COMMON, the symbols and the code
+0085 ; the top of core, by PTIOS
+0089 COMMAND ; ask for a line, clear up from the last program while it is typed, then wait for it
+0089 > The line is read off the teletype. Its first letter (each seen):
+0089 >   I  start again at RESTART
+0089 >   G  compile from unit 2
+0089 >   P  PREP: statements typed at the keyboard, each checked as it comes, an error printed with an arrow under its
+0089 >      column; at END the operator's pause, then the statements accepted are punched
+0089 >   B  punch what has been compiled on unit 5, an absolute tape in two pieces, symbols and code
+0089 >   E  to PTIOS's loader, by its X'40'
+0089 > and anything else asks again. After G or P, C takes continuation cards: one with a character in column 6 goes on
+0089 > with the statement before it, from column 7. It has to read a card ahead to know, so END needs another card
+0089 > behind it, not a comment (without one it waits for the reader, seen by hand). Then L lists the source as it is
+0089 > read.
+0089 > BT punches 128 blank frames on the teletype's own punch before the tape and after (seen, a tape torn off by hand).
+008F ; no errors yet
+0092 ; no cards read; room for code; not PREP
+0097 ; the source is a tape: unit 2
+009A ; no listing, not a subroutine, no continuation
+009E ; no COMMON; nothing executable yet
+00A1 ; no DO open
+00A7 ; I
+00B3 ; E: the loader
+00B7 CMDMODES ; C?
+00BC ; behind C, the third character
+00BD ; L?
+00C1 CMDPREP
+00C3 ; the source is typed: unit 7, a line edited at the keyboard
+00C8 CMDBTAPE
+00C9 ; X'CFD' and the symbols
+00CF ; the code
+00D9 CMDDONE
+00DA BLANKTAP ; with T after B, 128 blank frames on the teletype's punch
+
+# ---- 00E0 statements
+00E0 STDONE ; a statement is done: give its label the address where its code began
+00EC ; it had one already
+00ED DEFLABEL
+00EF STDONE2 ; done, with no label to define: nothing more may be on the card
+00F3 ; with C the next card is here already, and is not read
+00F9 ; PREP keeps the card, being good
+00FD NEXTCARD
+00FF STMT ; a new statement: clear the cells that are kept for one
+010A ; where the symbols end, in case the statement is given up
+010D ; where its code begins, for the label
+010F LABNEXT ; the label, columns 1 to 5, or none
+0112 FIRSTNAM ; the first name, as an expression's, that may be a statement's
+0118 LABDIG
+011E ; over 32767
+0120 BADLABEL
+0122 NEWLABEL
+0122 > A label's entry is three words: 3002, the number, and the address of its code, 8000 until it has one.
+0124 LABTYPE
+012C STDODONE ; a statement is done that may be the last of a DO: CONTINUE does nothing else
+0130 ; is its label the innermost open DO's?
+0135 ; jump back to the test
+013D ; four words up from the test's last
+0141 ; the test goes here when it is done; then look at the next DO out, which can end on the same label
+0144 DROPSTMT ; forget the statement's symbols and take the next card; the code it made stays (seen)
+0144 noreturn
+0147 CMDADDR ; the command's line
+0148 STHOME ; where the expression reader would go back to
+
+# ---- 014A symbols
+014A > The table goes from 0846, the names the compiler has, by 0CFE on to SYMEND. An entry's first word has its length
+014A > in words in the top four bits, 0800 for real, 0400 for one that holds an address (COMMON, a parameter, a
+014A > subscripted element), 0200 for a name that takes parentheses, 0100 for a constant or a function, and its name's
+014A > first character in the low byte. The next two have the other four characters. The kinds:
+014A >     2101, value                 an integer constant
+014A >     39ee, 2 words               a real constant: ee the exponent, excess 80, over 30 bits of fraction
+014A >     30 or 38, name              a variable; the program keeps its value in these three words
+014A >     60 or 68, name, address, 2 dimensions    an array, its storage further on
+014A >     43 or 4B, name, operation   a function or subroutine, 8000 and an address if not in the library
+014A >     30AE, n, n                  a temporary
+014A >     3002, number, address       a label
+014A > A word with the top bit set is not an entry: the rest of it is how many words to pass over.
+014A FINDNAME ; look up NAME, all of it: back to the call if it is not there, past it with its address in A if it is
+014B FINDNUM ; the same, by the first word's low byte and the second word only: a label, constant or temporary
+014D FINDFROM ; from the entry in A
+014F ; an entry with no length stops the search
+0154 FINDNEXT
+015B FINDLOOK
+0163 FINDTRY
+016E FINDGOT
+0172 GETNAME ; read a name into NAME: a letter, then letters and digits, five kept (seen) and the rest passed over
+0172 > The first name of a statement is taken with its blanks counting, and at each character that is no letter it is
+0172 > looked up in STNAMES. That is how DO20I and GOTO30 are read (seen), why I J=4 is an error (seen), and why a
+0172 > name with a digit in it can be assigned to. A name with = behind it is never looked up: IF=3 is good (seen).
+0175 ; I to N are integer
+0182 GETREAL
+0183 GETFIRST
+0187 GETCHAR
+018C ; past blanks, but not in the first name
+018D GETLET
+0193 GETKEEP
+0197 ; a letter's place in the words of NAME
+019D GETTIGHT
+019F GETOTHER
+01A5 GETDIGIT
+01A7 GETDONE
+01A7 ; the first name, and an = : an assignment is executable
+01AB GETBACK
+01AD GETSTMT ; is it a statement's name?
+01B2 ; END's routine is given as -1
+01B6 GETGO ; to the statement's routine, the character behind the name in hand
+01B9 GETRET
+01BA CHARNOW ; the character in hand, or the next one if it is a blank
+01C1 CHARAT ; the byte address of the last character read, for the arrow under an error
+01C2 FIRSTRET
+01C3 FIRSTEX ; an executable statement: at the first, give the arrays and COMMON their storage
+01C7 ; not under PREP
+01CC ; COMMON first, over in the other page
+01CD ARRAYS ; the arrays, each behind the last symbol
+01CF ARRNEXT
+01D0 ARRLOOK
+01D3 ; an array?
+01D7 ; that has no address yet
+01DF ; until the program stores there its first word says how long it is, so that a search passes over it
+01EB ARRDONE
+01F1 FIRSTSET
+
+# ---- 01F4 constants and cells
+01F4 ZERO
+01F5 ONE ; and the count of B's address record
+01F6 TWO ; and the words read for a command
+01F7 THREE
+01F8 SEVEN
+01F9 FIFTEEN
+01FA CARDLEN ; the words in a card: 72 characters
+01FB REALEXP ; 80 and 45, the places in three words
+01FC PARENBIT
+01FD ADDRBIT
+01FE REALBIT ; and the bottom of the expression stack
+01FF ARRBITS
+0200 MASK15
+0201 BLANKS
+0202 INPLACE ; a result went straight into its variable
+0203 SYMSTMT ; SYMEND as the statement began
+0204 MIXED ; the operands' modes differ
+0205 CHAR ; the character in hand; X'20', which no card can hold, is the card's end
+0206 CARRY
+0207 TABLE
+0208 CODE ; where the next word of code goes, downward
+0209 SYMEND ; the first word past the symbols
+020A PREPMODE ; 8000 under PREP
+020B NOTEXEC ; 8000 until the first executable statement
+020C SIZELEFT
+020D SYMBOL ; the entry in hand
+020E STADDR ; STNAMES
+020F CMDLINE ; the command's four characters; then the type of a temporary
+0210 LABEL ; the statement's label; the second half of CMDLINE
+0211 LABCODE ; where the statement's code begins
+0212 FIRST ; not 0 while the first name is read
+0213 RIGHTTYP ; the first words of the operands' entries
+0214 LEFTTYP
+0215 TEMPS ; temporaries in this statement
+0216 RESTYPE ; 0800, a real result
+0217 LOOKAT
+0218 BYNAME
+0219 LEFT2 ; the operand below LEFT, the stack's top but two
+021A DIGRET
+021B WORK ; for one thing and another: labels counted, a jump's place, an exponent
+021C WORK2 ; characters, digits, a place in the code
+021D EXPSIGN
+021E NAME ; three words: a name as its entry has it, or a number's exponent and fraction
+0221 NUMBER ; an integer, or the low word of a fraction
+0222 CODETOP
+0223 DOBASE
+0224 NOLIST ; 8000: no listing
+0225 SYMBASE
+0226 ASSIGN ; the statement began as NAME= and has not come to the store
+
+# ---- 0227 errors
+0227 > The errors, a JSX with the code behind it; the rest of the statement is not looked at. From the sessions:
+0227 >   ID  a name is wanted                           CN  a constant that cannot be, or is too big
+0227 >   NA  not to be assigned to: a function; or not  DD  defined already
+0227 >       the name of an array where one is wanted   NI  not an integer
+0227 >   ML  a ( is missing                             MR  a ) is missing
+0227 >   DS  dimensions too big: 16384 words or over    CM  a second COMMON
+0227 >   LL  LOCAT not in its form, or its address      MX  integer and real in one operation
+0227 >       not above X'C1C'                           TR  something behind the end of the statement
+0227 >   MC  a comma is missing; or dimensions in a     OP  an operator is wanted
+0227 >       SUBROUTINE card                            SL  a label is wanted, or it is over 32767
+0227 >   RT  RETURN in a main program                   SZ  no room
+0227 >   DN  a DO not ended                             LA  the label with that number not defined
+0227 > DN and LA come at END, and LA's number is the label's; the others' is the card's.
+0227 ERRID
+0229 ERRMR
+022B ERRNA
+022D ERRCN
+022F ERRDD
+0231 ERRML
+0233 ERRNI
+0235 ERRDS
+0237 ERRCM
+0239 ERRLL
+023B ERRMX
+023D ERRMC
+023F ERRTR
+0241 ERROR
+
+# ---- 0243 the statements
+0243 DOGOTO
+0244 GOTOWHAT
+024B DOGO ; GO TO: past the two characters of TO, whatever they are
+024E GOTOCOMP ; GO TO (labels), variable
+0250 ; the count is one more than the labels
+0255 GOTOLAB
+025F ; the comma may be left out
+0268 DOIF
+0269 IFTEST ; the expression ends on the ) that has no ( in it
+0273 IFLABS ; what stands between the labels is not looked at
+0273 > Any character does for the commas. With two labels it reads past the card's end for the third, into what is left
+0273 > of a longer card before it: that can be an error (seen) or none (seen by hand).
+0279 LASTLAB
+027B IFREAL
+027E > DO: I=1 is compiled as an expression, an assignment of an integer; so are the limit and the step, and each may
+027E > be any expression (seen). The code is the start, the test, and what the DO encloses; the statement with its
+027E > label ends in a jump back to the test (STDODONE). DOTOP has two words for each DO open: its label, and the
+027E > place in its test for the way out.
+027E DODO
+027F DOLABEL
+0283 ; temporaries from here on are the DO's
+028B DOSTEP1
+028C code ; a step
+028D DOPUT
+0293 DOVAR
+0295 DOSTEP
+0297 DOLIMIT
+02A2 DONOSTEP
+02A4 DOONE ; the constant 1 every program has
+02A5 INDO ; not 0 in a DO statement
+02A6 DOTEMPS ; temporaries in DO statements, counted on from one to the next
+02A7 DOTOP
+02A8 DONUM
+02A9 DOEXIT
+02AA DOPAUSE
+02AB PAUSEPUT
+02AD FOURCHAR ; the characters behind PAUSE or STOP, four at most, a Z in front of them dropped (seen)
+02B9 ; code goes downward, so the second pair is first
+02BA CHARS34
+02BC CHARS12
+02BE CHARORBL ; the character in hand and on to the next, or a blank at the card's end
+02C4 DOSTOP
+02C7 > SUBROUTINE: ahead of the entry's code are two words: at +2 a place for the return address, at +1 the number of
+02C7 > arguments, which the library holds a CALL to. A word below for each argument takes its address at the CALL;
+02C7 > a parameter's entry points there.
+02C7 DOSUBR
+02CD ; the name may be known from a CALL
+02D1 ; compiled already
+02D4 SUBENTRY
+02DE SUBPARAM ; declared as in a DIMENSION, but dimensions here are error MC: those go in one (seen)
+02EE SUBCLOSE
+02F1 SUBCOUNT
+02F5 SUBNEW
+0301 COUNT
+0302 SUBR ; 8000 in a main program; the entry of a subroutine
+0303 INSUBR ; not 0 in a SUBROUTINE card
+0304 DORETURN
+0305 RETPUT
+030A ; the operation is out by now, and stays
+030C RETOK
+030E DOCALL
+030F CALLNAME
+0312 CALLKNOW
+0319 ; the arguments, an expression with commas in it, are left on the stack
+031A CALLPUT
+0322 CALLARGS
+0328 CALLARG ; off the stack, the last first
+0333 CALLCNT
+0337 PATCH ; put the count in its place, or the way out in a DO's test
+0339 CALLED
+033A CALLNEW ; 43 or 4B as its first letter goes, defined or not yet
+0346 INCALL ; not 0 while a CALL's arguments are read: a comma goes between them
+0349 > FORMAT is stored as it stands, from its ( to the card's end, blanks and all, two characters to a word and
+0349 > behind a jump over it. As the words go downward so do the characters: the first of a pair is in the low byte.
+0349 > What is in it is not looked at until the library runs it.
+0349 DOFORMAT
+034E FMTPAIR
+035A FMTEND ; the label is the text's, past the jump
+035F FMTJUMP
+0363 FMTODD
+0366 DOREAD
+0368 DOWRITE
+0369 RDWR
+036B RDWRPUT
+036C RDWROP
+0372 ; the format
+0374 IOLIST ; each item is an expression, in a READ too
+0382 IOITEM
+0383 IOCOMMA
+0386 IOEND
+0389 UNFORM ; no format: one whole array, not a list
+038C ; the operation without a format is the pair in front
+0390 UNFARRAY
+0393 ; its size, from its dimensions
+0396 PUTLAST
+0398 OPREAD
+0399 OPINT
+039A OPREAL
+039B DOPRINT ; PRINT f, list: a WRITE on unit 3
+039C PRINTPUT
+039D OPWRITE
+039F ; the constant 3 every program has
+03A2 > LOCAT A(5),X'1800',B,X'1C00': storage at an address, for each name with its dimensions (seen). An address has
+03A2 > to be above X'C1C', the library's end near enough, and in hexadecimal. The code is then put below it, if it is
+03A2 > not so far down already, so LOCAT has to come first: with code in front the program is in two pieces with
+03A2 > nothing to join them, and it runs into a HLT (seen by hand).
+03A2 DOLOCAT
+03AB ; its address
+03AE ; so FIRSTEX leaves it alone
+03B0 ; code from two words below
+03B2 ; not under PREP
+03BA code
+03BB LOWEST
+03BC > COMMON's names go on a list, linked through the word for their address, and get their storage at the first
+03BC > executable statement (COMMONS). There is one COMMON statement to a program (seen).
+03BC DOCOMMON
+03C0 COMNEXT
+03C2 ; link it to the one before
+03C5 ; reached through its address
+03CE COMLINK
+03CF COMFIRST
+03D0 DODIM
+03D3 ; round again
+03D4 DECRET
+03D5 > DECLARE: a name with its dimensions, if any, for DIMENSION, COMMON, LOCAT and SUBROUTINE. An array's entry is
+03D5 > six words and a variable's three, and this does not look which it has: a DIMENSION of a name that the program
+03D5 > has used as a variable puts its dimensions into the entry behind, and spoils what is there (seen: a statement
+03D5 > in front of it, R=4.25, gave .0012). A second DIMENSION of an array replaces the first.
+03D5 DECLARE
+03DB ; a constant or a function
+03E0 DECNEW ; made as an array of one, which is what a name in COMMON alone is
+03EF ARRTYPE
+03F1 DECDIMS
+03FA ; 16384 or over
+040E DECCLOSE ; no third dimension: MR (seen)
+040F ; for the check
+0410 DECDONE
+0412 SIZERET
+0413 SIZE ; the words in SYMBOL's storage: its dimensions multiplied, by three for a real
+0417 ; three words to a real, one to an integer
+041F SIZEMUL ; multiply, a bit at a time
+0424 SIZEBIT
+
+# ---- 0434 the operators
+0434 > The operators' routines, gone to from REDUCE through OPTABLE. RIGHT and LEFT have the operands' entries;
+0434 > each leaves its result's in RIGHT.
+0434 OPADD
+0437 OPSUB
+043A OPMUL
+043D OPDIV
+0440 BINARY ; the integer operation and the real are behind the call
+044B ; both have to be of one mode; only a store converts
+044C BINPUT
+044C ; is the operator below an = ?
+0450 BINTEMP
+0456 BINEMIT
+0457 BINOP
+0459 RESULT ; the result, a temporary or the variable; a digit's value, in reading a number
+045B LEFT ; the operand under it
+045D RIGHT ; the last operand read
+0461 ; the result is the operand now
+0463 POPOP ; one operand and one operator fewer
+0465 POPOP2
+046A ; an operand left of a ) or a comma that closed nothing: the end
+0471 > I=J+K: when = is all that is left below, and the variable is of the result's mode, the result goes straight
+0471 > to the variable and the = is dropped.
+0471 TOVAR
+0477 ; and the statement is at its end
+0481 VARDONE
+0488 OPNEG
+0493 STORE ; put out the operation in A, the operand under it, then this one
+0499 NEGREAL
+049A NEGINT
+049B > A power: unary minus is done before it, -X**2 being (-X)**2, and 2**3**2 is (2**3)**2 (both seen).
+049B OPPOWER
+04A2 POWERPUT
+04A4 POWERMIX ; a real to an integer; an integer to a real is error NI
+04AD POWERII
+04AE POWERRI
+04AF POWERRR
+04B0 > = is the one operator that converts. X=K is good, and X=I+1.5 is error MX (seen).
+04B0 OPSTORE
+04B9 STOREPUT ; with the bit for a trace
+04BC STORECVT
+04C2 STOREI
+04C3 STORER
+04C4 STOREIR
+04C5 STORERI
+04C6 > The ) of a function's arguments. How many there are, and of what mode, is not checked (seen).
+04C6 FUNCEND
+04C7 ; a function cannot be assigned to
+04CD ; places for the operation, the count and the result
+04D1 FUNCARG
+04DC FUNCOP
+04DF ; a function of the library's is an operation itself, in place of the 0844
+04E7 ; one that is not is named at the end
+04E9 FUNCRES
+04EA NEWRES ; the result is a temporary of the function's type, or for a subscript an address
+04F6 ; its place in the code
+04F9 PARENEND ; back to the parenthesis outside this one, if it is inside one
+04FD OPCALLF
+04FE > The ) of an array's subscripts, which may be any expressions (seen). They are not held to the dimensions.
+04FE SUBSEND
+0504 SUBSPUT
+050D SUBSTWO
+
+# ---- 0513 pieces of syntax
+0513 COMMA ; back to the call if the character is no comma, past it if it is, with the next one in hand
+0519 ISPREP ; back to the call under PREP, past it if not
+051D LEFTPAR ; a ( has to be here
+0522 RIGHTPAR ; a ) has to be here
+0527 INTRET
+0528 INTONE ; one integer operand, not an expression
+052C INTGOT
+052D INTCHECK
+0534 INTGOTA
+0535 ONEHOME ; where READONE's operand goes back to, or 0
+0536 INTEXP ; an integer expression
+
+# ---- 053A expressions
+053A > An operator is its routine's number in OPTABLE over its priority. The low byte orders them: end, ), the
+053A > expression's own beginning (2), (, function (, array (, comma, =, + and -, * and /, **, unary minus.
+053A PLUS
+053B MINUS
+053C TIMES
+053D OVER
+053E ATEND
+053F CLOSE
+0540 COMMAOP
+0541 FUNCPAR
+0542 PAREN
+0543 NEGATE
+0544 ARRPAR
+0545 EQUALS
+0546 POWER
+0547 OPTABLE ; no routine: OP
+0548 ; unary minus
+0549 ; **
+054A ; *
+054B ; /
+054C ; +
+054D ; -
+054E ; =
+054F EXPRHOME
+0550 > EXPR reads an expression and puts out its code, and comes back with its operand in A. OPERAND takes one, and
+0550 > OPERATOR what follows it. An operator of higher priority than the one waiting (OPLEFT) goes on the stack
+0550 > over it; otherwise REDUCE compiles the one waiting and looks again. The stack's top is in RIGHT and OPNOW,
+0550 > LEFT and OPLEFT, LEFT2 and OPLEFT2; the rest is at 0800.
+0550 EXPR
+0553 ; the expression's beginning
+0555 OPERAND
+0559 ; a unary + is dropped
+055C OPNDPAR
+0560 READONE
+0565 ; X, and it may be X'
+0568 VARIABLE ; as it comes here for a statement's first name, GETNAME may not come back
+0570 ; a ( behind it: does it take one?
+0575 ; an array, or a function
+057A VARPLAIN
+057B ; an array or a function without its ( : so an array cannot be an argument, but its first element can (seen)
+0580 NEWVAR ; not seen before: a variable, or with a ( a function
+0589 REALLET
+0597 FUNCPUSH
+0598 PARPUSH ; the parenthesis outside goes in the top byte, to be put back at the )
+059C PUSHNEXT
+059D SKIPCHAR
+059F ISHEX
+
+# ---- 05A7 constants
+05A6 HEXRET
+05A7 HEXCONST ; X'hex', into NUMBER; what is no digit is taken for a letter, and the last four count
+05AB HEXDIGIT
+05BA HEXEND
+05BD > A number is read into 45 bits, three words of 15, and NAME's first word counts what runs over. Without a point
+05BD > it is an integer, up to 32767, and E is no part of it: 1E3 is error OP (seen). With one it is a real: the
+05BD > decimal exponent, less the digits after the point, is worked off by tens, and the fraction shifted up.
+05BD CONSTANT
+05C5 INTCONST
+05C9 ; a constant is in the table once
+05CC NEWINT
+05D3 INTTYPE
+05D5 REALNUM
+05D9 ; the fraction's digits, counted
+05DB ; E, a sign, the exponent
+05E5 REALSIGN
+05E8 REALEXPT
+05EA REALSCAL
+05F0 REALTEN
+05F6 ; past 8 bits
+05FE HAVECON
+0600 NEWREAL
+0609 REALTYPE
+060A ENDCON
+060C TENMORE ; times ten
+0614 TENLESS ; over ten
+0619 EXPDIG
+
+# ---- 0625 after an operand
+0625 OPERATOR
+063C ; = goes on the stack whatever waits there, so that A=B=C stores in B first
+0646 ; an up arrow (now ^) is ** (seen)
+0649 ERROP
+064B OPNOW
+064C OPLEFT
+064D INPAR ; what the innermost ( is: a function's, an array's or neither
+064E UNARYMIN
+064F PUSHOP
+0651 PUSHBIN
+0657 ISEQUAL
+065A EXPRDONE
+065A ; = has been seen and no store made
+0660 ISCOMMA ; between arguments or subscripts; anywhere else it ends the expression
+0665 ISEND
+0666 ; a function's ( or an array's still open is MR; a plain one finds no routine in REDUCE, and is OP (seen)
+066B ISTIMES ; or **
+0672 ISPOWER
+0673 COMPNEXT
+0675 COMPARE ; the operator's priority against the one waiting
+0679 ; a comma waits behind a comma
+0680 REDUCE
+0692 ; to its routine
+0695 > A ) with a ( waiting drops the pair. With none it ends the expression, which is how an IF's is found, and why
+0695 > X=Y) is no error (seen).
+0695 ISCLOSE
+069D CLOSEIT
+06A4 CLOSESUB
+
+# ---- 06A9 numbers
+06A9 NUMRET
+06AA TIMESTEN ; NAME, a fraction of three words, times ten and the digit in RESULT added
+06C0 TIMESFIT
+06C5 NUMBACK
+06C7 TIMESOVR ; over 45 bits: a place right, and one in the exponent
+06DA OVERTEN ; over ten
+06E8 DIVTEN
+06EA SHIFTUP ; up till the first bit is a one
+06F0 ; 0.0
+06F3 SHIFTMOR
+06F4 SHIFTONE
+070A DIGITS ; clear NAME and read digits into it
+0710 MOREDIGS
+0711 DIGNEXT
+0713 DIGEND
+0715 DIGADD
+071B ISDIGIT ; back to the call with a digit, its value in RESULT; past it with something else
+
+# ---- 0725 temporaries, labels
+0725 TEMPRET
+0726 > TEMP: a temporary, 30AE and a number. They are used over again: a statement counts its own from 1. A DO's have to
+0726 > last as long as it does and are counted apart, but also from 1, so the two have the same entries: in
+0726 > DO 10 I=1,K*2 the limit is lost to the first temporary the statements inside use (seen, a loop of 4 run 15 times).
+0726 TEMP
+072D TEMPFIND
+0733 TEMPINT ; an integer until the operation says
+073A TEMPNEW
+0742 TEMPAT
+0745 TEMPDO
+0749 TEMPTYPE
+074A LABREF ; read a label and put out its entry's address
+074D LABRET
+074E GETLAB ; read a label: its entry in A, made if it is new
+0751 GETLDIG
+0757 GETLFIND
+075C GETLBACK
+075E GETLNEW
+0767 MINUS0 ; 8000: not defined
+076A GETLADD
+
+# ---- 0774 putting out code
+0774 EMIT ; put out the word behind the call
+0776 STACKTOP
+0778 PUTRET
+0779 PUTWORD ; put out A
+077A PUTCODE
+077A ; nothing more once there was no room, and nothing under PREP
+0781 ; STOP goes in all the same
+0785 ; 15 words are kept between code and symbols
+0786 PUTROOM
+078A ; error SZ comes once
+078D FULL
+078E PUTBACK
+0791 EMITOPND ; put out the operand behind the call
+0793 CONTIN ; positive: C, continuation cards
+0794 PUTOPND ; put out the operand in A, by the kind of its entry
+0797 ; an integer constant: past its first word
+079B ; reached through an address?
+07A0 PUTCON
+07A3 PUTADDR ; the top bit, and a subscripted element's temporary or where the parameter's or COMMON's address is
+
+# ---- 07AA characters
+07AA NEXTCHAR ; the next character that is no blank, into A and CHAR
+07AD NEXTLOOK
+07B2 ANYRET
+07B3 ANYCHAR ; the next character
+07B5 ANYREAD
+07B8 CARDPTR ; the byte address of the next character
+07BE ANYBACK
+07C0 CARDEND ; at the end of the card
+07C3 ; with C, look at the next one: PREP keeps this one first
+07CA ; column 6
+07CF ; go on from column 7
+07D0 ENDCHAR
+07D2 STACKRET
+07D3 PUSH
+07DA OPLEFT2
+07E4 STACKBAC
+07E6 POP
+
+# ---- 07F7 END
+07F7 DOEND ; put out a STOP, whatever the program ends in
+07F8 STOPOP
+07F9 ; list END's card
+07FF ; are all the DOs closed?
+0800 > Work space: the operands and operators pushed by PUSH go up from here, two words each, and the open DOs, two
+0800 > words each, down from 0846 (DOTOP). Neither is checked against the other.
+0800 STACK
+
+# ---- 0846 the names known
+0846 > The functions, as symbols: type and first character, four characters more, and the operation in the library.
+0846 > IAND IOR IEOR NOT ABS IABS SIGN ISIGN EXP ALOG SIN COS SQRT ATAN ISWCH FLOAT IFIX.
+0846 FUNCS
+088A ; a search for a name passes over the statements, to 0CFE
+088B > The statements: the last word is the routine's address. COMMON DIMENSION LOCAT FORMAT END RETURN GO GOTO IF
+088B > CONTINUE CALL DO PAUSE REWIND BACKSPACE ENDFILE READ WRITE PRINT SUBROUTINE STOP. Five characters of a
+088B > name are all there are. There is no FUNCTION (seen: it is taken for a name).
+088B STNAMES
+
+# ---- 08E1 division
+08E1 DIVRET
+08E2 DIVIDE ; 15 bits by ten, five quotient bits at a time; REMAIN brings in the word above's remainder and has this one's
+08E9 DIVLOOP
+08EB DIVFIVE
+090A DIVCOUNT ; and a plain 2
+090B DIVLEFT
+090C DIVISOR ; ten, at the top of the bits left
+090D REMAIN ; in PUNCH, the end of the block
+
+# ---- 090F END's pass
+090E KEEPBITS
+090F > ENDPASS: DN if a DO is open; then every symbol is looked at. A label with no address is error LA, and labels,
+090F > variables and arrays lose the first character of their names, and with it their flags, so that the next program
+090F > does not find them; constants, functions and subroutines keep theirs and are shared.
+090F ENDPASS
+0911 ; the one open is not closed
+091C DNCODE
+091D ENDNEXT
+091E ENDLOOK
+0923 ; a label?
+0926 ENDBLANK
+0927 ; not a constant or a function
+092E ; the end of the table
+0931 ENDERRS
+0932 ENDBACK
+0934 ENDPREP
+0937 ENDLABEL ; its number, if it was never defined
+093E ENDCLEAR
+0941 LACODE
+
+# ---- 0942 tape statements
+0942 > REWIND, BACKSPACE and ENDFILE differ in the address of PTIOS's routine, which the library goes to when the
+0942 > program is run. On paper tape none does what its name says, or comes back (see runs.py).
+0942 code
+0942 DOREWIND
+0944 code
+0944 DOBACKSP
+0946 code
+0946 DOENDFIL
+0947 TAPEPUT
+094B code
+094F TAPEOP
+0956 PTREWIND
+0957 PTBACKSP
+0958 PTENDFIL
+
+# ---- 0959 cards and the listing
+0959 READRET
+095A READCARD ; list the card before if it was not, then read one that is no comment
+095B READHOLD ; SENSE 3 up holds it
+095F ; so with L a card is listed when the next is wanted, or END is done
+0964 READCNT
+0967 READWAIT
+096A ; mark its end
+096F ; an empty one does not count
+0974 ; its length, for the listing
+0976 LISTRET
+0977 LISTCARD
+0979 ; no listing asked for, or PREP, where the card was typed
+097F LISTIT
+0980 LISTBACK
+0982 READDONE
+0987 ; C or * in column 1
+098C READBACK
+098E COMMENT ; PREP keeps it
+0992 PRRET
+0993 PRINT ; the line at LINE on unit 3; not with SENSE 0 up
+0995 PRSAVE
+0996 PRSTART
+0998 PRWAIT
+099B PRBACK
+099D DOIO ; to PTIOS, the return address in the index as it was
+099F LISTOWED ; not 0: a card is read and not listed
+09A0 LOWDIGIT
+09A1 DIGZONE
+09A2 LINELEN ; words in the line
+09A3 LINE ; the card, or an error to print: its code, then the number
+09A4 LINENUM1
+09A5 LINENUM2
+09A6 LINENUM3
+09C7 ; the end mark of a card of 72 characters
+09C8 CARDBYTE ; LINE's byte address
+09C9 > The file tables, PTIOS's X'44' being called with one's address: where the words are, with the top bit set while
+09C9 > the transfer goes on, the address of their count, the unit and the function, and where a read ended.
+09C9 LISTFILE ; unit 3
+09D1 SRCFILE ; the source
+09D3 SRCUNIT ; unit 2 for G, unit 7 for PREP
+09D5 SRCEND
+
+# ---- 09D9 error messages
+09D9 PRERR ; print the code at LINE and the number in A
+09E9 ; with SENSE 0 up nothing is said
+09EC PUNBLANK ; 128 blank frames, straight to the teletype
+09F0 PUNWAIT
+09F8 > REPORT: with no listing, a code and its card's number are kept, ten at the most (seen), for END to print. With L, or
+09F8 > under PREP, the error is printed at once: the code, dots, and an arrow under the last character read. Either way
+09F8 > the statement's symbols are dropped and it goes on to the next card.
+09F8 REPORT
+0A02 ; is there room for it?
+0A0C ERREND
+0A0E GIVEUP
+0A10 CARDNUM ; cards read
+0A11 > An error found at the card's end goes on to STMT without reading a card. That is right with C, which has read
+0A11 > the next one. Without it the rest of the buffer is taken for a statement, and gives a second error (seen).
+0A11 REPNOW
+0A1B REPATEND
+0A22 ARROWRET
+0A23 ARROW
+0A2F ; dots as far as the character
+0A31 ARRDOTS
+0A35 ; then the arrow, and a blank to make the word up
+0A3E ARRWAIT
+0A43 ARRBYTE ; ARRLINE's byte address
+0A44 DOTS
+0A45 ARRCOL
+0A46 ERRCODE ; in PRERRS, the next one to print
+0A47 ARRFILE ; unit 3
+0A4F ERRTAB ; ten errors: the card's number and the code
+0A63 ERRFULL
+0A64 ARRLINE ; the code, and the dots
+0A89 ARRLEN
+0A8A NEXTDIG ; the last digit of NUMLEFT, or a blank if there is no more; NUMLEFT over ten
+0A90 DIGDIV ; a tenth, by shifts
+0AA4 NUMWAS
+0AA5 NUMLEFT
+0AA6 ONEHI
+
+# ---- 0AA7 PREP's store
+0AA7 KEEPRET
+0AA8 > KEEPCARD: PREP puts each card it accepts where the code would go, downward from the top: its length, then its
+0AA8 > words. When fewer than 100 words are left above the symbols, the cards so far are punched (seen).
+0AA8 KEEPCARD
+0AB1 KEEPIT
+0ABD KEEPWORD
+0ACC ; the card's end mark becomes a blank
+0AD3 KEEPAT
+0AD4 KEEPROOM
+0AD5 KEEPTO
+0AD6 LINEADDR
+0AD7 CMDFILE ; unit 1, two words
+0ADF PUNRET
+0AE0 PUNCARDS ; pause, punch the cards kept on unit 5, and pause again; the store is empty
+0AEA PUNNEXT
+0AF7 PUNHOLD
+0AFB PUNFILE ; unit 5
+0B03 PUNAT
+0B04 PUNDONE
+0B07 OPPAUSE ; the operator's pause: SENSE 3 up, then down
+0B0A PAUSEDN
+
+# ---- 0B0D COMMON
+0B0D > COMMONS: the storage for COMMON, a block behind the symbols, and each name's address in it in the order of the
+0B0D > statement. The block stays where the first program compiled has it, and the next program's COMMON is laid over it
+0B0D > from the beginning whatever the names (seen, S and P in FORMS and SET).
+0B0D COMMONS
+0B0D ; a subroutine does not set where the program starts
+0B12 ; is there a block yet?
+0B1A COMNAME
+0B28 ; past the symbols? then they go on behind the block
+0B32 COMDONE
+0B34 SYMWAS ; and ENDPASS's place in the table
+0B35 COMSTART
+0B36 COMAT
+0B37 SKIPBIT
+0B38 COMLIST ; the first name on the list; 8000, no COMMON; 0, done
+0B38 data
+
+# ---- 0B39 the errors
+0B39 PRERRS ; at END: the errors kept
+0B3B PRERNEXT
+0B41 PRERONE
+0B46 ERRSTART
+
+# ---- 0B4A the punch
+0B4A PUNBRET
+0B4B > PUNCH, first word, last word: a block of core on unit 5 as PTIOS's loader reads one, two records: the address,
+0B4B > then the words and behind them their checksum, which is put in core in the word after the last.
+0B4B PUNCH
+0B5A SUMBYTE ; add the bytes up
+0B65 ; and fold the sum into eight bits
+0B6D ADDRWAIT
+0B72 WORDWAIT
+0B77 ADDRFILE
+0B7F WORDFILE
+0B87 WORDCNT
+0B89 BYTECNT
+0B8A SUM
+0B8B LOWBYTE
+
+# ---- 0CFD the program compiled
+0CFD > What is compiled starts here and goes up, and B punches it from here. It is past the library's last word, 0CF6,
+0CFD > so loading the library leaves it alone.
+0CFD MAINPROG ; where the main program's code starts
+0CFE CONST1 ; the integer 1, for a DO without a step
+0D00 CONST3 ; the integer 3, PRINT's unit
+0D02 FREE ; the program's own symbols

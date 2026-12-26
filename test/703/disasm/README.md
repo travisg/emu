@@ -83,8 +83,8 @@ and comparing with what the other fifteen executed.
   by which of the loader's entries into X'80' started the program in core.
   Every word either ran is an instruction on the tape or a cell it plants
   one in, as the library does with its shift counts. The library interprets
-  what the compiler makes: the compiled program sits from X'CFD' up, past
-  the library's last word, and no word there ran.
+  what the compiler makes: the symbols from X'CFD' up, past the library's
+  last word, and the code from near the top of core down. No word there ran.
 
 ## SYM I, routine by routine
 
@@ -98,6 +98,17 @@ routine they lead to. The names are made up, Raytheon's not being known.
 `runs.py` were made for it: with them 1,937 words of the program have run and
 44 more are reached only by reading. `../README.md` lists what they showed
 that someone writing for SYM I should know.
+
+## The FORTRAN compiler, routine by routine
+
+`fortran.asm` has pass 1 in the same way: names (made up), a line for every
+routine and most cells, blocks over the harder parts, and at the top how the
+compiler goes and what its code is made of, which is what the library reads.
+"(seen)" rests on the sessions in `runs.py`, of which `forms`, `mistakes` and
+`prep` were made for it: all but 19 of the 2,196 instructions have run, and
+those are nearly all the loops that wait for a device or a switch. The few
+things seen only by hand say so. `../README.md` has the commands, the error
+codes and the traps for someone writing FORTRAN for it.
 
 ## Limits
 
@@ -114,5 +125,5 @@ that someone writing for SYM I should know.
 ## Not yet
 
 Pass 1 -- routine boundaries, a call graph, a name and a line for every
-routine -- for Conversational FORTRAN's compiler and library, and for PTIOS,
-whose own SYM source has the names.
+routine -- for Conversational FORTRAN's library, and for PTIOS, whose own SYM
+source has the names.

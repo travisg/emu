@@ -35,8 +35,8 @@ library's teletype reads, the source threaded on the reader first, and
 SENSE 3 up and down at each program's operator pause. `statements` compiles
 a program with every function in the compiler's table and its statements
 but four, and a subroutine, then runs it four times, a fresh library each
-time, with each of the library's trace settings. Of the statements, LOCAT's
-form is not known, and the three for positioning a tape stop on paper tape:
+time, with each of the library's trace settings. LOCAT is in `forms`; the
+other three, for positioning a tape, stop on paper tape:
 REWIND at a HLT in PTIOS (000E), ENDFILE in its wait for the punch (006D),
 and BACKSPACE by going to X'80'. `errors` compiles a program of errors,
 types statements at PREP, punches with B, starts again with I, and runs a
@@ -45,6 +45,14 @@ was found to take: PREP straight after a compile with errors, before an I,
 was still in PTIOS's transfer loop when the session gave up on it, and a
 CALL of a subroutine never compiled sends the library off into empty
 memory, so neither is in a session.
+
+The sessions after those are for what they left unrun. `forms` compiles FORMS,
+with a subroutine ahead of it and one behind, and runs it: LOCAT, continuation
+cards, the forms an expression and a DO can take, and some that go wrong
+without an error. `mistakes` has each of the compiler's error codes but RT, DN
+and LA, which `errors` has, an error with a listing, and the listing cut off by
+SENSE 0. `prep` types FORMS and SET at PREP, then more cards than it has room
+for, which it punches in batches.
 
 SYM I is driven over the debug port as test/run_ray703_sym_test.py drives
 it (that module doc says what was read of how to run it): directives at its
@@ -442,6 +450,157 @@ MISSING = """\
 """
 PREP = ['      I=3', '      X=I+', '      Y=X*2.', '      END']
 
+# what STATEMENTS leaves out, for `GC`: LOCAT, continuation cards, the forms
+# an expression takes, transfers without a format, subroutines without
+# arguments and compiled ahead of the program that calls them. It ends on a
+# card behind END, which C reads for.
+FORMS = """\
+      LOCAT LO(3),X'1800'
+      COMMON S(2)
+      DIMENSION A(3),B(2,3)
+C     A COMMENT
+*     ANOTHER
+      X=3.
+      Y=-X**2
+      Z=0.-X**2
+      WRITE (13,1) Y,Z
+      K=2
+      J=5
+      L=0
+      DO 10 I=1,K*2
+      M=J*3+1
+10    L=L+1
+      LO(2)=X'1F'
+      N=LO(2)+
+     *1
+      WRITE (13,2) L,M,N
+      L=0
+      DO20I=1,5,2
+      DO 20 J=I+0,K+3
+20    L=L+J
+      AB1CD=2.^3.+1.5E-3
+      AB1CE=(AB1CD+1.E+1)*(+X-1.0)/2.
+      I=4)
+      J=N=(I+3)*2-7/2
+      M=2**3**2
+      WRITE (13,2) L,I,J,N,M,-7/2
+      CALL SET(A(1),3)
+      CALL NONE
+      B(I-2,J-9)=A(I-1)
+      WRITE (13,1) AB1CD,AB1CE,
+     *B(2,2)
+      WRITE (5) A
+      IF=3
+      Q=4.25
+      R=4.25
+      DIMENSION Q(5)
+      WRITE (13,1) S(2),R
+      GOTO30
+      READ (6) A
+      REWIND 5
+      BACKSPACE K
+      ENDFILE 5
+      PAUSE Z12
+30    STOP 77
+1     FORMAT (5H REAL,
+     *3F12.4)
+2     FORMAT (4H INT,6I6)
+      END
+      END
+"""
+SET = """\
+      SUBROUTINE SET(C,N)
+      COMMON P(2)
+      DIMENSION C(3)
+      P(2)=N
+      DO 1 I=1,N
+1     C(I)=I*I
+      RETURN
+      END
+"""
+NONE = """\
+      SUBROUTINE NONE
+      RETURN
+      END
+"""
+
+# the error codes, ten to a compile, which is all the compiler keeps
+MISTAKES = ["""\
+      COMMON A(2)
+      COMMON B
+      DIMENSION C(16384)
+      DIMENSION D(200,200)
+      DIMENSION E(2,20000)
+      LOCAT F(5),X'200'
+      LOCAT F(5)
+      LOCAT F(5),5
+      SUBROUTINE S(G(3))
+      DIMENSION H(1,2,3)
+      LOCAT F(5),X'12'3
+      END
+""", """\
+      DIMENSION C(3)
+      X=C
+      IF X) 10,10,10
+      DO 10 I=1,X
+      I=I**X
+      WRITE (X,1) I
+      DO 10 I=1
+      X=1.E99
+      X=1.E40000
+      I=40000
+      X=X'1
+      END
+""", """\
+      GO TO 10 X
+10    CONTINUE X
+      GO TO 100000
+100000 X=1.
+      GO TO X
+      IF (I) 10,10,10 X
+      WRITE (5) Q
+      X+1
+      I J=4
+      I=1
+      X=I(3)
+      END
+""", """\
+      SUBROUTINE T(X)
+      SUBROUTINE T(X)
+      SUBROUTINE U X
+      DIMENSION T(3)
+      X=(Y=1.)
+      SIN(X)=1.
+      X=1.+2.)*3.
+      X=ABS(1.+(2.+3.)
+      X=(1.
+      PAUSE 12345
+      X=1E3
+      IF (X) 10,10
+      END
+"""]
+FULL = """\
+      DIMENSION A(1530)
+      A(1)=1.
+      I=2
+      I=3
+      END
+"""
+TOO_BIG = """\
+      DIMENSION A(5000)
+      A(1)=1.
+      END
+"""
+LISTED = """\
+      X=I+
+      I=1
+      X=+*2.
+      END
+"""
+# PREP goes by the same statements and compiles nothing; PC takes
+# continuation cards
+CHECKED = [line for line in FORMS.splitlines() if 'LOCAT' not in line and 'LO(' not in line]
+
 # name: steps. A step is ('load', 'compiler' or 'library') at the loader;
 # a command or a line for the teletype's next read, with a source for the
 # reader threaded first; ('data', TEXT) for a data tape on the reader; or
@@ -454,6 +613,14 @@ FORTRAN_SESSIONS = {
                    ('load', 'library'), ('data', DATA), ('N',), ('G',), ('loader',)],
     'errors': [('load', 'compiler'), ('G', ERRORS), ('I',), ('P',)] + [(line,) for line in PREP] +
               [('B',), ('I',), ('G', MISSING), ('E',), ('load', 'library'), ('G',), ('E',), ('loader',)],
+    'forms': [('load', 'compiler'), ('G', SET), ('GC', FORMS), ('G', NONE), ('BT',), ('E',),
+              ('load', 'library'), ('G',), ('loader',)],
+    'mistakes': [('load', 'compiler')] + [('G', cards) for cards in MISTAKES] +
+                [('I',), ('G', FULL), ('I',), ('G', TOO_BIG), ('I',), ('GL', LISTED), ('sense', 1), ('GL', LISTED),
+                 ('sense', 0), ('E',), ('loader',)],
+    'prep': [('load', 'compiler'), ('PC',)] + [(line,) for line in CHECKED] +
+            [('Q',), ('P',)] + [(line,) for line in SET.splitlines()] +
+            [('P',)] + [('C     %-54d' % n,) for n in range(180)] + [('      END',), ('E',), ('loader',)],
 }
 
 
@@ -488,7 +655,7 @@ def fortran_session(name, steps, fifo, tmp):
         session.keyboard('PTIOS')
         session.type('AL')
         session.until('the loader', lambda at, device, function: at == harness_test.LOADER)
-        program = None
+        program, sense = None, 0
         for step in steps:
             if step[0] == 'load':
                 if program:
@@ -499,15 +666,19 @@ def fortran_session(name, steps, fifo, tmp):
                 for addr in SENSE3[program]:
                     emu.add_break(addr)
                 continue
+            if step[0] == 'sense':
+                sense = step[1]
+                emu.set_reg('SS', sense)
+                continue
             if step[0] == 'data':
                 session.tape(name + '.dat', harness_test.source_tape(step[1]))
                 continue
             while True:
                 at, device, function = session.stop()
                 if program and at == SENSE3[program][0]:
-                    emu.set_reg('SS', 8)
+                    emu.set_reg('SS', sense | 8)
                 elif program and at == SENSE3[program][1]:
-                    emu.set_reg('SS', 0)
+                    emu.set_reg('SS', sense)
                 elif step[0] == 'loader' and at == harness_test.LOADER:
                     break
                 elif at == harness_test.DOIO and device == harness_test.TELETYPE and function in (0x9, 0xb):
