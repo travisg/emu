@@ -69,6 +69,7 @@ roms/703/diag/390894B.bin       ce95757c9b9a0ad709ea0ac3f56992914e02df5722067023
 roms/703/diag/390403C.bin       0e77d9e983284ac24a213e0da21145b8631d9d2c37a8e83daf70680ef39f072a  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390403C.bin
 roms/703/diag/390332B.bin       238faa450ca8539415437222f5eb3fb68c5768579ac4c6338693134f36315821  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390332B.bin
 roms/703/diag/390443B.bin       adb163c55d8a49b836794a072db7f838877d49d8fbf0f164f317075c86d650f9  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390443B.bin
+roms/703/diag/390444B.bin       1384bc138f7f1fdd761437d4c3a9b55bb1313a1cd4503f6cc627f493f60b61a9  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390444B.bin
 
 # Kaypro floppy: CP/M 2.2 with MBASIC and games.
 # The original source is a Kaypro II disk image, which has been converted to a raw floppy image.

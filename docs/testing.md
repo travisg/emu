@@ -58,7 +58,7 @@ No operating instructions for them are at hand, so what the switches mean is rea
 
 Three things it has to know: the tests go on while a name prints, so a halt comes before the paper shows how far it got; the second instruction composite prints one name in 65,536 and is counted at breakpoints instead; and that tape is run with one word changed, a jump its 16K block makes back to its own start where the 4K and 8K blocks go on, which no machine with all 32K of core gets out of (the harness's entry for it has the addresses).
 
-The multiply/divide option is on no tape. The punch and reader test, 390444B, is a program for X-RAY's I/O entries and has not been run; `test/703/README.md` says what was tried. `DIAG_CONTROL=constant`, `=unpatched` and `=memory` are its negative controls.
+The multiply/divide option is on no tape. The punch and reader test, 390444B, is a program for X-RAY's I/O entries, so it has a harness of its own: `make -C test ray703-punch-test` (`test/run_ray703_punch_test.py`, local as these are) runs it under X-RAY on the teletype's punch and reader, and again on the high speed ones under an X-RAY it assembles from the listing with those switched in, one word changed for the reason its module doc gives. `PUNCH_CONTROL=frame` and `=unpatched` are its negative controls. `DIAG_CONTROL=constant`, `=unpatched` and `=memory` are its negative controls.
 
 ## 703: Raytheon's FORTRAN, math library and SYM I
 

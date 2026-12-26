@@ -177,6 +177,21 @@ switch 2. The primary instruction diagnostic, 390392C, first checks the
 switches themselves: all up and RUN to its first halt, all down and RUN to
 its second, then the options.
 
+The eleventh, 390444B, is the paper tape punch and reader test, and wants
+X-RAY under it:
+
+    make -C test ray703-punch-test
+
+It punches the 256 frames 00 to FF, halts for the tape to be moved to the
+reader and compares what comes back. It passes on the teletype's own punch and
+reader, which X-RAY as listed gives it, and on the high speed ones, under an
+X-RAY assembled from the same cards with `NPCH` and `NPTR` set to `YES`. That
+build is changed in one word: before it starts a device the driver waits for
+bit 0 of its status to clear, and the 706 User's Manual's reader, which is the
+one emulated, keeps that bit set until it is started. The hardware of early
+1968 may have differed; nothing at hand says.
+`../run_ray703_punch_test.py` has the session.
+
 ## FORTRAN and the math library
 
     tools/fetch-roms.py                  # the tapes, into roms/703/tapes
@@ -309,18 +324,6 @@ Roughly in the order that unblocks the most.
 
 ### 1. Emulator gaps
 
-- **Raytheon's punch and reader test, 390444B, is not run.** It is a program
-  for X-RAY's I/O entries -- `JSX` through 42, 44 and 46 with a file table,
-  logical unit 13 for the console, 5 to punch and 4 to read -- which prints
-  its name, halts for the operator, punches 256 frames, halts for the tape
-  to be moved to the reader, and reads it back. X-RAY as
-  listed gives units 4 and 5 the teletype, whose reader and punch are here
-  (`tape 1`, `ttypunch`), so it may run there off `AL` and `T` as it is; that
-  has not been tried. On the high speed punch and reader it wants an X-RAY
-  with those: the listing was assembled with neither, PTIOS has no entry at
-  42, and which devices the museum's later X-RAY tape (`XRAY.bin`, not in the
-  manifest; started at 26A it answers `D 0040,0050`) gives the two units is
-  not known.
 - **X-RAY's I/O monitor is run as far as its directives use it.** What a
   program could ask of it and none here has: `WEOF` (50), an end action in the
   FIOT, the error return from `STAT`, and the dummy unit.

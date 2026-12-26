@@ -1078,7 +1078,7 @@ PAGE 25     TTY AND HSPT OUTPUT DRIVER AREA
                               946           TRUE  ISHARE=YES
                               947   DINS    DATA  X'2C0',X'2D0',X'2E0'
                               948   FIOTS   RES   3
-                              949   SETIRI  DIN   X'C',0
+                              949   SETIRT  DIN   X'C',0
                               950           ENDC
                               951           TRUE  SYS=NMAS
 
@@ -1749,9 +1749,9 @@ PAGE 39     CONSTANTS AREA
                               1541          TRUE  PNCH=1
                               1542          CLB   X'C0'
                               1543          SNE                 SKIP IF NO PUNCH
-                              1544          DOT   X'C',?        YES TURN IT ON
+                              1544          DOT   X'C',2        YES TURN IT ON
                               1545          ENDC
-0 262 0 C03D  C 0 03D         1546          ORI   X200          BUILD BIN STATUS
+0 262 0 C03D  C 0 03D         1546          ORI   X200          BUILD DIN STATUS
 0 263 0 7264  7 0 264         1547          STW   $+1
 0 264 0 0000  0000            1548  WEE     DATA  0
 0 265 0 2800  2 1 000         1549          JSX   *0            RETURN

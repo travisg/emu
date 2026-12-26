@@ -129,7 +129,7 @@ MKDISC703    := ../tools/mkdisc703.py
 RAY703_ROMS  := ../roms/703
 RAY703_DISKS := ../disks
 
-.PHONY: ray703 ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-test ray703-basic-test ray703-disc-test ray703-boot-test ray703-dis-test ray703-asm-test ray703-diag-test ray703-math-test ray703-fortran-test ray703-sym-test ray703-disasm ray703-disasm-test ray703-listings ray703-verify ray703-xray-test ray703-boot-disc ray703-blank-disc
+.PHONY: ray703 ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-test ray703-basic-test ray703-disc-test ray703-boot-test ray703-dis-test ray703-asm-test ray703-diag-test ray703-math-test ray703-fortran-test ray703-sym-test ray703-disasm ray703-disasm-test ray703-listings ray703-verify ray703-xray-test ray703-punch-test ray703-boot-disc ray703-blank-disc
 
 ray703: ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-listings
 
@@ -239,6 +239,11 @@ ray703-test: ray703-demo
 # loading, linking and running a program off the teletype's tape reader.
 ray703-xray-test: ray703-listings
 	./run_ray703_xray_test.py
+
+# Raytheon's punch and reader test under that X-RAY, off the tape
+# tools/fetch-roms.py puts in roms/703/diag.
+ray703-punch-test:
+	./run_ray703_punch_test.py
 
 ray703-basic-test: ray703-basic
 	./run_ray703_basic_test.sh

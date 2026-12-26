@@ -282,6 +282,14 @@ lights, and characters read are printed".
   ratio — and with it the legibility — stays where it is, then re-read the
   right edge of the pages already done. Nothing load-bearing is out there, but
   attributions are worth having.
+- **Some of the untaken cards have been run.** With `NPCH` and `NPTR` set to
+  `YES`, and `PTRI` and `PCHI` defined, the deck assembles to 1,021 words with
+  the shared-level service loop and the two devices in the table, and
+  `make -C test ray703-punch-test` runs it. Two cards were settled by the film
+  and the sense for that: 949's label is `SETIRT`, as card 1280 has it (the
+  page prints other `T`s as `I`, `M.TDOT` on 933 among them), and 1544's
+  function is a `2` without its foot, the punch's motor on, as 1784's `3` is
+  off. The disk, tape, card and printer cards are still only read.
 - **Card 325 is punched without a closing quote**, `SYR0 EQU X'80`. The
   transcript has it as printed and nothing repairs it: the card is inside an
   untaken conditional, so no assembler, this one or Raytheon's, ever reads its

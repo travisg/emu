@@ -34,8 +34,8 @@ names are how far it got.
 390390C says nothing for thousands of passes and is watched with
 breakpoints instead, and it runs with one word changed: see its entry
 below. BRAINWASH (the memory test) and the teletype test print as they go.
-The punch and reader test, 390444B, is a program for X-RAY's I/O entries,
-and is not run (test/703/README.md says what was tried).
+The punch and reader test, 390444B, is a program for X-RAY's I/O entries;
+run_ray703_punch_test.py runs it.
 
 Negative controls, each of which must FAIL: DIAG_CONTROL=constant (the
 primary diagnostic with its all-ones constant zeroed, which halts in its
