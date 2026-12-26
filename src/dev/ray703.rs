@@ -162,6 +162,11 @@ pub struct Tty703 {
     /// 5-5.4.4) -- and the keyboard has the line again when it runs out.
     tape: Vec<u8>,
     tape_pos: usize,
+    /// What the ASR's own punch has punched, while it is switched on: "paper
+    /// tape is punched if the paper tape punch has been manually turned ON"
+    /// (706 UM 5-5.4.3). It takes everything the printer does, all eight
+    /// channels, an echoed key included. No function code reaches the switch.
+    punch: Option<Vec<u8>>,
     /// Which interrupt level this device signals.
     level: u8,
     /// Set by a read function or by a collecting DIN, cleared by anything
@@ -228,12 +233,13 @@ pub struct Tty703 {
 impl crate::snapshot::Snapshot for Tty703 {
     fn save(&self, w: &mut crate::snapshot::Writer) {
         let Tty703 {
-            console: _session, tape, tape_pos, level: _wiring, armed, echo, frame, tx_owed, tx_remaining,
+            console: _session, tape, tape_pos, punch, level: _wiring, armed, echo, frame, tx_owed, tx_remaining,
             rx_credit, char_cycles: _session_pacing, tape_cycles: _session_reader_pacing,
             fast_io: _session_flag, irq,
         } = self;
         w.bytes(tape);
         w.u32(*tape_pos as u32);
+        w.opt(punch, |w, p| w.bytes(p));
         w.bool(*armed);
         w.bool(*echo);
         w.opt(frame, |w, f| w.u8(*f));
@@ -246,6 +252,7 @@ impl crate::snapshot::Snapshot for Tty703 {
     fn load(&mut self, r: &mut crate::snapshot::Reader) -> Result<(), String> {
         self.tape = r.bytes()?.to_vec();
         self.tape_pos = r.u32()? as usize;
+        self.punch = r.opt(|r| Ok(r.bytes()?.to_vec()))?;
         self.armed = r.bool()?;
         self.echo = r.bool()?;
         self.frame = r.opt(|r| r.u8())?;
@@ -263,6 +270,7 @@ impl Tty703 {
             console,
             tape: Vec::new(),
             tape_pos: 0,
+            punch: None,
             level,
             armed: false,
             echo: false,
@@ -289,6 +297,27 @@ impl Tty703 {
     pub fn load_tape(&mut self, frames: Vec<u8>) {
         self.tape = frames;
         self.tape_pos = 0;
+    }
+
+    /// Switch the ASR's punch on, blank tape in it. One already on goes on.
+    pub fn punch_on(&mut self) {
+        self.punch.get_or_insert_default();
+    }
+
+    /// What the ASR's punch has punched, or None if it is off.
+    pub fn punched(&self) -> Option<&[u8]> {
+        self.punch.as_deref()
+    }
+
+    /// Switch the ASR's punch off and take its tape out.
+    pub fn punch_off(&mut self) {
+        self.punch = None;
+    }
+
+    fn punch_frame(&mut self, frame: u8) {
+        if let Some(p) = &mut self.punch {
+            p.push(frame);
+        }
     }
 
     /// Run at host speed instead of ten characters a second (`--fast-io`).
@@ -323,6 +352,7 @@ impl Tty703 {
                 // masking is what the MC6850 does too; nothing here tries to
                 // be clever about the NULs and RUBOUTs that pad a tape record.
                 self.console.put_char((val & 0x7f) as u8);
+                self.punch_frame(val as u8);
                 // The character appears on the terminal now and the printer
                 // reports it finished a character time later. Printing it at
                 // the completion instead would be just as defensible -- a
@@ -465,6 +495,7 @@ impl Tty703 {
                 // charging it again would let a typist block a program's
                 // output, which on a full duplex machine they cannot.
                 if self.echo {
+                    self.punch_frame(frame);
                     let c = frame & 0x7f;
                     self.console.put_char(c);
                     if c == 0x0d {
@@ -1855,6 +1886,31 @@ mod tests {
         tty.poll(0);
         assert_eq!(tty.din(FN_COLLECT), 0x80 | b'K' as u16, "the keyboard, marking");
         assert!(printed.0.lock().unwrap().is_empty(), "function 9 does not print what it reads");
+    }
+
+    /// The ASR's punch takes what the printer is sent, all eight channels,
+    /// and what is typed with the echo on -- while it is switched on.
+    #[test]
+    fn the_teletypes_punch_takes_what_is_printed_while_it_is_on() {
+        let mut tty = tty_with_input(b"A");
+        tty.set_fast_io();
+        tty.dot(FN_WRITE, 0x8a);
+        assert_eq!(tty.punched(), None, "off, as it is until the operator turns it on");
+        tty.punch_on();
+        tty.dot(FN_WRITE, 0xff8a);
+        tty.dot(FN_WRITE, 0x0012);
+        tty.punch_on();
+        assert_eq!(tty.punched(), Some(&[0x8a, 0x12][..]), "switching it on again loses nothing");
+        for _ in 0..4 {
+            tty.poll(1);
+        }
+        tty.din(FN_COLLECT_KEYBOARD);
+        for _ in 0..2 {
+            tty.poll(TTY_CHAR_CYCLES);
+        }
+        assert_eq!(tty.punched(), Some(&[0x8a, 0x12, 0xc1][..]), "the echoed key");
+        tty.punch_off();
+        assert_eq!(tty.punched(), None);
     }
 
     /// Under `--fast-io` the reader still takes a character time a frame, so

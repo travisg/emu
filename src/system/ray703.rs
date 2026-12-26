@@ -397,6 +397,18 @@ impl Bus for Ray703 {
         Ok(())
     }
 
+    fn tty_punch_on(&mut self) -> Result<(), String> {
+        self.tty.punch_on();
+        Ok(())
+    }
+
+    fn tty_punch_off(&mut self, path: &Path) -> Result<(), String> {
+        let tape = self.tty.punched().ok_or("the teletype's punch is off")?;
+        crate::snapshot::write_new_file(path, tape)?;
+        self.tty.punch_off();
+        Ok(())
+    }
+
     fn save_state(&self, w: &mut crate::snapshot::Writer) -> Result<(), String> {
         use crate::snapshot::Snapshot;
         let Ray703 { core, tty, mux, reader, punch, disc, tod, preset: _boot } = self;
@@ -686,6 +698,13 @@ mod tests {
         std::fs::remove_file(&out).unwrap();
         sys.save_tape(&out).unwrap();
         assert_eq!(std::fs::read(&out).unwrap(), [0x01], "the refused tape was still in the punch");
+        assert!(sys.tty_punch_off(&out).unwrap_err().contains("off"), "the teletype's punch is another");
+        sys.tty_punch_on().unwrap();
+        sys.io_write16(0xee, 0x8a);
+        assert!(sys.tty_punch_off(&out).is_err(), "never over a file that is there");
+        std::fs::remove_file(&out).unwrap();
+        sys.tty_punch_off(&out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), [0x8a]);
         std::fs::remove_file(&out).ok();
     }
 

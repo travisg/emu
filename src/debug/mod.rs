@@ -62,6 +62,8 @@
 //! | `savedisk DRIVE PATH` | `ok` | the disk in DRIVE (a letter, or a number: the 703's disc unit) to a new file at PATH; never over a file that is there. How a disk a restore put back in memory is kept |
 //! | `tape READER PATH` | `ok` | thread the file at PATH, a frame to the byte, through paper tape reader READER (a number; the 703: 0 the high speed reader, 1 the console teletype's own); the reader goes on doing whatever the program had it doing |
 //! | `savetape PATH` | `ok` | tear off what the paper tape punch has punched and write it to a new file at PATH; never over a file that is there, and then the tape stays in the punch |
+//! | `ttypunch on` | `ok` | switch on the punch in the console teletype, as its operator did: it punches everything the teletype prints from here on, all eight channels, echoed keys included (the 703) |
+//! | `ttypunch off PATH` | `ok` | switch it off and write its tape to a new file at PATH; never over a file that is there, and then it stays on; `err` if it is off |
 //! | `snapshot PATH` | `ok` | the whole machine into the file at PATH (the rest of the line); see `crate::snapshot` |
 //! | `restore PATH` | `ok`, then `! stopped reason=restore` | the machine back as the snapshot at PATH has it, halted; breakpoints and watches stay, the history is emptied; `err` with the reason, and the machine as it was, if the snapshot is not of this machine or will not load |
 //! | `backlog` | `ok TEXT` | the last 16 KiB of guest output, escaped |
@@ -162,6 +164,10 @@ pub enum DebugOp {
     LoadTape { reader: usize, path: PathBuf },
     /// What the punch has punched, torn off and written to a new file.
     SaveTape(PathBuf),
+    /// The punch in the console teletype switched on, or off and its tape
+    /// written to a new file.
+    TtyPunchOn,
+    TtyPunchOff(PathBuf),
 }
 
 /// A request and the channel its reply goes back on.

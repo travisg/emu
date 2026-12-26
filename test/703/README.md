@@ -76,13 +76,39 @@ Things worth knowing at the console:
   parses as something else entirely and prints one unexplained line.
 - **All arguments are hexadecimal**, leading zeroes optional, and only the last
   four hex digits of an argument are used.
+- **RUBOUT takes back a character and the left arrow (`_`) the whole line**; the
+  line then starts over with its own line feed.
 - **A wrong directive gets you `??`** and X-RAY asks for another line.
 - **Ctrl-D exits** the emulator.
 - Output is paced by an interrupt per character, so a long dump takes a moment
   to appear. Wait for it rather than assuming it hung.
-- The rest of the command set is documented in the **front matter of the PDF**
-  -- the thirty pages ahead of Appendix A, which are not transcribed. Read them
-  rather than guessing; that is where the comma came from.
+
+The directives, from the front matter of the PDF; `make -C test
+ray703-xray-test` drives every one. An address is a word's.
+
+| directive | what it does |
+|---|---|
+| `D a,b` | dump `a` to `b` inclusive, whole lines of eight |
+| `H a,n,n,...` | store words from `a` on; `a` of 8000 or more goes on behind the last `H`. The line is at most 54 characters |
+| `BBa,n,c` | store `n` in `c` words from `a` |
+| `P a,b` | punch `a` up to but not including `b` as an absolute tape without a check word |
+| `AL` | load an absolute tape |
+| `T a` | start at `a`; with no address, at whatever RBEG (55) holds |
+| `DAxxxxxxxx` | eight characters into the date, 5D-60 |
+| `IDxxxxxxxx` | eight characters into the program's name, 61-64 |
+| `IOa,b` | unit `a` to the device of unit `b`; nothing in this build, which has only the teletype |
+| `IL`, `CL`, `ET` | the relocating loader's, below: with no loader in core they jump into nothing |
+
+Nothing stops `H` and `BB` from writing over X-RAY, which is at 18-3B9; the
+manual's own example of `BB`, 300 for 100 words, does. A program dumps core
+with `JSX 56` and two words, the addresses.
+
+**`P` halts before it punches**, for the teletype's punch to be switched on.
+At the debug port, or the emulator's own console on Ctrl-]:
+
+    ttypunch on
+    run                             # and when X-RAY is back at its prompt
+    ttypunch off prog.tape
 
 ## Loading a program under X-RAY
 
@@ -281,41 +307,28 @@ of disk and mag-tape driver have nothing printed to check them against.
 
 Roughly in the order that unblocks the most.
 
-### 1. Drive X-RAY's other commands
-
-`D`, `AL`, `T`, `IL`, `CL` and `ET` work. `P`, `H `, `BB`, `DA`, `ID` and `IO`
-have not been tried, and a wrong word in
-a routine nothing has executed is still a wrong word. Driving each command is
-the cheapest remaining check on the transcription: a single `D` executes 262
-distinct words against 195 for the boot alone.
-
-**Use the documentation, do not guess the syntax.** The front matter of the
-X-RAY PDF — the thirty pages ahead of Appendix A, which are not transcribed —
-gives every directive's input format. Directives are two characters, all
-arguments are hexadecimal, and every one must be preceded by a line feed and
-followed by a carriage return.
-
-### 2. Emulator gaps
+### 1. Emulator gaps
 
 - **Raytheon's punch and reader test, 390444B, is not run.** It is a program
   for X-RAY's I/O entries -- `JSX` through 42, 44 and 46 with a file table,
   logical unit 13 for the console, 5 to punch and 4 to read -- which prints
   its name, halts for the operator, punches 256 frames, halts for the tape
-  to be moved to the reader, and reads it back. The reader and the punch it
-  wants are here (PTIOS and Conversational FORTRAN drive both); what it has
-  not had is an X-RAY to run under. The 1968 listing was assembled with no
-  punch, and PTIOS has no entry at 42. The museum's own X-RAY tape
-  (`XRAY.bin`, a later revision, not in the manifest) does run here --
-  written into core and started at 26A it answers `D 0040,0050` -- but
-  which devices it gives units 4 and 5 is not known, and the test has to be
-  loaded and started by X-RAY's own directives, which are in the listing's
-  untranscribed front matter: moving the program counter to the test while
-  X-RAY waited at its console got no further than X-RAY's own code.
-- **The punch and the readers take their tapes from the debug port only**
-  (`tape`, `savetape`); `ray703-ptb -r` is the one way onto the high speed
+  to be moved to the reader, and reads it back. X-RAY as
+  listed gives units 4 and 5 the teletype, whose reader and punch are here
+  (`tape 1`, `ttypunch`), so it may run there off `AL` and `T` as it is; that
+  has not been tried. On the high speed punch and reader it wants an X-RAY
+  with those: the listing was assembled with neither, PTIOS has no entry at
+  42, and which devices the museum's later X-RAY tape (`XRAY.bin`, not in the
+  manifest; started at 26A it answers `D 0040,0050`) gives the two units is
+  not known.
+- **X-RAY's I/O monitor is run as far as its directives use it.** What a
+  program could ask of it and none here has: `WEOF` (50), an end action in the
+  FIOT, the error return from `STAT`, and the dummy unit.
+- **The punches and the readers take their tapes from the debug port only**
+  (`tape`, `savetape`, `ttypunch`); `ray703-ptb -r` is the one way onto the high speed
   reader from the command line.
 
-### 3. More listings
+### 2. More listings
 
 Bitsavers has the Symbolic Program Editor (DN 390941E, with a full assembly
 listing in the same format and the same clean print), the I/O Monitor (DN

@@ -515,6 +515,15 @@ class Emu:
         """Tear off what the punch has punched, to a new file at `path`."""
         self.command('savetape %s' % path)
 
+    def tty_punch_on(self):
+        """Switch on the punch in the console teletype: it punches what the
+        teletype prints."""
+        self.command('ttypunch on')
+
+    def tty_punch_off(self, path):
+        """Switch it off, its tape to a new file at `path`."""
+        self.command('ttypunch off %s' % path)
+
     def snapshot(self, path):
         """The whole machine into the file at `path`."""
         self.command('snapshot %s' % path)

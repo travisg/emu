@@ -122,6 +122,15 @@ pub fn parse_in(line: &str, radix: Radix) -> Result<Command, String> {
         }
         return Ok(Command::Machine(DebugOp::SaveTape(path.into())));
     }
+    // and `ttypunch off`
+    if let Some(rest) = line.strip_prefix("ttypunch").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace)) {
+        let (switch, path) = rest.trim().split_once(char::is_whitespace).unwrap_or((rest.trim(), ""));
+        return match (switch, path.trim()) {
+            ("on", "") => Ok(Command::Machine(DebugOp::TtyPunchOn)),
+            ("off", path) if !path.is_empty() => Ok(Command::Machine(DebugOp::TtyPunchOff(path.into()))),
+            _ => Err("ttypunch takes on, or off and a path".into()),
+        };
+    }
     if let Some(rest) = line.strip_prefix("tape ") {
         let rest = rest.trim_start();
         let (reader, path) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
@@ -512,6 +521,8 @@ pub const HELP: &[&str] = &[
     "savedisk DRIVE PATH    the disk in a drive to a new file",
     "tape READER PATH       thread the file at PATH through paper tape reader READER (a number)",
     "savetape PATH          tear off what the punch has punched, to a new file",
+    "ttypunch on            switch on the console teletype's punch: it punches what is printed",
+    "ttypunch off PATH      switch it off, its tape to a new file",
     "snapshot PATH          the whole machine into a file",
     "restore PATH           the machine back from a snapshot, halted",
     "backlog                the last 16 KiB of guest output",
@@ -575,6 +586,8 @@ mod tests {
             ("savedisk a keep.img", Command::Machine(DebugOp::SaveDisk { drive: 0, path: "keep.img".into() })),
             ("tape 0 tapes/a b.bin ", Command::Machine(DebugOp::LoadTape { reader: 0, path: "tapes/a b.bin".into() })),
             ("savetape out.bin", Command::Machine(DebugOp::SaveTape("out.bin".into()))),
+            ("ttypunch on", Command::Machine(DebugOp::TtyPunchOn)),
+            ("ttypunch off a b.tape ", Command::Machine(DebugOp::TtyPunchOff("a b.tape".into()))),
             ("snapshot /tmp/a b.snap", Command::Machine(DebugOp::Snapshot("/tmp/a b.snap".into()))),
             ("restore x.snap ", Command::Machine(DebugOp::Restore("x.snap".into()))),
             ("backlog", Command::Backlog),

@@ -6,11 +6,11 @@
 # Use of this source code is governed by a MIT-style
 # license that can be found in the LICENSE file or at
 # https://opensource.org/licenses/MIT
-"""Load, link and run a program as an operator did in 1968: X-RAY EXEC and
-the relocating loader, both from the listings in test/703/listings, with
-every tape read by the machine off the teletype's reader.
+"""Drive X-RAY EXEC and the relocating loader as an operator did in 1968, both
+from the listings in test/703/listings, with every tape read and punched by
+the machine on the teletype. Two sessions, side by side.
 
-X-RAY alone is in core at the start. Its AL reads the loader's absolute tape,
+**The loader's** loads, links and runs a program. X-RAY alone is in core at the start. Its AL reads the loader's absolute tape,
 and from there X-RAY's IL, CL, ET and T are the loader's, entered through the
 three jumps at the top of the word page (7FD-7FF) and through RBEG (55). The
 program is two modules asm703.py --object writes:
@@ -42,14 +42,33 @@ What the software wants of its operator:
 - The loader has always asked for one record more than it needs, so a BELL
   follows each module for it to take, and another is the end of file.
 
+**X-RAY's own** is the directives that need no loader, each held to what the
+front matter of DN 390779 says it does, its own examples among them: H (hex
+correction, 53 characters of it, and on from the last H when the address is
+negative), BB (blank buffer), D, DA and ID, T with an address, the dump a
+program calls through word 56, `??` for what is no directive, and the
+teletype driver's two corrections, RUBOUT for a character and the left arrow
+for a line. IO does nothing in this build, which has no unit to assign. Last,
+P punches part of core on the teletype's punch, switched on at the halt P
+makes for it; the tape has to be right to the frame, and AL has to put it
+back.
+
+The left arrow is why the keyboard runs at its own speed here: the driver
+starts the read over with a DIN that drops whatever the teletype holds, and
+under --fast-io that is the line feed of the line typed next.
+
 Paced on breakpoints at X-RAY's prompt (266) and the routine each directive
 enters, at the teletype's own ten characters a second of machine time.
 
 Negative controls, each of which must FAIL: XRAY_CONTROL=checksum (a frame of
 MAIN's tape changed), =bell (no BELL behind MAIN for the read ahead),
-=unlinked (PART never loaded) and =answer (the wrong sum expected).
+=unlinked (PART never loaded), =answer (the wrong sum expected), =off (the
+teletype's punch never switched on) and =punched (a frame of the punched tape
+changed before AL reads it).
 """
 
+import concurrent.futures
+import contextlib
 import os
 import re
 import shutil
@@ -72,12 +91,15 @@ EMU_BIN = os.path.abspath(os.environ.get('EMU_BIN', os.path.join(ROOT, 'target',
 ROM_DIR = os.path.join(ROOT, 'roms', '703')
 LOG_FILE = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(HERE, 'ray703_xray_test.log')
 CONTROL = os.environ.get('XRAY_CONTROL', '')
-CONTROLS = ('checksum', 'bell', 'unlinked', 'answer')
+CONTROLS = ('checksum', 'bell', 'unlinked', 'answer', 'off', 'punched')
 TIMEOUT = float(os.environ.get('XRAY_TIMEOUT', '180'))
 
 # X-RAY: its prompt and AL's routine. The loader: where its tape begins, IL's
 # routine and CL's, and the halt behind an MS message.
 PROMPT, FILL, LOADER, RLOAD, LLOAD, MISSING = 0x266, 0x3a6, 0x545, 0x5d0, 0x5d8, 0x5f3
+# The words behind the halts AL makes for the reader to be stopped and P for
+# the punch to be switched on, and the date and the name.
+FILLED, PUNCH_ON, DATE, NAME = 0x3b8, 0x35b, 0x5d, 0x61
 # Where the loader puts the first module.
 BASE = 0x800
 
@@ -251,6 +273,12 @@ class Session:
         if reason == 'break':
             self.emu.remove_break(addr)
 
+    @staticmethod
+    def text(chars):
+        """Characters as they lie in core, two to a word."""
+        codes = [ord(c) | 0x80 for c in chars]
+        return [hi << 8 | lo for hi, lo in zip(codes[::2], codes[1::2])]
+
     def tape(self, name, frames):
         """Start a tape in the teletype's reader; no frames stops it."""
         path = os.path.join(self.workdir, name)
@@ -274,7 +302,7 @@ class Session:
         """Type a directive that comes back to X-RAY, and what it printed."""
         self.printed()
         self.emu.key('\n' + text + '\r')
-        self.emu.step()                 # off the prompt's own breakpoint
+        self.emu.step()                 # off the prompt, which is where it stops
         self.until(PROMPT, text)
         return self.printed().replace('\n' + text + '\r\n', '', 1)
 
@@ -302,7 +330,7 @@ def expect(what, have, want):
         raise Failed('%s printed %r, not %r' % (what, lines, want))
 
 
-def run(workdir, log):
+def load_and_link(workdir, log):
     main, at = assemble(workdir, 'main', MAIN % {'size': len(LINE) // 2, 'count': COUNT, 'line': words(LINE)})
     main = link(main, {'COUN': at['COUN']}, {'TOTL': at['CALL2']})
     part, its = assemble(workdir, 'part', PART)
@@ -320,14 +348,11 @@ def run(workdir, log):
     # up to the image's carriage return: the operator stops the reader there
     loader = loader[:loader.index(image) + len(image) + 1]
 
-    emu = Emu.spawn([EMU_BIN, '-s', 'ray703', '-r', os.path.join(ROM_DIR, 'xray.bin'), '--no-throttle'], log=log)
-    try:
-        session = Session(emu, workdir, log)
-        session.until(PROMPT, 'starting X-RAY')
-
+    with xray(workdir, log) as session:
+        emu = session.emu
         session.directive('AL', FILL)
         session.tape('loader.tape', loader)
-        session.until(0x3b8, 'AL', reason='hlt')
+        session.until(FILLED, 'AL', reason='hlt')
         want = {origin + i // 2: image[i] << 8 | image[i + 1] for i in range(0, len(image), 2)}
         have = session.core(origin, len(want))
         compare('the loader', dict(zip(sorted(want), have)), want)
@@ -351,7 +376,81 @@ def run(workdir, log):
         if CONTROL == 'answer':
             total ^= 1
         expect('T', session.run_directive('T '), [LINE.rstrip(), '%04X' % total])
-        return len(want), len(core), total
+        return '%d words of loader and %d of program, %04X printed' % (len(want), len(core), total)
+
+
+def commands(workdir, log):
+    def dumped(addr, contents):
+        """A dump's line."""
+        return '%04X  %s' % (addr, '  '.join('%04X' % w for w in contents))
+
+    with xray(workdir, log) as session:
+        def do(text, printed=(), at=None, core=()):
+            """A directive: the lines it prints and the words it leaves."""
+            expect(text, session.run_directive(text), list(printed))
+            if at is not None:
+                compare(text, dict(enumerate(session.core(at, len(core)), at)), dict(enumerate(core, at)))
+
+        jumps = session.core(0x40, 8)
+        do('H 900,1,2,ABCD,FFFF', at=0x900, core=[1, 2, 0xabcd, 0xffff, 0])
+        do('H 8000,5,6', at=0x900, core=[1, 2, 0xabcd, 0xffff, 5, 6, 0])
+        do('H 400,' + ','.join(str(n) for n in range(1, 20)), at=0x400,
+           core=[int(str(n), 16) for n in range(1, 20)] + [0])
+        do('H 900,12345', at=0x900, core=[0x2345, 2])       # the last four digits
+        do('BB920,1234,10', at=0x91f, core=[0] + [0x1234] * 16 + [0])
+        line = [0x2345, 2, 0xabcd, 0xffff, 5, 6, 0, 0]
+        do('D 900,907', [dumped(0x900, line)])
+        do('D 900,908', [dumped(0x900, line), dumped(0x908, [0] * 8)])
+        do('DA11/28/67', at=DATE, core=session.text('11/28/67'))
+        do('IDCOMP PROG', at=NAME, core=session.text('COMP PRO'))
+        do('DA12/25/68', at=DATE, core=session.text('12/25/68COMP PRO'))
+        do('IO2,12')
+        do('XX', ['??'])
+        do('D 41\x7f0,40', [dumped(0x40, jumps)])
+        do('H 900,7777_\nD 40,40', [dumped(0x40, jumps)], at=0x900, core=[0x2345])
+        # JSX to the dump's word with two addresses after it, and back to X-RAY
+        do('H A00,80,2056,900,907,80,1040')
+        do('T A00', [dumped(0x900, line)])
+
+        # every eight-channel value that means something to the driver
+        body = [0x1234, 0x8a00, 0x0000, 0xffff, 0x8d87, 0x0087, 0xdf7f]
+        session.emu.writew(0x900, body)
+        session.printed()
+        session.emu.key('\nP 900,%X\r' % (0x900 + len(body)))
+        session.until(PUNCH_ON, 'P', reason='hlt')
+        if CONTROL != 'off':
+            session.emu.tty_punch_on()
+        session.until(PROMPT, 'P')
+        path = os.path.join(workdir, 'punched.tape')
+        session.emu.tty_punch_off(path)
+        with open(path, 'rb') as f:
+            tape = f.read()
+        want = bytes.fromhex('8a000209008d') + bytes(3) + b'\x8a' + (2 * len(body)).to_bytes(2, 'big')
+        want += b''.join(w.to_bytes(2, 'big') for w in body) + b'\x8d'
+        if tape.strip(b'\0') != want:
+            raise Failed('P punched %s, not %s' % (tape.strip(b'\0').hex(), want.hex()))
+        if not tape.startswith(bytes(50)) or not tape.endswith(bytes(50)):
+            raise Failed('P punched no leader or no trailer')
+        if CONTROL == 'punched':
+            tape = tape[:-60] + bytes([tape[-60] ^ 0x10]) + tape[-59:]
+        do('BB900,0,10', at=0x900, core=[0] * 16)
+        session.directive('AL', FILL)
+        session.tape('again.tape', tape)
+        session.until(FILLED, 'AL', reason='hlt')
+        session.tape('none', b'')
+        compare('AL of what P punched', dict(enumerate(session.core(0x900, 8), 0x900)),
+                dict(enumerate(body + [0], 0x900)))
+        return 'X-RAY\'s other directives, %d frames punched and read back' % len(tape)
+
+
+@contextlib.contextmanager
+def xray(workdir, log):
+    """X-RAY started and at its prompt; what it printed goes to the log."""
+    emu = Emu.spawn([EMU_BIN, '-s', 'ray703', '-r', os.path.join(ROM_DIR, 'xray.bin'), '--no-throttle'], log=log)
+    try:
+        session = Session(emu, workdir, log)
+        session.until(PROMPT, 'starting X-RAY')
+        yield session
     finally:
         log.write(b'\n--- printed ---\n' + bytes(c & 0x7f for c in emu.output).replace(b'\0', b''))
         if emu.child.poll() is None:
@@ -375,21 +474,35 @@ def main():
     # The emulator runs in a directory of its own: from the root the 703
     # would mount whatever platters are in disks/, write-through.
     workdir = tempfile.mkdtemp(prefix='ray703-xray-')
-    try:
-        os.chdir(workdir)
-        with open(LOG_FILE, 'wb') as log:
+
+    def one(session):
+        """A session's outcome: what it did, or how it failed, and its log."""
+        own = os.path.join(workdir, session.__name__)
+        os.mkdir(own)
+        with open(own + '.log', 'w+b') as log:
             try:
-                loader, program, total = run(workdir, log)
+                done, failure = session(own, log), None
             except Exception as e:
                 log.write(('\n--- failure ---\n' + traceback.format_exc()).encode())
-                print('FAIL: ray703 xray test: %s (see %s)'
-                      % (e if isinstance(e, Failed) else repr(e), LOG_FILE), file=sys.stderr)
-                return 1
+                done, failure = None, str(e) if isinstance(e, Failed) else repr(e)
+            log.seek(0)
+            return done, failure, ('=== %s ===\n' % session.__name__).encode() + log.read()
+
+    try:
+        os.chdir(workdir)
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            outcomes = list(pool.map(one, (load_and_link, commands)))
     finally:
         os.chdir(HERE)
         shutil.rmtree(workdir, ignore_errors=True)
-    print('PASS: ray703 xray test, a program loaded and linked by the 1968 loader under X-RAY: %d words of loader, '
-          '%d of program, %04X printed (%s)' % (loader, program, total, EMU_BIN))
+    with open(LOG_FILE, 'wb') as log:
+        log.write(b'\n'.join(text for _, _, text in outcomes))
+    failures = [failure for _, failure, _ in outcomes if failure is not None]
+    for failure in failures:
+        print('FAIL: ray703 xray test: %s (see %s)' % (failure, LOG_FILE), file=sys.stderr)
+    if failures:
+        return 1
+    print('PASS: ray703 xray test: %s (%s)' % ('; '.join(done for done, _, _ in outcomes), EMU_BIN))
     return 0
 
 

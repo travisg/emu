@@ -262,6 +262,18 @@ pub trait Bus {
         Err("this machine has no paper tape punch".into())
     }
 
+    /// Switch on the punch in the console teletype, the operator's switch and
+    /// not the program's: it punches what the teletype prints.
+    fn tty_punch_on(&mut self) -> Result<(), String> {
+        Err("this machine has no punch on its teletype".into())
+    }
+
+    /// Switch it off, its tape into a new file at `path`, never over an
+    /// existing one. A tape that could not be written leaves the punch on.
+    fn tty_punch_off(&mut self, _path: &std::path::Path) -> Result<(), String> {
+        Err("this machine has no punch on its teletype".into())
+    }
+
     /// Memory and every device, into a snapshot; see `crate::snapshot`.
     fn save_state(&self, _w: &mut crate::snapshot::Writer) -> Result<(), String> {
         Err("this machine cannot save its state".into())

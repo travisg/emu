@@ -636,6 +636,8 @@ impl Emulator {
                 .and_then(|frames| self.bus.load_tape(reader, frames))
                 .map_or_else(DebugReply::Err, |_| DebugReply::Ok),
             DebugOp::SaveTape(path) => self.bus.save_tape(&path).map_or_else(DebugReply::Err, |_| DebugReply::Ok),
+            DebugOp::TtyPunchOn => self.bus.tty_punch_on().map_or_else(DebugReply::Err, |_| DebugReply::Ok),
+            DebugOp::TtyPunchOff(path) => self.bus.tty_punch_off(&path).map_or_else(DebugReply::Err, |_| DebugReply::Ok),
             DebugOp::Snapshot(path) => crate::snapshot::save_machine(&self.system, &*self.cpu, &*self.bus)
                 .and_then(|data| std::fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display())))
                 .map_or_else(DebugReply::Err, |_| DebugReply::Ok),

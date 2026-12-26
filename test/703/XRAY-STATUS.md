@@ -182,8 +182,8 @@ between the addresses, both inclusive, output on the system logical list unit
 as an address `A` followed by the contents of `A` through `A+7`, and "a
 complete line is always output". Reading it first would have saved an
 afternoon: `D 40 50`, with a space, parses as something else entirely and
-prints one unexplained line. Later commands should be driven from those pages,
-not guessed at.
+prints one unexplained line. `README.md` has the directives from those pages, and
+`390779_XRAY_frontmatter_notes.md`, beside the PDF, is a digest of them all.
 
 A dump of any length takes real time to appear, because every character of it
 crosses the DIO channel on its own interrupt. Wait for the last line rather
@@ -288,17 +288,12 @@ lights, and characters read are printed".
   operand. A build with a card punch (`NCPC>0`) would have to.
 - ~~**Output-completion interrupts.**~~ Done, along with the two other
   emulator-side gaps booting it exposed. See "It answers" above.
-- **How far the executive actually goes is unmeasured.** `D` works. The rest of
-  the command set — the pages are titled TRANSFER, PUNCH, `S.HXCORR`, `UNPK`,
-  `S.FILL` — has not been tried, and a wrong word in a routine nothing has
-  executed is still a wrong word. Driving each command in turn is now the
-  cheapest check the transcription has, and a better one than any static pass:
-  262 distinct words execute during a single `D`, against 195 for the boot
-  alone.
-- **A status DIN (`DIN dev,0`) is not implemented.** The driver's shared
-  interrupt path reads one and tests bit 7 for "IR OR NO" (cards 766–770),
-  which pins that one bit and nothing else about the layout, so nothing was
-  invented. It is only assembled when `ISHARE=YES`, and this build has it off.
+- **What of the executive has run.** `make -C test ray703-xray-test` drives
+  every directive against the front matter. Its command session executes 590 of
+  the 692 instructions the listing prints, and the loader session beside it
+  more. What is left is mostly the I/O monitor's: `WEOF` (`1F3`), the end
+  action and the DMA completion (`1F7`-`21D`), the dummy unit and the error
+  return from `STAT` (`027`-`02B`). A wrong word there is still a wrong word.
 
 ## The cards no automated check can reach
 
