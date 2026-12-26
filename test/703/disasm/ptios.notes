@@ -1,6 +1,161 @@
 # Notes on PTIOS, read by tools/dis703.py when it writes ptios.asm: names,
 # comments and code/data hints by the tape's address (see Notes in the tool).
-# PTIOS's own SYM source is on the museum's PTIOS_SYM tape, so its names
-# are to be had from there rather than made up.
-0080 > The Paper Tape I/O System, as the museum's site ran it in place of X-RAY.
-0080 > It copies its words from X'E2' on to word 0 and runs them there.
+# The names are the author's own, from the SYM source on the museum's
+# PTIOS_SYM tape; the comments are ours, the source having two.
+
+0080 > The Paper Tape I/O System, as the museum's site ran it in place of X-RAY. The names are its SYM source's. "(seen)"
+0080 > marks what a session in runs.py was seen to do, "(seen by hand)" what a run that is not kept did.
+0080 >
+0080 > The set-up, up to X'E1', copies the 128 words behind it to word 0 and asks for units; then it is done with, and
+0080 > programs are loaded over it. In the source a reference in those words is to a label less the origin, LABEL-A.
+0080 > Where the label comes further on, SYM I cannot do that in its one pass, so the source begins with addresses
+0080 > worked out by hand, under names bent a little: DRANSONE for TRANSONE, PYTECT for BYTECT.
+0080 >
+0080 > What it has for a program, all in words 0-7F:
+0080 >   0-6  a byte for each unit from 0 to 13, the device in the high four bits: E the teletype, D the reader, C the
+0080 >        punch. All are the teletype to begin with.
+0080 >   40   the way out, as under X-RAY: to the loader
+0080 >   44   JSX with a file table's address behind it: a transfer. It comes back when the transfer is done.
+0080 >   46   JSX the same way, X-RAY's wait for a transfer: comes straight back
+0080 >   50   JSX the same way: write a file mark
+0080 >   5A   the last word of core a program may use
+0080 >   78   the loader: absolute tapes from unit 4
+0080 > No interrupt level is enabled; the devices are asked for their status.
+0080 >
+0080 > The file table, five words:
+0080 >   0  the buffer's address
+0080 >   1  the address of the count, in words; with the top bit set the record is a counted one
+0080 >   2  the unit in bits 8-11, and the function: an even one writes, an odd one reads (E; 9, and B for the
+0080 >      keyboard)
+0080 >   3  gets the status: 0, or X'10' in the low byte for a file mark
+0080 >   4  gets the byte address where the transfer ended, for a line read its carriage return's
+0080 >
+0080 > The records, on tape and teletype alike (each seen punched and read back):
+0080 >     05 8A text 8D          a line. The first is the unit's number, and is the frame lost when it is read.
+0080 >     05 8A cc cc data 8D    a counted one; cc cc is the number of bytes
+0080 >     05 87 8D               a file mark
+0080 > In reading, anything before the 8A is passed over but X'80' to X'89', which are taken for the mark. The count of a
+0080 > counted record is the tape's own: the caller's is not looked at, and a longer record runs past the buffer (seen).
+0080 >
+0080 > In a line, read or written, X'8D' ends it whatever the count, and any of X'80' to X'8C' begins the transfer again
+0080 > from the start. So a control key drops a line half typed (seen); but the next key is lost and it needs a line
+0080 > feed. A line written with a line feed in it is written up to there over and over, without end (seen by hand).
+
+# ---- 0080 the set-up
+0080 PTIOS
+0082 ; the source says CALCULATE CORESIZE; these are NOPs, and MMAD is a constant
+0089 OUT
+008A ; into the copy: X'5A'
+008D MVLOOP ; the last word first; the last pass does word 0
+0091 ; ASSIGN I-O
+0093 ALOOP ; a line: a unit, a colon and a device, or AL for the loader
+0098 ; not A
+009D ; the loader, over this
+009E NOTA ; a letter's low bits are 1 for A
+00A2 ; units 0 to B: 12 and 13 stay with the teletype
+00A7 ; :
+00AB ; T, R or P; nothing behind it is looked at
+00B4 ; the punch
+00B5 ST ; into the unit's byte
+00B6 ; OK. This is the DOIO here, not the copy; it works all the same, its references being to the copy
+00B9 TTY
+00BB PTR
+00BD ARE ; SAY IT AGAIN
+00C0 MFIOT
+00C5 EFIOT
+00CA ACKFIOT
+00CF ACKM
+00D0 AFIOT
+00D5 AM
+00DA EM
+00E0 LUN
+00E1 DEV
+
+# ---- 00E2 what runs at word 0
+00E2 PEAT ; A in the source too: the units' devices
+00E9 RET ; where the call's file table address is
+00ED D1
+
+00F1 > The input or output instruction is made here. A has the function in its top four bits. What comes of it is DIN,
+00F1 > the device, which is in STATUS by now, and the function with a 4 put in: 9 becomes D, B becomes F and E stays.
+00F1 > X'0100' more makes a DIN a DOT.
+00F1 PART2 ; the 4, out of the CMB at X4000
+00F3 ; DIN and the device, out of STATUS
+00F4 ; odd: a read
+00F5 ; a DOT, by the 0100 of the CLR at EOR
+00F7 ; the buffer, as a byte address
+00FA ; the count, in bytes
+00FE > The top bit on the count's address: the high bytes of ALTEST and CRTEST are made a JMP, or for a counted record an
+00FE > LDW that does nothing.
+00FE ; X'10', a JMP
+00FF ; SXP
+0100 ; X'80', an LDW
+0101 ; CRTEST
+0102 ; ALTEST
+0103 ; start the device: a read's first frame comes to nothing, a write puts out the unit's number
+0105 WLOOP ; the 8A, or a mark's 87, out; or a frame in, until one is no more than 8A
+0107 X4000 ; bytes are signed, so blank tape and characters without the top bit are more
+010A ; the status of a mark
+010C ; not 8A: to EOR1 with it
+010D ALTEST ; a JMP for a line; past it for a counted record
+010E ; the count, high byte and low
+0112 ALPHA ; where the buffer ends
+0115 TLOOP
+0116 BUFFER ; the next byte's address
+0117 ; X'8D'
+011A CRTEST ; a JMP for a line, if the byte is no more than that
+0121 ; the count is done
+0122 ONECHAR ; X-RAY's way out, and it runs: an LDW that does nothing. Also two bytes to send, 8D and the record's first
+0123 ; to the loader
+0124 CRT2 ; 8D ends the line; anything less goes on into DOIO, with X as at the call, and begins it again
+0126 DOIO ; the first byte is a line feed
+0128 ; X'46': the transfer is over already
+0129 GTA ; the loader found a mark: read the starting address, and go
+012C ; the top bit, set on the museum's tapes, does not count
+012D > The loader's own file table, and the first record of each pair on a tape is read over its first word: the address
+012D > the image goes to. Its last two words are BYTECT and RET1, which every transfer uses.
+012D ABSF
+012E ; a counted record: the count is the tape's
+012F ; unit 4, function 9
+0130 BYTECT ; the count in bytes, then the buffer's end; the status of the loader's transfers
+0131 RET1
+0132 WEOF ; X'50': the first byte is 87
+0133 IOCOM
+0135 ; the file table
+0137 ; the function to the front, the unit into the next instruction
+0139 LOADUNIT ; the unit's device
+013A ; into STATUS
+013C ULIM ; X'5A': the last word a program may use
+013D EOR ; no error
+013E EOR1 ; the status is in A
+0143 ; a DOT?
+0146 ; then a carriage return
+0147 ; the return's address, and run after a read as an SML 0
+0148 ; DOT, the device and 0: the disconnect
+014C ; after a read the wait is passed over: A has the bit SAM looks for
+014D STATUS ; the device's status, its number planted; TRASMIT in the source too
+014D > Wait for the device, then send or take one byte, whose byte address is behind the call.
+014E ; the interrupt bit to the top
+0151 TRANSONE ; without the wait
+0154 DATRAN ; the DIN or DOT planted
+0155 ; a byte sent goes back where it was
+
+0158 > The loader. A tape is pairs of counted records, an address and what goes there, then a mark and the address to
+0158 > start at. It asks for the end only between pairs, by the status in BYTECT.
+0158 ABS2 ; the image
+015A ABSLOAD ; X'78': the address, into the file table itself
+015C ; a record of one word
+015D ABZFA
+015E ; BYTECT: the status
+0160 ; the mark
+
+# ---- 0162 the set-up's constants
+0162 MMAD ; one more than the last word a program may use
+0163 H127
+0164 H9
+0165 HF
+0166 H5
+0167 H6
+0168 H1
+0169 H2
+016A ; the tape's check word, not in the source

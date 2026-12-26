@@ -48,7 +48,8 @@ Labels the tool makes say what they are: `S` a JSX's target, `J` another
 branch's, `D` a cell, `E` a word entered from outside the tape, `R` an
 address code under `--alias` runs at (PTIOS's resident words, run at
 0000-007F from the tape's 00E2 on) and `A` any other address outside the
-tape. A name in the notes replaces one.
+tape. A name in the notes replaces one; a word used both where it is loaded and
+where it runs has `.R` behind its name for the second.
 
 ## What the runs taught
 
@@ -66,8 +67,7 @@ and comparing with what the other fifteen executed.
   the FORTRAN library jumps to leave, as it would to X-RAY's exit, and runs
   as a harmless `LDW` into `JMP 78`, the loader; 0065 is the argument of a
   JSX that a skip passes over, chosen to run as `SML 0`; 0072 is a cell
-  PTIOS puts a DIN or DOT in and runs. `WEOF` (0132) is a routine no run
-  reached.
+  PTIOS puts a DIN or DOT in and runs.
 - **SYM I** selects a page once in front of a skip and two branches, so the
   one taken runs under it (085B, 085C). asm703 lets a selection reach only
   the reference right behind it, so the second is written as the same M
@@ -85,6 +85,15 @@ and comparing with what the other fifteen executed.
   one in, as the library does with its shift counts. The library interprets
   what the compiler makes: the symbols from X'CFD' up, past the library's
   last word, and the code from near the top of core down. No word there ran.
+
+## PTIOS, routine by routine
+
+`ptios.asm` has the names of its own SYM source, and comments, which the source
+has next to none of: at the top the entries it keeps for programs, the file
+table and the records it writes, and over the code how it makes its input and
+output instructions as it goes. Every instruction has run. The `commands`
+session was made for it, and checks the replies, the frames punched and what was
+read back.
 
 ## SYM I, routine by routine
 
@@ -134,8 +143,3 @@ planted in its place.
 - A trace line for the instruction an interrupt cut short comes before the
   entry, so a transfer the flow records may begin at a word that did not
   transfer.
-
-## Not yet
-
-Pass 1 -- routine boundaries, a call graph, a name and a line for every
-routine -- for PTIOS, whose own SYM source has the names.

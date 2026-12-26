@@ -15,6 +15,7 @@ hundreds of megabytes.
     runs.py fortran [NAME ...]
                         PTIOS and Conversational FORTRAN, the FORTRAN
                         harness (`harness`) and the sessions below
+    runs.py ptios       PTIOS, the `commands` session below
     runs.py sym1 [NAME ...]
                         SYM I, the sessions below, or just these
 
@@ -28,6 +29,13 @@ load over PTIOS's own words from X'80' up and over each other, so one trace
 makes a run file for each, by which of the loader's entries into X'80'
 started what is there (`--program 80 80 N`): PTIOS's own start is the
 first. PTIOS's resident words below X'80' are its own throughout.
+
+PTIOS's own session, `commands`, is for what the harness leaves: units
+assigned to the teletype, lines it cannot take, and a line begun again. It
+then has PTIOS load RECORDS, which writes the three kinds of record there are
+on the punch, a line, a counted one and a file mark, and reads them back from
+the reader. The session checks the replies, the frames punched and what was
+read.
 
 The FORTRAN sessions after the harness's are typed as the harness types its
 own (its Session does the work): commands at the compiler's and the
@@ -87,6 +95,7 @@ assembly; and `prep-full` more cards than PREP has room for.
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -352,6 +361,135 @@ def traced(names, argv_fn, programs=(None,)):
         return [entries for _, entries in reduced]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# A program for PTIOS to load: a line, a counted record and a file mark to unit
+# 5, a line from the teletype while the tape is moved, and the three read back
+# from unit 6. RTEXT asks for more than its line has, and RCOUNT for less.
+RECORDS = """\
+         ORG     X'200'
+START    JSX     X'44'
+         DATA    WTEXT
+         JSX     X'46'
+         DATA    WTEXT
+         JSX     X'44'
+         DATA    WCOUNT
+         JSX     X'50'
+         DATA    WMARK
+         JSX     X'44'
+         DATA    KEYS
+         JSX     X'44'
+         DATA    RTEXT
+         JSX     X'44'
+         DATA    RCOUNT
+         JSX     X'44'
+         DATA    RMARK
+         JMP     X'40'
+WTEXT    DATA    TEXT,THREE,X'5E',X'FFFF',0
+WCOUNT   DATA    BINARY,X'8000'+TWO,X'5E',X'FFFF',0
+WMARK    DATA    TEXT,THREE,X'5E',X'FFFF',0
+KEYS     DATA    LINE,THREE,X'1B',X'FFFF',0
+RTEXT    DATA    LINE,TEN,X'6B',X'FFFF',0
+RCOUNT   DATA    WORDS,X'8000'+ONE,X'69',X'FFFF',0
+RMARK    DATA    AFTER,THREE,X'6B',X'FFFF',0
+ONE      DATA    1
+TWO      DATA    2
+THREE    DATA    3
+TEN      DATA    10
+TEXT     DATA    'AB','CD','EF'
+BINARY   DATA    X'0D8A',X'8D00'
+LINE     RES     10
+WORDS    DATA    0,0
+AFTER    DATA    0
+         END     START
+"""
+PUNCHED = bytes.fromhex('05 8a c1 c2 c3 c4 c5 c6 8d  05 8a 00 04 0d 8a 8d 00 8d  05 87 8d')
+
+# lines for PTIOS and its reply to each
+COMMANDS = [('4:R', 'OK'), ('5:P', 'OK'), ('6:R', 'OK'), ('B:T', 'OK'), ('A:R', 'OK'),
+            ('C:R', 'SAY IT AGAIN'), ('2;R', 'SAY IT AGAIN'), ('2:X', 'SAY IT AGAIN'), ('AX', 'SAY IT AGAIN'),
+            # a backspace drops the line; the next key is lost, and a line feed begins it again
+            ('2:X\b \n2:R', 'OK')]
+
+
+def ptios_session(fifo, tmp):
+    deck, path = os.path.join(tmp, 'records.asm'), os.path.join(tmp, 'records.tape')
+    with open(deck, 'w') as f:
+        f.write(RECORDS)
+    words = os.path.join(tmp, 'records.lst')
+    subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'asm703.py'), deck, '-a', path, '-l', words],
+                   check=True, stdout=subprocess.DEVNULL)
+    at = {}
+    with open(words) as f:
+        for line in f:
+            for name in ('WTEXT', 'WMARK', 'RTEXT', 'RCOUNT', 'RMARK', 'TEXT', 'LINE', 'WORDS', 'AFTER'):
+                m = re.match(r'\s*([0-9A-F]{4})\s.*\b%s +(DATA|RES)\b' % name, line)
+                if m:
+                    at[name] = int(m[1], 16)
+    with open(os.path.join(TAPE_DIR, harness_test.PTIOS), 'rb') as f:
+        origin, image, _ = tape703.read_tape(f.read())
+    core = os.path.join(tmp, 'ptios.core')
+    with open(core, 'wb') as f:
+        f.write(bytes(origin * 2) + image)
+    emu = Emu.spawn([EMU_BIN, '-s', 'ray703', '-r', core, '--no-throttle', '--fast-io', '--halt', '-t', fifo])
+    try:
+        session = harness_test.Session(emu, tmp, open(os.devnull, 'wb'))
+        for addr in (harness_test.DOIO, harness_test.LOADER):
+            emu.add_break(addr)
+        emu.set_reg('PC', origin)
+        session.keyboard('PTIOS')
+        for line, reply in COMMANDS:
+            session.printed()
+            session.type(line)
+            for _ in range(line.count('\b')):
+                session.keyboard('PTIOS')       # the same read, from its start
+            session.keyboard('PTIOS')
+            said = session.printed()
+            if reply not in said:
+                raise SystemExit('commands: PTIOS said %r to %r' % (said, line))
+        session.type('AL')
+        session.until('the loader', lambda pc, device, function: pc == harness_test.LOADER)
+        with open(path, 'rb') as f:
+            session.tape('records', f.read())
+        # the loader goes round by its own beginning
+        session.until('the loader', lambda pc, device, function: device == harness_test.TELETYPE)
+        punched = os.path.join(tmp, 'punched')
+        emu.save_tape(punched)
+        with open(punched, 'rb') as f:
+            frames = f.read()
+        if frames != PUNCHED:
+            raise SystemExit('commands: the punch has %s' % frames.hex(' '))
+        session.tape('back', b'\0\0\0' + frames)
+        session.type('GO')
+        session.until('the loader', lambda pc, device, function: pc == harness_test.LOADER)
+        # each file table's status and the byte address the transfer ended at,
+        # which for a line is its carriage return's
+        text, line, words, after = (2 * at[name] for name in ('TEXT', 'LINE', 'WORDS', 'AFTER'))
+        want = {'WTEXT': (0, text + 6), 'WMARK': (0x10, text), 'RTEXT': (0, line + 6),
+                'RCOUNT': (0, words + 4), 'RMARK': (0x10, after)}
+        for name, (status, end) in want.items():
+            got = emu.memw(at[name] + 3, 2)
+            # the mark's status is a low byte, over what the register had
+            if (got[0] & 0xff if status else got[0], got[1]) != (status, end):
+                raise SystemExit('commands: %s has %04X %04X, not %04X %04X' % (name, *got, status, end))
+        got = emu.memw(at['LINE'], 4) + emu.memw(at['WORDS'], 2)
+        if got != [0xc1c2, 0xc3c4, 0xc5c6, 0x8d00, 0x0d8a, 0x8d00]:
+            raise SystemExit('commands: read back %s' % ' '.join('%04X' % w for w in got))
+    finally:
+        if emu.child.poll() is None:
+            emu.child.kill()
+        emu.child.wait()
+        emu.child.stdin.close()
+        emu.close()
+        if emu.socket_dir:
+            shutil.rmtree(emu.socket_dir, ignore_errors=True)
+
+
+def ptios(names):
+    for name in names or ('commands',):
+        if name != 'commands':
+            raise SystemExit('ptios has one session, commands')
+        traced(['ptios-commands'], ptios_session, [(0x80, 0x80, {1})])
 
 
 # The FORTRAN harness's programs, by the loader's entries into X'80': PTIOS
@@ -946,15 +1084,15 @@ def sym1(names):
         traced(['sym1-' + name], lambda fifo, tmp: sym1_session(name, steps, cards, fast_io, fifo, tmp))
 
 
+PROGRAMS = {'fortran': fortran, 'ptios': ptios, 'sym1': sym1}
+
+
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ('fortran', 'sym1'):
+    if len(sys.argv) < 2 or sys.argv[1] not in PROGRAMS:
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 1
     os.makedirs(RUNS, exist_ok=True)
-    if sys.argv[1] == 'fortran':
-        fortran(sys.argv[2:])
-    else:
-        sym1(sys.argv[2:])
+    PROGRAMS[sys.argv[1]](sys.argv[2:])
     return 0
 
 

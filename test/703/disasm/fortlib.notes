@@ -803,7 +803,8 @@
 0A55 CALLTXT
 0A56 CALLTXT2
 0A57 > REWIND, BACKSPACE and ENDFILE: PTIOS's routine, whose address the compiler gives, called with LINEFIOT for the
-0A57 > unit. No session has one: with paper tape all three stop the machine or lose it (runs.py).
+0A57 > unit. No session has one: with paper tape all three stop the machine or lose it (runs.py). The table is given no
+0A57 > function, so ENDFILE has PTIOS make a DOT that punches nothing, and it waits for that for good.
 0A57 TAPE
 0A57 code ; from 0849
 0A58 code ; behind 0A57

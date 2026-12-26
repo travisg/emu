@@ -470,6 +470,10 @@ class Deck:
             img = self.image_of(t)
             if img is not None and img in self.notes.names:
                 equs[t] = self.notes.names[img]
+                if names.get(img) == equs[t]:
+                    # referred to where it is loaded as well as where it
+                    # runs, and one name cannot be both
+                    equs[t] = equs[t][:6] + '.R'
         self.names = names
         access = self.accesses()
         callers = self.callers()

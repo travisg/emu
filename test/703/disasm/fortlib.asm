@@ -2637,7 +2637,8 @@ RETURN   LDX     OPER1            ; 0A48 91EA
 CALLTXT  DATA    X'C3C1'          ; 0A55 C3C1  'CA'; read by 09DC
 CALLTXT2 DATA    X'CCCC'          ; 0A56 CCCC  'LL'; read by 09DE
 ; REWIND, BACKSPACE and ENDFILE: PTIOS's routine, whose address the compiler gives, called with LINEFIOT for the
-; unit. No session has one: with paper tape all three stop the machine or lose it (runs.py).
+; unit. No session has one: with paper tape all three stop the machine or lose it (runs.py). The table is given no
+; function, so ENDFILE has PTIOS make a DOT that punches nothing, and it waits for that for good.
 TAPE     LDX     OPER2            ; 0A57 91EB  from 0849  --  not run
          LDW     *0               ; 0A58 8800  behind 0A57  --  not run
          SLL     4                ; 0A59 0A14  behind 0A58  --  not run

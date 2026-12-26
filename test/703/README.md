@@ -335,6 +335,20 @@ word, with no interrupt. `393295B.bin` and `394002B.bin` are Conversational
 FORTRAN for a 4K machine, the compiler and the run-time library that is
 loaded over it; `392325.bin` is the math library, as relocatable text.
 
+A program under PTIOS does its input and output by `JSX X'44'` with the address of
+a file table behind it: the buffer, the address of the count in words, the unit
+and the function (`X'5E'` writes to unit 5, `X'69'` reads unit 6), and two words
+that get the status and the byte address where the transfer ended. `JSX X'50'`
+writes a file mark, which reads as status `X'10'`, and `JMP X'40'` goes to the
+loader. `disasm/ptios.asm` has the rest. What to know, all seen in runs:
+
+- `X'8D'` ends a line whatever the count, and a byte of `X'80'` to `X'8C'` in one
+  begins the transfer again: a line written with a line feed in it is written for
+  ever.
+- With the top bit set on the count's address a record carries its own count and
+  any bytes. In reading, the tape's count is the one used, whatever the size of
+  the buffer.
+
 `../run_ray703_fortran_test.py` is the reference for the session: PTIOS
 started at 80, its units assigned (`4:R` is the loader's tape to the reader,
 `2:R` the compiler's source, `n:P` a unit to the punch, `n:T` to the
@@ -541,8 +555,8 @@ lose a card.
 `disasm/` holds PTIOS, SYM I and Conversational FORTRAN's compiler and
 library as decks that assemble back to their tapes,
 written by `../../tools/dis703.py` from the tape, traced runs and a notes
-file; its README says how they are made and kept. SYM I's and both of
-FORTRAN's have a name and a line for every routine.
+file; its README says how they are made and kept. All four have a name
+and a line for every routine.
 
 ## Where things stand
 
