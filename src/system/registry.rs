@@ -753,7 +753,7 @@ fn build_decmate2(config: &Config, console: ConsoleEndpoint) -> io::Result<Machi
     }
     let view = crate::console::decmate_view::DecmateView::new(bus.screen(), font);
     Ok(Machine {
-        display: Some(Display::DecmateII { title: "DECmate II", view, bell: bus.bell() }),
+        display: Some(Display::DecmateII { title: "DECmate II", view, keys: bus.keys(), bell: bus.bell() }),
         cpu: Box::new(decmate2::DecmateII::cpu()),
         bus: Box::new(bus),
         throttle_hz: None,
@@ -1129,7 +1129,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
     },
     SystemDescriptor {
         name: "decmate2",
-        title: "DECmate II (1982): boots the diskette in drive A; no keyboard yet",
+        title: "DECmate II (1982): boots the diskette in drive A",
         cpu: "pdp8",
         radix: crate::cpu::Radix::Octal,
         factory: build_decmate2,

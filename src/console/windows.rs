@@ -173,8 +173,8 @@ impl WindowsFrontend {
                 }
                 (title, None, None, Vec::new(), vt100)
             }
-            Display::DecmateII { title, view, bell } => {
-                decmate = Some((DecmateWindow::new(&video, title, view)?, bell, 0));
+            Display::DecmateII { title, view, keys, bell } => {
+                decmate = Some((DecmateWindow::new(&video, title, view, keys)?, bell, 0));
                 (title, None, None, Vec::new(), None)
             }
             Display::CharCell { .. } => return Err("WindowsFrontend takes no character screen".to_string()),
@@ -339,6 +339,22 @@ impl WindowsFrontend {
                             t.text_input(&text);
                         } else if let Some((v, _)) = self.vt100.as_mut().filter(|(v, _)| v.window_id() == window_id) {
                             v.text_input(&text);
+                        }
+                    }
+                    Event::Window { win_event: WindowEvent::FocusLost, .. } => {
+                        if let Some((d, ..)) = &mut self.decmate {
+                            d.keys.release();
+                        }
+                    }
+                    // the DECmate's keyboard is keys, not characters
+                    Event::KeyDown { scancode: Some(key), keymod, .. } if self.decmate.is_some() => {
+                        if let Some((d, ..)) = &mut self.decmate {
+                            d.keys.key_down(key, keymod);
+                        }
+                    }
+                    Event::KeyUp { scancode: Some(key), .. } => {
+                        if let Some((d, ..)) = &mut self.decmate {
+                            d.keys.key_up(key);
                         }
                     }
                     Event::KeyDown { window_id, keycode: Some(key), keymod, .. } => {

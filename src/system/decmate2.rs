@@ -31,7 +31,7 @@
 //! rom, which wins: it has the keyboard's two device codes the other way
 //! round from the specification's section 4.3.
 //!
-//! Not here: the keyboard, but for its answer to a reset and its bell; the communications port, devices 30, 31 and 36;
+//! Not here: the communications port, devices 30, 31 and 36;
 //! and any of the options, which `LAS` says are absent. The printer port has
 //! nothing on it. The tenth of the processor's time that the screen takes is
 //! not taken.
@@ -40,11 +40,12 @@ use crate::bus::{Bus, Endian, IntStatus};
 use crate::console::{Bell, ConsoleEndpoint, DiskImage};
 use crate::cpu::pdp8::{Cpu8, Model, CAF, CLOCK_HZ};
 use crate::dev::decmate_video::{Screen, Video};
+use crate::dev::lk201::{Key, Lk201, Typist};
 use crate::dev::rx50::Rx50;
 use crate::dev::wd1793::{drive_letter, image_note};
 use crate::snapshot::{Reader, Writer};
-use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::mpsc::{self, Receiver, Sender};
 
 /// The boot rom: bits 0 to 7 of its two halves, then bits 8 to 11 of both.
 pub const ROMS: [&str; 3] =
@@ -100,6 +101,9 @@ const BAUD_X10: [u64; 16] =
 /// to see the flag go down.
 const FAST_CHARACTER: u32 = 500;
 
+/// How often the keys are looked at, in cycles.
+const LOOK: u32 = 10_000;
+
 /// A serial port: a character on its way out, and the last one in.
 #[derive(Default)]
 struct Port {
@@ -141,49 +145,6 @@ impl Port {
     }
 }
 
-/// The LK201's end of the keyboard's line.
-#[derive(Default)]
-struct Keyboard {
-    /// What it is sending, and the cycles until the next is over the line.
-    codes: VecDeque<u8>,
-    wait: u32,
-    /// The bytes coming are a command's parameters.
-    parameters: bool,
-    bell: Bell,
-}
-
-impl Keyboard {
-    /// A command, or one of its parameters: bit 7 is on in the last.
-    fn receive(&mut self, byte: u8) {
-        let parameter = std::mem::replace(&mut self.parameters, byte & 0x80 == 0);
-        match byte {
-            _ if parameter => {}
-            0xa7 => self.bell.ring(),
-            // reset: its identity, no error, no key down
-            0xfd => self.codes.extend([1, 0, 0, 0]),
-            _ => {}
-        }
-    }
-
-    fn save(&self, w: &mut Writer) {
-        let Keyboard { codes, wait, parameters, bell: _rung } = self;
-        w.u32(codes.len() as u32);
-        codes.iter().for_each(|c| w.u8(*c));
-        w.u32(*wait);
-        w.bool(*parameters);
-    }
-
-    fn load(&mut self, r: &mut Reader) -> Result<(), String> {
-        self.codes.clear();
-        for _ in 0..r.u32()? {
-            self.codes.push_back(r.u8()?);
-        }
-        self.wait = r.u32()?;
-        self.parameters = r.bool()?;
-        Ok(())
-    }
-}
-
 /// What the next read of a step is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cycle {
@@ -217,12 +178,19 @@ pub struct DecmateII {
     video: Video,
     disk: Rx50,
     keyboard_port: Port,
-    keyboard: Keyboard,
+    keyboard: Lk201,
+    /// Cycles until the keyboard's next code is over its line.
+    code_wait: u32,
+    /// The keys of the window's keyboard, and the text a script types.
+    keys: Receiver<Key>,
+    keys_end: Sender<Key>,
+    typist: Typist,
+    /// Cycles since either was looked at.
+    unlooked: u32,
     printer: Port,
     printer_rate: u8,
     hz: u64,
     fast_io: bool,
-    /// Its keys go nowhere yet.
     console: ConsoleEndpoint,
 }
 
@@ -244,6 +212,7 @@ impl DecmateII {
 
     pub fn new(rom: Vec<u16>, console: ConsoleEndpoint) -> Self {
         assert_eq!(rom.len(), ROM_WORDS);
+        let (keys_end, keys) = mpsc::channel();
         let mut m = DecmateII {
             memory: vec![0; 2 * PANEL],
             rom,
@@ -257,7 +226,12 @@ impl DecmateII {
             video: Video::new(CLOCK_HZ),
             disk: Rx50::new(CLOCK_HZ),
             keyboard_port: Port::default(),
-            keyboard: Keyboard::default(),
+            keyboard: Lk201::new(CLOCK_HZ),
+            code_wait: 0,
+            keys,
+            keys_end,
+            typist: Typist::default(),
+            unlooked: 0,
             printer: Port::default(),
             printer_rate: 0,
             hz: CLOCK_HZ,
@@ -280,7 +254,12 @@ impl DecmateII {
     }
 
     pub fn bell(&self) -> Bell {
-        self.keyboard.bell.clone()
+        self.keyboard.bell()
+    }
+
+    /// Where a window's keyboard sends its keys.
+    pub fn keys(&self) -> Sender<Key> {
+        self.keys_end.clone()
     }
 
     pub fn set_fast_io(&mut self) {
@@ -292,7 +271,8 @@ impl DecmateII {
     fn set_rates(&mut self) {
         // ten bits a character
         let character = |baud| if self.fast_io { FAST_CHARACTER } else { (self.hz * 10 / baud) as u32 };
-        self.keyboard_port.character = character(KEYBOARD_BAUD);
+        // the terminal program has no time for codes closer than a real one's
+        self.keyboard_port.character = (self.hz * 10 / KEYBOARD_BAUD) as u32;
         self.printer.character = character(BAUD_X10[self.printer_rate as usize & 0o17] / 10);
     }
 
@@ -319,13 +299,24 @@ impl DecmateII {
 
     /// Characters over the lines, looped back on themselves in the self test.
     fn poll_ports(&mut self, cycles: u32) {
-        if !self.keyboard.codes.is_empty() {
-            self.keyboard.wait = self.keyboard.wait.saturating_sub(cycles);
-            if self.keyboard.wait == 0 {
-                self.keyboard_port.received = self.keyboard.codes.pop_front().unwrap_or(0);
-                self.flags |= bit(KEYBOARD_IN);
-                self.keyboard.wait = self.keyboard_port.character;
+        self.unlooked += cycles;
+        if self.unlooked >= LOOK {
+            let cycles = std::mem::take(&mut self.unlooked);
+            while let Some(c) = self.console.try_next_char() {
+                self.typist.push(c);
             }
+            self.keys.try_iter().for_each(|key| self.keyboard.key(key));
+            self.typist.poll(cycles, self.hz, &mut self.keyboard);
+            self.keyboard.poll(cycles);
+        }
+        if !self.keyboard.is_sending() {
+            self.code_wait = self.keyboard_port.character;
+        } else if self.code_wait > cycles {
+            self.code_wait -= cycles;
+        } else if let Some(code) = self.keyboard.next_code() {
+            self.keyboard_port.received = code;
+            self.flags |= bit(KEYBOARD_IN);
+            self.code_wait = self.keyboard_port.character;
         }
         let loopback = self.video.loopback();
         if let Some(byte) = self.keyboard_port.poll(cycles) {
@@ -334,9 +325,6 @@ impl DecmateII {
                 self.keyboard_port.received = byte;
                 self.flags |= bit(KEYBOARD_IN);
             } else {
-                if self.keyboard.codes.is_empty() {
-                    self.keyboard.wait = self.keyboard_port.character;
-                }
                 self.keyboard.receive(byte);
             }
         }
@@ -425,6 +413,7 @@ impl Bus for DecmateII {
         self.map = Map { fetch_ram: false, operand_ram: false };
         self.fetch_next = None;
         while self.console.try_next_char().is_some() {}
+        self.typist.clear();
     }
 
     fn pdp8_iot(&mut self, instruction: u16, ac: u16, field: u8) -> (u16, bool) {
@@ -476,6 +465,7 @@ impl Bus for DecmateII {
         self.hz = hz.max(CLOCK_TICKS);
         self.video.set_pacing_hz(hz);
         self.disk.set_pacing_hz(hz);
+        self.keyboard.set_pacing_hz(hz);
         self.set_rates();
     }
 
@@ -511,6 +501,11 @@ impl Bus for DecmateII {
             disk,
             keyboard_port,
             keyboard,
+            code_wait,
+            keys: _the_windows,
+            keys_end: _its_other_end,
+            typist,
+            unlooked,
             printer,
             printer_rate,
             hz: _the_clocks,
@@ -530,6 +525,9 @@ impl Bus for DecmateII {
             printer.save(w);
             keyboard_port.save(w);
             keyboard.save(w);
+            w.u32(*code_wait);
+            typist.save(w);
+            w.u32(*unlooked);
         });
         w.section(b"CRTC", |w| video.save(w));
         let mut saved = Ok(());
@@ -555,7 +553,11 @@ impl Bus for DecmateII {
             self.printer_rate = r.u8()?;
             self.printer.load(r)?;
             self.keyboard_port.load(r)?;
-            self.keyboard.load(r)
+            self.keyboard.load(r)?;
+            self.code_wait = r.u32()?;
+            self.typist.load(r)?;
+            self.unlooked = r.u32()?;
+            Ok(())
         })?;
         self.set_rates();
         r.section(b"CRTC", |r| self.video.load(r))?;
@@ -786,6 +788,40 @@ mod tests {
         assert_eq!(answer, [1, 0, 0, 0]);
     }
 
+    /// The window's keys and typed text come to the port as key codes, no
+    /// faster than the line, whatever `fast-io` does for the rest.
+    #[test]
+    fn keys_come_down_the_line() {
+        let mut m = bare();
+        m.set_fast_io();
+        let time = (CLOCK_HZ * 10 / KEYBOARD_BAUD) as u32;
+        let codes = |m: &mut DecmateII, polls: u32| {
+            let mut got = Vec::new();
+            for n in 0..polls {
+                poll(m, 100);
+                if skips(m, KEYBOARD_IN) {
+                    got.push((n * 100, m.pdp8_iot(0o6116, 0, IN_PANEL).0));
+                }
+            }
+            got
+        };
+        [Key::Down(0xae), Key::Down(0xc2), Key::Up(0xae)].iter().for_each(|k| m.keys().send(*k).unwrap());
+        let got = codes(&mut m, 1000);
+        assert_eq!(got.iter().map(|g| g.1).collect::<Vec<_>>(), [0xae, 0xc2, 0xb3]);
+        assert!(got.windows(2).all(|g| (time - 100..time + 100).contains(&(g[1].0 - g[0].0))), "{got:?}");
+        // the A is still down, and repeats when its half second is up
+        assert_eq!(codes(&mut m, (CLOCK_HZ * 45 / 100 / 100) as u32), []);
+        assert_eq!(codes(&mut m, (CLOCK_HZ / 10 / 100) as u32)[0].1, 0xc2);
+        m.keys().send(Key::Up(0xc2)).unwrap();
+        codes(&mut m, 1000);
+        "b\r".bytes().for_each(|c| m.typist.push(c));
+        assert_eq!(codes(&mut m, 10_000).iter().map(|g| g.1).collect::<Vec<_>>(), [0xd9, 0xbd]);
+        // at half the clock, half as many cycles
+        m.set_device_pacing_hz(CLOCK_HZ / 2);
+        m.keys().send(Key::Down(0xc2)).unwrap();
+        assert_eq!(codes(&mut m, (CLOCK_HZ * 26 / 100 / 100) as u32).len(), 2);
+    }
+
     #[test]
     fn a_snapshot_has_the_whole_board() {
         let mut m = bare();
@@ -793,6 +829,10 @@ mod tests {
             m.pdp8_iot(ir, ac, IN_PANEL);
         }
         poll(&mut m, 30_000);
+        m.typist.push(b'x');
+        m.keyboard.key(Key::Down(0xd9));
+        m.keyboard.key(Key::Up(0xd9));
+        poll(&mut m, 40);
         m.memory[PANEL + 5] = 0o4321;
         let save = |m: &DecmateII| {
             let mut w = Writer::new();
@@ -805,6 +845,8 @@ mod tests {
         assert_eq!(save(&other), saved);
         assert!(other.map == m.map && other.map.operand_ram);
         assert_eq!((other.fetch_next, other.flags, other.enables), (Some(true), m.flags, m.enables));
+        assert!(m.code_wait != 0 && m.unlooked != 0);
+        assert_eq!((other.code_wait, other.unlooked), (m.code_wait, m.unlooked));
         for _ in 0..200 {
             assert_eq!(poll(&mut other, 7919), poll(&mut m, 7919));
         }
@@ -876,10 +918,9 @@ mod tests {
 
     /// And with its system diskette: the rom loads DEC's terminal program
     /// into panel memory and OS/278 into main, which puts its title up
-    /// through the one and waits in the other for a command. A `DIR` clears
-    /// the screen, loads a program and reads the directory. There being no
-    /// keyboard, each of its characters is put in the monitor's hand where
-    /// it has read one: past the `KRS`, at the `KCC`.
+    /// through the one and waits in the other for a command. A `DIR`, typed
+    /// with some mistakes, clears the screen, loads a program and reads the
+    /// directory.
     #[test]
     #[ignore = "needs the DECmate II's rom and OS/278 from tools/fetch-roms.py"]
     fn pdp8_decmate_boots_os278() {
@@ -891,13 +932,22 @@ mod tests {
         let prompts = |m: &DecmateII, n: usize| row(m, n).1.trim_end() == "}";
         run(&mut cpu, &mut m, 12_000_000, |cpu, m| cpu.pc() == MONITOR_WAITS && prompts(m, 15));
         assert_eq!((row(&m, 12).0, row(&m, 12).1.trim()), (RowSize::Wide, "System Version 2.0"));
-        for c in "DIR\r".bytes() {
-            run(&mut cpu, &mut m, 100_000, |cpu, _| cpu.pc() == MONITOR_WAITS);
-            cpu.set_register("AC", c as u32 | 0o200);
-            cpu.set_register("PC", 0o1213);
-            cpu.step(&mut m);
+        // a mistake, and a character of each shift
+        "di<>?\x7f\x7f\x7fRX".bytes().for_each(|c| m.typist.push(c));
+        run(&mut cpu, &mut m, 3_000_000, |_, m| row(m, 15).1.trim_end() == "}diRX");
+        // and by hand, the X held down
+        let press = |m: &DecmateII, key| m.keys().send(Key::Down(key)).unwrap();
+        let let_go = |m: &DecmateII, key| m.keys().send(Key::Up(key)).unwrap();
+        press(&m, 0xc8);
+        run(&mut cpu, &mut m, 3_000_000, |_, m| row(m, 15).1.trim_end() == "}diRXxxxx");
+        let_go(&m, 0xc8);
+        for (key, line) in [(0xbc, "}diRXxxx"), (0xbc, "}diRXxx"), (0xbc, "}diRXx"), (0xbc, "}diRX"), (0xbc, "}diR")] {
+            press(&m, key);
+            let_go(&m, key);
+            run(&mut cpu, &mut m, 200_000, |_, m| row(m, 15).1.trim_end() == line);
         }
-        run(&mut cpu, &mut m, 5_000_000, |cpu, m| cpu.pc() == MONITOR_WAITS && prompts(m, 21));
+        press(&m, 0xbd);
+        run(&mut cpu, &mut m, 8_000_000, |cpu, m| cpu.pc() == MONITOR_WAITS && prompts(m, 21));
         assert_eq!(row(&m, 1).1.trim(), "23-Jan-84");
         assert!(row(&m, 3).1.starts_with("ABSLDR.SV   6 23-Jan-84     CCL   .SV  29 23-Jan-84     DIRECT.SV   7 23-Jan-84"));
         assert_eq!(row(&m, 18).1.trim(), "100 Free blocks");

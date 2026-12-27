@@ -36,8 +36,8 @@ A terminal-driven emulator for several vintage computer systems, written in Rust
   `pdp8-6120` the DECmate's, and `pdp8-eae` has the extended arithmetic element. Written from DEC's description of the machine and held to
   DEC's own diagnostics.
 - **DECmate II (1982)**: DEC's PDP-8 word processor, a 6120 with a screen of its own and RX50
-  floppies, which boots OS/278 to its prompt in a window (`-s decmate2`). Its keyboard is still
-  to come.
+  floppies, which boots OS/278 to its prompt in a window (`-s decmate2`) and is typed
+  at there, function keys and all.
 - **Raytheon 703 (1967, 16-bit)**: a machine with no ROM at all, running sixteen levels of real
   interrupts, an interrupt-driven teletype, a fixed-head disc and a working front panel. Not a
   port of anything — it is written from the manufacturer's manuals. See below.

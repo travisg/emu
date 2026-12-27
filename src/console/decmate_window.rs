@@ -7,22 +7,31 @@
  * https://opensource.org/licenses/MIT
  */
 //! The DECmate II's window: its screen as [`DecmateView`] draws it, one of
-//! [`super::windows`]'s frontend. It takes no keys, the machine having no
-//! keyboard to give them to yet.
+//! [`super::windows`]'s frontend, and its keyboard.
+//!
+//! The keyboard is an LK201 (`dev::lk201`), which the machine's own software
+//! makes characters of, so what goes to it is keys, up and down, by where
+//! they are on an American keyboard: SHIFT, CTRL and LOCK are the host's own.
+//! The keys a host lacks are elsewhere: see [`lk201_key`]. With Command held
+//! on a Mac, a key is the host's.
 
 use super::decmate_view::DecmateView;
 use super::zoom::ZoomWindow;
+use crate::dev::lk201::{key, Key};
+use sdl2::keyboard::{Mod, Scancode};
 use sdl2::pixels::PixelFormatEnum;
+use std::sync::mpsc::Sender;
 
 pub(crate) struct DecmateWindow {
     view: DecmateView,
     win: ZoomWindow,
+    pub(crate) keys: HostKeys,
 }
 
 impl DecmateWindow {
-    pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, view: DecmateView) -> Result<Self, String> {
+    pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, view: DecmateView, keys: Sender<Key>) -> Result<Self, String> {
         let win = ZoomWindow::new(video, title, "decmate2", (DecmateView::WIDTH, DecmateView::HEIGHT), true)?;
-        Ok(DecmateWindow { view, win })
+        Ok(DecmateWindow { view, win, keys: HostKeys::new(keys) })
     }
 
     pub(crate) fn window_id(&self) -> u32 {
@@ -51,5 +60,268 @@ impl DecmateWindow {
         self.win.draw(|c| {
             let _ = c.copy(&tex, None, None);
         });
+    }
+}
+
+/// The host's keyboard as the LK201's.
+pub(crate) struct HostKeys {
+    keys: Sender<Key>,
+    /// The host's keys that are down, and what each went down as.
+    down: Vec<(Scancode, u8)>,
+}
+
+impl HostKeys {
+    fn new(keys: Sender<Key>) -> Self {
+        HostKeys { keys, down: Vec::new() }
+    }
+
+    fn send(&self, key: Key) {
+        let _ = self.keys.send(key);
+    }
+
+    fn is_down(&self, key: u8) -> bool {
+        self.down.iter().any(|(_, k)| *k == key)
+    }
+
+    pub(crate) fn key_down(&mut self, host: Scancode, keymod: Mod) {
+        if keymod.intersects(Mod::LGUIMOD | Mod::RGUIMOD) || self.down.iter().any(|(h, _)| *h == host) {
+            // and the host's repeating is not the LK201's
+            return;
+        }
+        let shift = keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+        if host == Scancode::Comma && shift {
+            // the < has a key of its own, and is the unshifted one there
+            let held = self.is_down(key::SHIFT);
+            if held {
+                self.send(Key::Up(key::SHIFT));
+            }
+            self.send(Key::Down(key::ANGLES));
+            self.send(Key::Up(key::ANGLES));
+            if held {
+                self.send(Key::Down(key::SHIFT));
+            }
+            return;
+        }
+        let Some(k) = lk201_key(host, shift, keymod.intersects(Mod::LALTMOD | Mod::RALTMOD)) else {
+            return;
+        };
+        self.down.push((host, k));
+        self.send(Key::Down(k));
+    }
+
+    pub(crate) fn key_up(&mut self, host: Scancode) {
+        let Some(n) = self.down.iter().position(|(h, _)| *h == host) else {
+            return;
+        };
+        let (_, k) = self.down.remove(n);
+        // two of the host's can be one of its
+        if !self.is_down(k) {
+            self.send(Key::Up(k));
+        }
+    }
+
+    /// The host's keys are another window's now, and their going up with them.
+    pub(crate) fn release(&mut self) {
+        for (_, k) in std::mem::take(&mut self.down) {
+            self.send(Key::Up(k));
+        }
+    }
+}
+
+/// Which of the LK201's keys one of the host's is. The function keys are
+/// themselves, F15 and F16 being HELP and DO. A host with twelve, or with no
+/// keypad, has the rest with Alt: PF1 to PF4, HELP, DO, F13, F14 and F17 to
+/// F20 on F1 to F12. The keypad's top row is PF1 to PF4 where it is one.
+fn lk201_key(host: Scancode, shift: bool, alt: bool) -> Option<u8> {
+    use Scancode::*;
+    const MAC: bool = cfg!(target_os = "macos");
+    const F1_TO_F12: [Scancode; 12] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+    if let Some(n) = F1_TO_F12.iter().position(|f| *f == host) {
+        let n = n as u8;
+        return Some(match (n, alt) {
+            (0..=3, true) => key::PF1 + n,
+            (4, true) => key::HELP,
+            (5, true) => key::DO,
+            (6..=7, true) => key::F11 + 2 + n - 6,
+            (_, true) => key::F17 + n - 8,
+            (0..=4, _) => key::F1 + n,
+            (5..=9, _) => key::F6 + n - 5,
+            _ => key::F11 + n - 10,
+        });
+    }
+    Some(match host {
+        F13 => key::F11 + 2,
+        F14 => key::F11 + 3,
+        F15 => key::HELP,
+        F16 => key::DO,
+        F17 => key::F17,
+        F18 => key::F17 + 1,
+        F19 => key::F17 + 2,
+        F20 => key::F17 + 3,
+        Home => key::FIND,
+        Insert => key::INSERT_HERE,
+        Delete => key::REMOVE,
+        End => key::SELECT,
+        PageUp => key::PREV_SCREEN,
+        PageDown => key::NEXT_SCREEN,
+        Left => key::LEFT,
+        Right => key::RIGHT,
+        Down => key::DOWN,
+        Up => key::UP,
+        LShift | RShift => key::SHIFT,
+        LCtrl | RCtrl => key::CTRL,
+        CapsLock => key::LOCK,
+        Application => key::COMPOSE,
+        Backspace => key::DELETE,
+        Return => key::RETURN,
+        Tab => key::TAB,
+        // it has none: F11 is what sends one
+        Escape => key::F11,
+        Kp0 => key::KP_0,
+        Kp1 => key::KP_1,
+        Kp2 => key::KP_1 + 1,
+        Kp3 => key::KP_1 + 2,
+        Kp4 => key::KP_1 + 3,
+        Kp5 => key::KP_1 + 4,
+        Kp6 => key::KP_1 + 5,
+        Kp7 => key::KP_7,
+        Kp8 => key::KP_7 + 1,
+        Kp9 => key::KP_7 + 2,
+        KpPeriod => key::KP_PERIOD,
+        KpEnter => key::KP_ENTER,
+        KpPlus | KpComma => key::KP_COMMA,
+        NumLockClear => key::PF1,
+        KpEquals => key::PF1 + 1,
+        KpDivide => key::PF1 + if MAC { 2 } else { 1 },
+        KpMultiply => key::PF1 + if MAC { 3 } else { 2 },
+        KpMinus if MAC => key::KP_MINUS,
+        KpMinus => key::PF1 + 3,
+        Period if shift => key::ANGLES,
+        NonUsBackslash => key::ANGLES,
+        Grave => 0xbf,
+        Num1 => 0xc0,
+        Q => 0xc1,
+        A => 0xc2,
+        Z => 0xc3,
+        Num2 => 0xc5,
+        W => 0xc6,
+        S => 0xc7,
+        X => 0xc8,
+        Num3 => 0xcb,
+        E => 0xcc,
+        D => 0xcd,
+        C => 0xce,
+        Num4 => 0xd0,
+        R => 0xd1,
+        F => 0xd2,
+        V => 0xd3,
+        Space => 0xd4,
+        Num5 => 0xd6,
+        T => 0xd7,
+        G => 0xd8,
+        B => 0xd9,
+        Num6 => 0xdb,
+        Y => 0xdc,
+        H => 0xdd,
+        N => 0xde,
+        Num7 => 0xe0,
+        U => 0xe1,
+        J => 0xe2,
+        M => 0xe3,
+        Num8 => 0xe5,
+        I => 0xe6,
+        K => 0xe7,
+        Comma => 0xe8,
+        Num9 => 0xea,
+        O => 0xeb,
+        L => 0xec,
+        Period => 0xed,
+        Num0 => 0xef,
+        P => 0xf0,
+        Semicolon => 0xf2,
+        Slash => 0xf3,
+        Equals => 0xf5,
+        RightBracket => 0xf6,
+        Backslash => 0xf7,
+        Minus => 0xf9,
+        LeftBracket => 0xfa,
+        Apostrophe => 0xfb,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{channel, Receiver};
+    use Key::{Down, Up};
+
+    fn host() -> (HostKeys, Receiver<Key>) {
+        let (tx, rx) = channel();
+        (HostKeys::new(tx), rx)
+    }
+
+    #[test]
+    fn a_key_goes_down_once_and_up_once() {
+        let (mut h, rx) = host();
+        let mut sent = |events: &[(Scancode, bool)]| {
+            for &(k, down) in events {
+                if down { h.key_down(k, Mod::NOMOD) } else { h.key_up(k) }
+            }
+            rx.try_iter().collect::<Vec<_>>()
+        };
+        use Scancode::{Kp5, LShift, RShift, A};
+        assert_eq!(sent(&[(A, true), (A, true), (A, false), (A, false)]), [Down(0xc2), Up(0xc2)], "the host's repeat is not a key");
+        let shift = key::SHIFT;
+        assert_eq!(sent(&[(LShift, true), (RShift, true), (LShift, false)]), [Down(shift), Down(shift)]);
+        assert_eq!(sent(&[(RShift, false)]), [Up(shift)], "the last of the two");
+        assert_eq!(sent(&[(Kp5, true)]), [Down(0x9a)]);
+        h.key_down(Scancode::LCtrl, Mod::LCTRLMOD);
+        h.release();
+        h.key_up(Kp5);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Down(key::CTRL), Up(0x9a), Up(key::CTRL)]);
+        h.key_down(A, Mod::LGUIMOD);
+        assert_eq!(rx.try_iter().count(), 0, "Command's is the host's");
+    }
+
+    /// `<` and `>` are where the host has them.
+    #[test]
+    fn angles_have_a_key_of_their_own() {
+        let (mut h, rx) = host();
+        let (shift, angles) = (key::SHIFT, key::ANGLES);
+        h.key_down(Scancode::Comma, Mod::LSHIFTMOD);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Down(angles), Up(angles)], "a SHIFT from before the window's time");
+        h.key_down(Scancode::LShift, Mod::LSHIFTMOD);
+        h.key_down(Scancode::Comma, Mod::LSHIFTMOD);
+        h.key_up(Scancode::Comma);
+        h.key_down(Scancode::Period, Mod::LSHIFTMOD);
+        h.key_up(Scancode::LShift);
+        h.key_up(Scancode::Period);
+        let sent: Vec<_> = rx.try_iter().collect();
+        assert_eq!(sent[..5], [Down(shift), Up(shift), Down(angles), Up(angles), Down(shift)]);
+        assert_eq!(sent[5..], [Down(angles), Up(shift), Up(angles)], "up as it went down");
+        h.key_down(Scancode::Comma, Mod::NOMOD);
+        h.key_down(Scancode::Period, Mod::NOMOD);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Down(0xe8), Down(0xed)]);
+    }
+
+    /// Every key the LK201 has is somewhere on the host's, with Alt on one
+    /// that stops at F12.
+    #[test]
+    fn no_key_is_out_of_reach() {
+        let all = |alt| (0..512).filter_map(Scancode::from_i32).filter_map(move |s| Some((s, lk201_key(s, false, alt)?)));
+        let mut there: Vec<u8> = all(false).chain(all(true)).filter(|(s, _)| !(104..224).contains(&(*s as i32))).map(|(_, k)| k).collect();
+        there.extend(lk201_key(Scancode::Period, true, false));
+        there.sort();
+        there.dedup();
+        let rows = [0x56..0x5b, 0x64..0x69, 0x71..0x75, 0x7c..0x7e, 0x80..0x84, 0x8a..0x90, 0x92..0x93, 0x94..0xa5];
+        let more = [0xa7..0xab, 0xae..0xb2, 0xbc..0xc4, 0xc5..0xca, 0xcb..0xcf, 0xd0..0xd5, 0xd6..0xda, 0xdb..0xdf];
+        let rest = [0xe0..0xe4, 0xe5..0xe9, 0xea..0xee, 0xef..0xf1, 0xf2..0xf4, 0xf5..0xf8, 0xf9..0xfc];
+        let keys: Vec<u8> = rows.into_iter().chain(more).chain(rest).flatten().collect();
+        let missing: Vec<_> = keys.iter().filter(|k| !there.contains(k)).map(|k| format!("{k:x}")).collect();
+        // the keypad's minus is PF4 on a PC's
+        let allowed: &[&str] = if cfg!(target_os = "macos") { &[] } else { &["a0"] };
+        assert_eq!(missing, allowed);
+        assert!(there.iter().all(|k| keys.contains(k)), "and no key it has not");
     }
 }

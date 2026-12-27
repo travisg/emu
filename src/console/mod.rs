@@ -1301,8 +1301,13 @@ pub enum Display {
         panel8e: Option<Pdp8PanelDisplay>,
         vt100: Option<vt100::Screen>,
     },
-    /// The DECmate II's screen, and its keyboard's bell.
-    DecmateII { title: &'static str, view: decmate_view::DecmateView, bell: Bell },
+    /// The DECmate II's screen, and its keyboard's keys and bell.
+    DecmateII {
+        title: &'static str,
+        view: decmate_view::DecmateView,
+        keys: Sender<crate::dev::lk201::Key>,
+        bell: Bell,
+    },
 }
 
 /// An Altair panel window's share of [`Display::Altair8800`] or

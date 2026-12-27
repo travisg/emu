@@ -12,6 +12,7 @@ pub mod cf;
 pub mod dcdd;
 pub mod decmate_video;
 pub mod disc74601;
+pub mod lk201;
 pub mod mc6850;
 pub mod memory;
 pub mod pdp8;
