@@ -36,10 +36,10 @@ What the 8/I does otherwise:
 
 - There is no `BSW`: the rotate-twice bit with neither rotate does nothing. Both rotates at once give the AND of what each would have.
 - The MQ register belongs to the KE8/I arithmetic element, which is not here, so `MQL`, `MQA` and `SWP` do nothing. `CLA` in the same group still clears the accumulator.
-- Of the processor's IOTs there are only `ION` and `IOF`, the instruction's last two bits: no `SKON`, `SRQ`, `GTF`, `RTF`, `SGT` or `CAF`.
+- Of the processor's IOTs there are only `ION` and `IOF`, the instruction's last two bits, `ION` winning if both are set: no `SKON`, `SRQ`, `GTF`, `RTF`, `SGT` or `CAF`.
 - Every memory cycle is 1.5 us, an operate or a processor or memory extension IOT is one cycle, and a device's IOT is 4.25 us (4.3 here, time being counted in tenths).
 
-The sources are DEC's *PDP-8/I Maintenance Manual* (Table 5-14 for what gates each part of an operate), *Instruction List* (F-816, the times) and *KT8/I Functional Description*. Two things are not from DEC: the two rotates together, which the maintenance manual calls impossible and Douglas Jones's survey of the models describes, and `ION` with `IOF` in one instruction, which nothing found defines and which leaves interrupts off here.
+The sources are DEC's *PDP-8/I Maintenance Manual* (Table 5-14 for what gates each part of an operate), *Instruction List* (F-816, the times) and *KT8/I Functional Description*, and Table 2-1 of the 1973 *Small Computer Handbook*, which lists what the 8/E's new instructions did on earlier machines. What the two rotates make together is not from DEC, which calls it "predictable but undocumented", but from Douglas Jones's survey of the models.
 
 ## The PDP-8/I's panel
 

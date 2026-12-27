@@ -457,15 +457,15 @@ impl Cpu8 {
     }
 
     /// The processor's own IOTs, device 0. The 8/I has only `ION` and
-    /// `IOF`, which are the instruction's last two bits; what the two do
-    /// together no manual says, and here the second wins.
+    /// `IOF`, which are the instruction's last two bits, `ION` winning if
+    /// both are set (Table 2-1 of the 1973 *Small Computer Handbook*, which
+    /// has what the 8/E's new instructions did on earlier machines).
     fn iot_processor(&mut self, bus: &mut dyn Bus, ir: u16, irq: bool) {
         if self.model == Model::Pdp8i {
             if ir & 1 != 0 {
                 self.ion = true;
                 self.ion_delay = true;
-            }
-            if ir & 2 != 0 {
+            } else if ir & 2 != 0 {
                 self.ion = false;
             }
             return;
@@ -1195,11 +1195,11 @@ mod tests {
             (0o6000u16, true, true), // SKON on an 8/E, which would skip and turn it off
             (0o6001, false, true),
             (0o6002, true, false),
-            (0o6003, true, false),
+            (0o6003, false, true),
             (0o6004, true, true),
             (0o6005, false, true),
             (0o6006, true, false),
-            (0o6007, true, false),
+            (0o6007, false, true),
         ] {
             let (mut cpu, mut bus) = boot(&[ir]);
             cpu.model = Model::Pdp8i;
