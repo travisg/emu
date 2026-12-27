@@ -48,7 +48,9 @@ eight:
   Where things are loaded is looked at directly, through the port, in the
   pool's own block headers: a module marked for it has to be above word
   X'4000', hello has to print an address up there every time it runs, and
-  BASIC's module and workspace both have to be below, and `RUN HELLO`
+  BASIC's module and workspace both have to be below, as do both the
+  floating BASIC's segments, whose program has to print the host's
+  numbers, and `RUN HELLO`
   has to cost the disc exactly two transfers: its first record, and the
   rest.
 - **A second machine**, without `--fast-io` so that a disc transfer takes
@@ -77,7 +79,8 @@ eight:
   BASICs want the core below X'4000', which holds two: three run a program
   behind the prompt that counts and then saves itself under another name,
   one is typed at in front of them, and the saved listings are read back on
-  the host. Last, three BASICs that never end take turns in that room for
+  the host. Three floating BASICs add up square roots there the same way,
+  each saving itself only if its sum is right. Last, three BASICs that never end take turns in that room for
   ten seconds, and the one that is out may have its list of blocks read off
   the swap file at most twice for each time it comes back: once when it
   comes back, and once for a try that found the task in its way too new.

@@ -37,14 +37,15 @@
 ;               stream, and the whole deck -- wrapper and core together --
 ;               must sit inside one 2048-word page (see the ground rules)
 ;   W.LBUF, W.LBUFSZ, W.VARS, W.ESTK, W.OSTK, W.GSTK, W.FSTK, W.NBUF,
-;   W.HEAP, W.HEAPTOP, W.ARRAY
-;               EQU: the workspace, as the core's address cells -- K1.LBUFA,
-;               K1.HEAP, K1.HPTOP, K1.VARSW, K1.VARSE, K1.ARRW, K2.ESTKW,
-;               K2.OSTKW, K2.GSTKW, K2.FSTKW, K2.NBUFW, K2.VARSW, K2.ARRW,
-;               K2.HPTOP -- are assembled from them; every reach into the
-;               workspace goes through those cells, so a wrapper that finds
-;               its workspace at run time adds its address to each before
-;               B.COLD.  Anything byte-addressed -- the line buffer, the
+;   W.HEAP, W.HEAPTOP, W.ARRAY, W.ARRN
+;               EQU: the workspace, W.ARRN being how many elements the
+;               array has.  The core's address cells -- K1.LBUFA, K1.HEAP,
+;               K1.HPTOP, K1.VARSW, K1.VARSE, K1.ARRW, K2.ESTKW,
+;               K2.OSTKW, K2.GSTKW, K2.FSTKW, K2.NBUFW, K2.HPTOP, and
+;               without FLOAT K2.VARSW and K2.ARRW -- are assembled from
+;               the rest; every reach into the workspace goes through
+;               those cells, so a wrapper that finds its workspace at run
+;               time adds its address to each before B.COLD.  Anything byte-addressed -- the line buffer, the
 ;               heap -- must sit below word X'4000' so byte pointers stay
 ;               positive under this machine's signed-only compares
 ;   T.PUTW      print the byte window [ACR, T.PWEND) and return when it
@@ -523,12 +524,12 @@ S.VR2           SUB     K1.CA
 S.ELEM          SUBR
                 SMB     V.CINT
                 JSX     V.CINT
-                SAM                     ; 0 <= i < 1024
+                SAM                     ; 0 <= i < W.ARRN
                 JMP     S.EL1
                 JMP     E.HOW
-S.EL1           CMW     K1.1024
+S.EL1           CMW     K1.ARRN
                 SLS
-                JMP     E.HOW           ; 1024 and up is out of bounds
+                JMP     E.HOW           ; past the last element
                 STW     S.X3
                 SLL     1
                 ADD     S.X3
@@ -556,12 +557,12 @@ S.SB2           JSX     EVAL
                 JMP     E.WHAT
                 TRUE    FLOAT=0
 S.SB3           LDW     S.SBT
-                SAM                     ; 0 <= i < 1024
+                SAM                     ; 0 <= i < W.ARRN
                 JMP     S.SB4
                 JMP     E.HOW
-S.SB4           CMW     K1.1024
+S.SB4           CMW     K1.ARRN
                 SLS
-                JMP     E.HOW          ; 1024 and up is out of bounds
+                JMP     E.HOW          ; past the last element
                 ADD     K1.ARRW
                 ENDC
                 FALS    FLOAT=0
@@ -794,7 +795,7 @@ K1.15           WORD    15
                 ENDC
 K1.DF           WORD    X'FFDF'         ; the case fold
 K1.CA           WORD    X'00C1'         ; 'A', for variable arithmetic
-K1.1024         WORD    1024
+K1.ARRN         WORD    W.ARRN          ; elements
 K1.LBUFA        WORD    W.LBUF*2        ; the workspace, from the wrapper's
 K1.HEAP         WORD    W.HEAP          ; EQUs -- see the header
 K1.HPTOP        WORD    W.HEAPTOP
@@ -1337,9 +1338,9 @@ E.RPARR         JSX     E.POP           ; @(i): fetch the element
                 SAM
                 JMP     E.RPA2
                 JMP     E.HOW
-E.RPA2          CMW     K2.1024
+E.RPA2          CMW     K2.ARRN
                 SLS
-                JMP     E.HOW           ; 1024 and up is out of bounds
+                JMP     E.HOW           ; past the last element
                 ADD     K2.ARRW
                 CAX
                 LDW     *0
@@ -2122,7 +2123,7 @@ K2.CA           WORD    X'00C1'         ; 'A'
                 ENDC
 K2.DF           WORD    X'FFDF'
                 TRUE    FLOAT=0
-K2.1024         WORD    1024
+K2.ARRN         WORD    W.ARRN
                 ENDC
 K2.ESTKW        WORD    W.ESTK
 K2.OSTKW        WORD    W.OSTK

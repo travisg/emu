@@ -44,7 +44,8 @@ This file is what a change here needs. The rest of the reference is in
   build -- "assembled twice" at `rexload.asm`'s `ORG` for page 0, a `RES`
   below zero at the end of `rexrec.asm` for page 1 or of `rexname.asm`
   for the top of core. `SHELL.RX` has 223 words of its one page left and
-  BASIC's module 88.
+  BASIC's module 87; `FBASIC.RX`'s page of arithmetic has 2 and its
+  interpreter's 97.
 - **`shell.asm` is every terminal's shell,** the module `SHELL.RX`: the
   kernel loads the console's into `SHTCB` as it comes up (`SHBOOT` in
   `rexload.asm`), and the console's shell loads a copy for each other
@@ -128,7 +129,7 @@ Terminals and the console:
   `K.BRKQ` and `K.BRKC` answer zero, and spend nothing, for a task
   without `T.CON`, so a BASIC running behind the prompt neither stops for
   a Ctrl-C nor takes one that was meant for the program in front, and
-  `brex.asm`'s hooks and `rexlib.asm`'s `L.BRK` are the kernel's entries
+  `brtask.asm`'s hooks and `rexlib.asm`'s `L.BRK` are the kernel's entries
   and nothing more. A break belongs to a run: the interpreter spends the
   flag at its `READY` loop, once the line is in, so one typed while the
   prompt was up is not kept for whatever runs next.

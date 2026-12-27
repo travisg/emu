@@ -17,6 +17,11 @@
 ; routines plant shift counts by byte references to themselves, which reach
 ; the first half of a page only. Local mode counts from M.BASE.
 ;
+; It defines M.MOD too: 1 in a relocatable module, where there is no local
+; mode to count from a page the loader has yet to choose, and the counts are
+; planted a word at a time so that the module may be longer than those 1,024
+; words; 0 anywhere else. Raytheon's own instructions are the ones with 0.
+;
 ; A number is three words: the exponent, excess X'80'; then a two's
 ; complement fraction of sixteen bits and fifteen more, the last word's top
 ; bit 0. MNT0, MNT1 and MNT2 are the accumulator. A routine is called by JSX
@@ -36,6 +41,22 @@
 ; logarithm of zero or less give the largest number, whose exponent is X'FF';
 ; one too small is 0, the root of a number below 0 is 0, and so are the sine
 ; and cosine of an angle of 8192 or more.
+
+; Plant A's low byte, a shift's kind and its count, in a shift instruction,
+; which is arithmetic (M.SA) or logical (M.SL). A is not the same after it in
+; a module.
+                TRUE    M.MOD=0
+PLANT           MACRO   SHIFT,KIND
+                STB     SHIFT+1
+                ENDM
+                ENDC
+                FALS    M.MOD=0
+PLANT           MACRO   SHIFT,KIND
+                AND     D255
+                ORI     KIND
+                STW     SHIFT
+                ENDM
+                ENDC
 
                 ORG     M.PAGE
 
@@ -80,9 +101,9 @@ SHF1            LLB     X'2F'           ; by 16 or more
                 JMP     SHF3
 SHF2            IXS     X'30'
 SHF3            CAX
-                STB     SFT1+1
+                PLANT   SFT1,M.SA
                 CXA
-                STB     SFT2+1
+                PLANT   SFT2,M.SA
                 LDX     TMP4
                 LDW     *0
                 LDX     *1
@@ -156,7 +177,7 @@ NRMX            LLB     X'30'
                 ADD     MNT0
                 STX     MNT0
                 SUB     MNT0
-                STB     NRMS+1
+                PLANT   NRMS,M.SA
                 LDX     MNT2
                 SLLD    1
                 LDW     MNT1
@@ -324,8 +345,8 @@ NRM.M           SLL     1
                 IXS     1
                 JMP     NRM.M
 NRMX.M          CXA
-NRM2.M          STB     SFT1.M+1
-                STB     SFT2.M+1
+NRM2.M          PLANT   SFT1.M,M.SA
+                PLANT   SFT2.M,M.SA
                 LDX     TMP4
                 SLLD    1
                 LDW     TMP3
@@ -441,10 +462,20 @@ EVEN            STW     TMP4
                 JMP     SQR1
 SQRZ            JSX     M.ZE
                 JMP     EXIT.Q
+                TRUE    M.MOD=0
 SQR1            SLM
                 LDW     *H-M.BASE
                 STW     TMP3
                 LDW     *K-M.BASE
+                ENDC
+                FALS    M.MOD=0
+SQR1            CXA
+                ADD     =K
+                CAX
+                LDW     *H-K
+                STW     TMP3
+                LDW     *0
+                ENDC
                 JSX     MPYS
                 LDW     MNT1
                 ADD     TMP3
@@ -547,7 +578,7 @@ SCAL            LDX     MNT0            ; the exponent: 2 to the 13th or more?
 HIGH.S          CAX
                 LLB     X'B1'
                 ADD     MNT0
-                STB     HSFT.S+1
+                PLANT   HSFT.S,M.SL
                 CLR
 HSFT.S          SLLD    0
                 STW     TMP5
@@ -673,9 +704,15 @@ BOTH.T          STW     FSIG
                 SAP
                 JSX     D2C
                 LDX     MNT0
+                TRUE    M.MOD=0
                 SLM
                 DXS     X'7E'
-                JMP     *CLIP-M.BASE           ; by the exponent: the fraction shifted right 2, 1 or 0 places, or the angle for 1
+                JMP     *CLIP-M.BASE    ; by the exponent: the fraction shifted right 2, 1 or 0 places, or the angle for 1
+                ENDC
+                FALS    M.MOD=0
+                DXS     X'7E'
+                JMP     CLIPX
+                ENDC
                 STW     CALA
                 JMP     POLY.T
 CLIP            SRL     1
@@ -684,6 +721,14 @@ CLIP            SRL     1
                 JSX     FLD             ; exactly 1
                 DATA    PI4.T
                 JMP     ASIG
+                FALS    M.MOD=0
+CLIPX           STW     TMP1
+                CXA
+                ADD     =CLIP
+                CAX
+                LDW     TMP1
+                JMP     *0
+                ENDC
 TRAN            AND     M4L
                 STW     TMP1
                 SRL     1
@@ -815,7 +860,7 @@ LOW             CLR
 HIGH.E          CAX
                 LLB     X'B1'
                 ADD     MNT0
-                STB     HSFT.E+1
+                PLANT   HSFT.E,M.SL
                 CLR
 HSFT.E          SLLD    0
                 STW     TMP6
@@ -846,7 +891,7 @@ HSFT.E          SLLD    0
 SFTH            LLB     X'C'
 SFTL            LDX     D125
                 STX     MNT0
-SFTS            STB     SFT.E+1
+SFTS            PLANT   SFT.E,M.SL
                 LDW     MNT1
 SFT.E           SRL     0
                 STW     TMP1
@@ -1043,7 +1088,7 @@ FST             STX     RET1            ; store it
                 STW     *1
                 JMP     RETE2
 DSM             STX     RET1            ; shift the accumulator's fraction, the count and the kind of shift in A
-                STB     SFTC+1
+                PLANT   SFTC,M.SL
                 LDX     MNT2
                 SLLD    1
                 LDW     MNT1
@@ -1306,3 +1351,7 @@ FLT             STX     RET1            ; an integer to a real, in the accumulat
 RETE2           LDX     RET1            ; back past the operand
                 JMP     *1
 D143            DATA    X'008F'
+                FALS    M.MOD=0
+M.SA            DATA    X'0900'         ; an arithmetic shift, for PLANT,
+M.SL            DATA    X'0A00'         ; and a logical one
+                ENDC

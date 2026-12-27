@@ -40,3 +40,4 @@ W.NBUF          EQU     X'20B0'         ; number-print digit scratch, 5 words
 W.HEAP          EQU     X'2100'         ; program line heap...
 W.HEAPTOP       EQU     X'3000'         ; ...up to here
 W.ARRAY         EQU     X'3000'         ; @(0..1023)
+W.ARRN          EQU     1024

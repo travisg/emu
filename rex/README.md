@@ -8,7 +8,7 @@ Raytheon shipped. It boots off a disc platter and gives you:
 - a shell on the console teletype, and on up to three more teletypes
 - programs loaded off the disc, run in front of the prompt or behind it
 - a filesystem, with the usual utilities: `DIR`, `TYPE`, `COPY`, `DEL` ...
-- Tiny BASIC, with programs saved to disc
+- Tiny BASIC, with programs saved to disc, and one with floating point
 - swapping, when more is loaded than core holds
 
 Underneath is a round-robin scheduler, preemptive and cooperative at
@@ -251,6 +251,15 @@ the prompt with no console: what the program prints is printed, an
 `INPUT` waits until the task is attached, and the task is over when the
 program ends.
 
+## BASIC with floating point
+
+`FBASIC` starts the same interpreter with floating point for its numbers, on
+Raytheon's own arithmetic: `7/2` is 3.5, `.5` and `1.5E-9` are numbers, `^`
+is a power, and `INT SGN SQR SIN COS TAN ATN EXP LOG` are there beside `RND`
+and `ABS`. `../docs/ray703.md` describes it. The array is `@(0..255)`.
+Everything above goes for it too, and its programs are `.BA` files like the
+other's: which BASIC reads one decides what its numbers are.
+
 ## More terminals
 
 Teletypes 1 to 3 sit beside the console, on Raytheon's Teletype
@@ -296,6 +305,8 @@ is never swapped.
     rexmac.asm         the macros a deck is written with: conditional jumps, CALL, MSG
     rexlib.asm         a library for a module's deck: the printer, the command line
     brex.asm           the wrapper that makes Tiny BASIC a module
+    fbrex.asm          the same for BASIC with floating point
+    brtask.asm         what the two share: BASIC's way to the executive
     hello.asm          a module: prints where it landed, sleeps, exits
     util/              the utilities: DIR, TYPE, PUT, COPY, REN, DEL, DUMP, SQUISH
     dskt.asm           a test module: writes a disc sector and reads it back, over and over

@@ -18,7 +18,8 @@ START, which leaves it running behind the prompt) and see the pool's free
 words come back -- the first RUN costing the disc exactly two transfers,
 the first record and the rest of the module -- run two Tiny BASIC
 sessions with a silent loop broken by
-Ctrl-C, then drive the rest of the commands and shut the machine down
+Ctrl-C and one of the floating BASIC, whose numbers have to be the host's
+and whose arithmetic is a segment of its own, then drive the rest of the commands and shut the machine down
 with HALT, a task still loaded, which HALT has to leave stopped.
 
 Job control: LOAD leaves a program stopped and says its number, and
@@ -86,7 +87,9 @@ core below word X'4000', which holds two: three run a program behind
 the prompt that counts and then saves itself under another name, and
 one is typed at in front of them. The saved listings are read back on
 the host -- a program that came through being put out and brought back
-with a word wrong would not list as it was written. Last, three BASICs
+with a word wrong would not list as it was written. Three floating
+BASICs do the same, each saving itself only if the sum of square roots
+it has made is right. Last, three BASICs
 that never end take turns in the room for two: the one that is out has
 to wait for one in core to have had its time without having its list
 read off the disc again on every pass of the swapper. And a hog stopped
@@ -178,6 +181,7 @@ REX_CONTROL names a negative control, each of which must FAIL:
            console's program
   nobrkq   K.BRKQ answering a task without the console, so a BASIC behind
            the prompt takes the Ctrl-C typed there
+  fpshift  the floating BASIC planting its shifts as logical ones
   onesec   the loader's reader asking for a block of no sectors, so a
            program comes in a sector at a time
   nowake   the disc given up without waking whoever waits for it
@@ -199,6 +203,7 @@ REX_CONTROL names a negative control, each of which must FAIL:
 """
 
 import contextlib
+import math
 import os
 import re
 import socket
@@ -222,15 +227,16 @@ ROM_FILE = os.path.join(BUILD, 'rex.bin')
 BOOT_BIN = os.path.join(BUILD, 'boot.bin')
 HELLO_OBJ = os.path.join(BUILD, 'hello.obj')
 BASIC_OBJ = os.path.join(BUILD, 'basic.obj')
+FBASIC_OBJ = os.path.join(BUILD, 'fbasic.obj')
 DSKT_OBJ = os.path.join(BUILD, 'dskt.obj')
 FST_OBJ = os.path.join(BUILD, 'fst.obj')
-MODULES = (('HELLO', HELLO_OBJ), ('BASIC', BASIC_OBJ), ('DSKT', DSKT_OBJ), ('FST', FST_OBJ)) + tuple(
+MODULES = (('HELLO', HELLO_OBJ), ('BASIC', BASIC_OBJ), ('FBASIC', FBASIC_OBJ), ('DSKT', DSKT_OBJ), ('FST', FST_OBJ)) + tuple(
     (name, os.path.join(BUILD, name.lower() + '.obj'))
     for name in ('TYPE', 'COPY', 'DEL', 'REN', 'SQUISH', 'DUMP', 'PUT', 'DIR', 'NAP', 'HOG', 'BLIP', 'FAR', 'PLAT',
                  'SHELL'))
-# Every module but BASIC goes on the platter marked as loadable above
+# Every module but the BASICs goes on the platter marked as loadable above
 # word X'4000', where the kernel then puts it.
-LOW_ONLY = ('BASIC',)
+LOW_ONLY = ('BASIC', 'FBASIC')
 
 # The pool and the node arena, as rex.asm lays them out.
 POOLB, POOLH, POOLE = 0x1000, 0x4000, 0x7000
@@ -323,6 +329,25 @@ LOADWAIT_HOG = 11000
 
 def job_lines(n):
     return [b'10 REM JOB %d' % n, b'20 FOR I=1 TO %d' % JOB_COUNT, b'30 NEXT I', b'40 SAVE OUT%d' % n]
+
+
+# The same for the floating BASIC, whose program saves itself only if what
+# it added up is right.
+FJOB_COUNT = 400
+
+
+def fjob_lines(n):
+    want = n * sum(math.sqrt(i) for i in range(1, FJOB_COUNT + 1))
+    return [b'10 S=0', b'20 FOR I=1 TO %d' % FJOB_COUNT, b'30 S=S+SQR(I)*%d' % n, b'40 NEXT I',
+            b'50 IF ABS(S-%.3f)<.01 SAVE FOUT%d' % (want, n)]
+
+
+# A program for the floating BASIC in front of everything, and the functions
+# its lines print the values of.
+FP_LINES = (b'10 FOR X=.5 TO 2 STEP .5',
+            b'20 PRINT "FP ";SQR(X);" ";ATN(X);" ";SIN(X);" ";EXP(-X);" ";X/7',
+            b'30 NEXT X')
+FP_VALUES = (math.sqrt, math.atan, math.sin, lambda x: math.exp(-x), lambda x: x / 7)
 # What PUT is given, and what it puts: the keys as the teletype sends
 # them, bit 7 set, a line feed after every carriage return.
 NOTE_KEYS = 'LINE ONE\rLINE TWO\r'
@@ -805,6 +830,9 @@ def session(emu):
     s.say('BASIC SQ')
     s.wait(b'FROM A HOST FILE\r\n1\r\n4\r\n9\r\n')
     s.basic('BYE\r')
+
+    # The floating BASIC, whose arithmetic is a segment of its own.
+    fbasic_session(emu, s)
     mark = s.say('START BASIC BG')
     emu.wait_for_output(b'BG3', start=mark)
     for _ in range(40):
@@ -866,6 +894,51 @@ def session(emu):
         raise AssertionError('HALT left NAP in state %d' % node[T_STA])
 
 
+def fbasic_session(emu, s):
+    """FBASIC in the foreground: both its segments and its workspace below
+    word X'4000', each segment in a page of its own, a program's numbers
+    the host's, and the program saved."""
+    s.say('FBASIC')
+    s.wait(b'FLOATING BASIC UNDER REX')
+    s.wait(READY)
+    emu.wait_quiet()
+    held = blocks_of(emu, 'FB')
+    if len(held) != 3 or any(end > POOLH for _, end in held):
+        raise AssertionError('FBASIC is not all below word 4000: %r' % held)
+    fblst = Symbols()
+    fblst.load(os.path.join(BUILD, 'fbasic.lst'))
+    # the arithmetic is the block with its table of ten's powers in it
+    tens = fblst.value('V.TENS')
+    segments = [b for b in held if emu.memw(b[0] + tens, 3) == [0x84, 0x5000, 0]]
+    if len(segments) != 1 or segments[0][0] >> 11 != (segments[0][1] - 1) >> 11:
+        raise AssertionError('the arithmetic is not in one page: %r of %r' % (segments, held))
+    if CONTROL == 'fpshift':
+        # M.SA, the arithmetic shift mlib.asm plants its counts in, made a
+        # logical one
+        emu.writew(segments[0][0] + fblst.value('M.SA'), [0x0a00])
+    s.at -= len(b'READY')               # for the next line to find
+    for line in FP_LINES:
+        s.basic(line.decode() + '\r')
+    s.basic('SAVE FP\r')
+    mark = len(emu.output)
+    s.basic('RUN\r')
+    s.wait(READY)
+    s.at -= len(b'READY')
+    got = [[float(v) for v in row.split()] for row in re.findall(rb'^FP (.*)\r$', s.since(mark), re.M)]
+    want = [[f(x) for f in FP_VALUES] for x in (.5, 1, 1.5, 2)]
+    if [len(row) for row in got] != [len(row) for row in want] or any(
+            abs(g - w) > 6e-8 * max(abs(w), 1) for grow, wrow in zip(got, want) for g, w in zip(grow, wrow)):
+        raise AssertionError('the floating BASIC printed %r, not %r' % (got, want))
+    mark = len(emu.output)
+    s.basic('PRINT @(255);@(256)\r')
+    s.wait(READY)
+    s.at -= len(b'READY')
+    if b'\n0HOW?' not in s.since(mark):
+        raise AssertionError('the ends of the floating array: %r' % s.since(mark))
+    s.basic('BYE\r')
+    s.say('MEM')
+
+
 def wait_held(emu, held_at, why, timeout=120):
     """Until a terminal's TM.BSY, at held_at, says a task has its console:
     a grant made, so what is typed next is the task's."""
@@ -912,6 +985,7 @@ def check_platter(image, pristine):
     want = {'T2.TX': bytes(fst_byte(i) for i in range(10)), 'T4.TX': b'', 'MSG.TX': MSG, 'THIRD.TX': NOTE,
             'SQ.BA': SQ,
             'PROG.BA': listing(b'10 FOR I=1 TO 3', b'20 PRINT "SQ";I*I', b'30 NEXT I', b'50 GOTO 50'),
+            'FP.BA': listing(*FP_LINES),
             'BG.BA': listing(b'10 FOR I=1 TO 3', b'20 PRINT "BG";I', b'30 NEXT I'),
             'LP.BA': listing(b'10 PRINT "LP"', b'20 GOTO 20')}
     made = {e.title: platter.read(e.name, e.type) for e in platter.files() if e.type in ('TX', 'BA')}
@@ -1178,6 +1252,21 @@ def swap_session(emu, image):
     emu.key('MEM\r')
     emu.wait_for_output(b'FREE ' + before, start=s.at, timeout=60)
 
+    # The same with the floating BASIC, two segments to a task: again two
+    # fit, and three have sums to do.
+    emu.wait_quiet()
+    s.at = len(emu.output)
+    emu.key(''.join('START FBASIC FJOB%d\r' % n for n in range(1, JOBS + 1)))
+    listings = stat_until_gone(emu, s, b'FB')
+    if not any(re.search(rb'^\d+ FB ', listed, re.M) for listed in listings):
+        raise AssertionError('no floating BASIC was ever seen: %r' % listings[0])
+    swaps3 = re.search(rb'^SWAPS (\d+) OUT (\d+) IN', listings[-1], re.M)
+    if not swaps3 or int(swaps3.group(1)) <= int(swaps2.group(1)) or swaps3.group(1) != swaps3.group(2):
+        raise AssertionError('three floating BASICs, and the swap counts: %r' % (swaps3 and swaps3.group(0)))
+    s.at = len(emu.output)
+    emu.key('MEM\r')
+    emu.wait_for_output(b'FREE ' + before, start=s.at, timeout=60)
+
     # Three BASICs that never end, where two fit, so they take turns. The
     # one that is out cannot come back until one in core has had its
     # time, and is tried for once meanwhile, its list read off the disc
@@ -1287,6 +1376,10 @@ def swap_session(emu, image):
     for n in range(1, JOBS + 1):
         if platter.read('OUT%d' % n, 'BA') != listing(job_lines(n)):
             raise AssertionError('OUT%d.BA is not the program job %d ran' % (n, n))
+        if platter.find('FOUT%d' % n, 'BA') is None:
+            raise AssertionError('floating job %d did not come to the right sum' % n)
+        if platter.read('FOUT%d' % n, 'BA') != listing(fjob_lines(n)):
+            raise AssertionError('FOUT%d.BA is not the program floating job %d ran' % (n, n))
     if platter.read('FG', 'BA') != listing([b'10 FOR I=1 TO 3', b'20 PRINT "FG";I', b'30 NEXT I']):
         raise AssertionError('FG.BA is not the program that was typed')
 
@@ -1469,9 +1562,10 @@ def make_platter(workdir, log, swap=False, boot=False, shell=True):
                      'nolatch', 'sysopen', 'noseg', 'onlycon', 'onetty', 'nogetty',
                      'nounit', 'dirunit', 'nodata', 'fcwho', 'nohold', 'nobreak',
                      'noloadstop', 'nodetach', 'nobrkq', 'nokillwake', 'spin', 'nowake', 'onesec', 'nobackoff', 'shlow',
-                     'conbye', 'nobootmsg', 'nostopcon', 'nokehlk'):
+                     'conbye', 'nobootmsg', 'nostopcon', 'nokehlk', 'fpshift'):
         files = []
         jobs = [('JOB%d.BA' % n, b'\n'.join(job_lines(n)) + b'\n') for n in range(1, JOBS + 1)] if swap else []
+        jobs += [('FJOB%d.BA' % n, b'\n'.join(fjob_lines(n)) + b'\n') for n in range(1, JOBS + 1)] if swap else []
         jobs += [('LOOP.BA', LOOP)] if swap else []
         for name, data in [('PAD.TX', PAD), ('MSG.TX', MSG), ('CMDS.CM', CMDS), ('INIT.CM', INIT),
                            ('SQ.BA', SQ)] + jobs:

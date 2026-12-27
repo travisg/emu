@@ -12,7 +12,8 @@ ASM       := $(ASM703) --werror
 RELOAD703 := ../tools/reload703.py
 MKDISC703 := ../tools/mkdisc703.py
 FS703     := ./fs703.py
-BCORE     := ../test/703/bcore.asm
+G703      := ../test/703
+BCORE     := $(G703)/bcore.asm
 BUILD     := build
 
 .PHONY: all modules reloc-check bootdisc test clean
@@ -55,7 +56,7 @@ $(BUILD)/boot.bin: boot.asm $(ASM703)
 UTILS := type copy del ren squish dump put dir
 UTIL_OBJS := $(UTILS:%=$(BUILD)/%.obj)
 
-modules: $(BUILD)/hello.obj $(BUILD)/basic.obj $(UTIL_OBJS) \
+modules: $(BUILD)/hello.obj $(BUILD)/basic.obj $(BUILD)/fbasic.obj $(UTIL_OBJS) \
          $(BUILD)/dskt.obj $(BUILD)/fst.obj $(BUILD)/plat.obj $(BUILD)/nap.obj $(BUILD)/hog.obj \
          $(BUILD)/blip.obj $(BUILD)/far.obj $(BUILD)/shell.obj
 
@@ -110,36 +111,51 @@ $(BUILD)/plat.obj: $(API) rexmac.asm rexlib.asm plat.asm $(ASM703)
 	@mkdir -p $(BUILD)
 	$(ASM) $(API) rexmac.asm rexlib.asm plat.asm --object $@ -l $(BUILD)/plat.lst
 
-# Tiny BASIC as a module: the glue that pays the interpreter's wrapper
-# debts with the executive's services, over the interpreter itself, which
-# the standalone guest in test/703 shares.
-$(BUILD)/basic.obj: $(API) brex.asm $(BCORE) $(ASM703)
+# Tiny BASIC as a module: its workspace, the glue that pays the
+# interpreter's wrapper debts with the executive's services, and the
+# interpreter itself, which the standalone guest in test/703 shares.
+BASICMOD := $(API) brex.asm brtask.asm $(BCORE)
+
+$(BUILD)/basic.obj: $(BASICMOD) $(ASM703)
 	@mkdir -p $(BUILD)
-	$(ASM) $(API) brex.asm $(BCORE) --object $@ -l $(BUILD)/basic.lst
+	$(ASM) $(BASICMOD) --object $@ -l $(BUILD)/basic.lst
+
+# The same with floating point, whose arithmetic is a segment of its own.
+FBASICMOD := $(API) rexmac.asm fbrex.asm $(G703)/mlib.asm $(G703)/fpbas.asm brtask.asm $(BCORE)
+
+$(BUILD)/fbasic.obj: $(FBASICMOD) $(ASM703)
+	@mkdir -p $(BUILD)
+	$(ASM) $(FBASICMOD) --object $@ -l $(BUILD)/fbasic.lst
 
 # The relocation check: assemble a module absolute at a base, place its
 # object at that base with the reference loader, and every word must
 # agree. Hello's bases are one in each half of a word page, so a loader
 # that took the byte page from >>11 instead of >>10 would be caught on
 # the second, below word X'4000' and above it, where a byte address has
-# its top bit set; BASIC's are the page's first word and second.
+# its top bit set; BASIC's are the page's first word and second. The
+# floating BASIC has a base for each segment, the arithmetic's first.
 # Far has a base for each of its segments: neighbouring pages, and the
 # second segment below the first with the fence between them. The shell
 # is placed at a page's first word and further in, below the fence and
 # above it.
 HELLO_BASES := 0x1080 0x1C40 0x4080 0x5C40
 BASIC_BASES := 0x1000 0x1001
+FBASIC_BASES := 0x1000,0x1800 0x2802,0x1043
 FAR_BASES   := 0x1000,0x1800 0x4100,0x1040
 SHELL_BASES := 0x1000 0x1022 0x4000 0x5022
 
-reloc-check: $(BUILD)/hello.obj $(BUILD)/basic.obj $(BUILD)/far.obj $(BUILD)/shell.obj
+reloc-check: $(BUILD)/hello.obj $(BUILD)/basic.obj $(BUILD)/fbasic.obj $(BUILD)/far.obj $(BUILD)/shell.obj
 	@for base in $(HELLO_BASES); do \
 	    $(ASM) --org $$base $(API) hello.asm -m $(BUILD)/hello-$$base.map || exit 1; \
 	    $(RELOAD703) $(BUILD)/hello.obj --base $$base --check $(BUILD)/hello-$$base.map || exit 1; \
 	done
 	@for base in $(BASIC_BASES); do \
-	    $(ASM) --org $$base $(API) brex.asm $(BCORE) -m $(BUILD)/basic-$$base.map || exit 1; \
+	    $(ASM) --org $$base $(BASICMOD) -m $(BUILD)/basic-$$base.map || exit 1; \
 	    $(RELOAD703) $(BUILD)/basic.obj --base $$base --check $(BUILD)/basic-$$base.map || exit 1; \
+	done
+	@for base in $(FBASIC_BASES); do \
+	    $(ASM) --org $$base $(FBASICMOD) -m $(BUILD)/fbasic-$$base.map || exit 1; \
+	    $(RELOAD703) $(BUILD)/fbasic.obj --base $$base --check $(BUILD)/fbasic-$$base.map || exit 1; \
 	done
 	@for base in $(FAR_BASES); do \
 	    $(ASM) --org $$base $(FAR) -m $(BUILD)/far-$$base.map || exit 1; \
@@ -154,7 +170,7 @@ reloc-check: $(BUILD)/hello.obj $(BUILD)/basic.obj $(BUILD)/far.obj $(BUILD)/she
 SWAP_SECTORS := 1024
 
 # A platter that is the whole system: the boot sector, the kernel as
-# REX.SY, a swap file and the modules -- every one but BASIC marked as
+# REX.SY, a swap file and the modules -- every one but the BASICs marked as
 # loadable above word X'4000', which leaves the core below it to BASIC. From the repo root,
 #     ./target/debug/emu -s ray703-load -r rex/build/rex.img --fast-io
 # presses LOAD on it. A build product, made afresh each time: nothing
@@ -163,7 +179,7 @@ SWAP_SECTORS := 1024
 bootdisc: $(BUILD)/rex.bin $(BUILD)/boot.bin modules
 	$(MKDISC703) $(BUILD)/rex.img --force --boot $(BUILD)/boot.bin
 	$(FS703) $(BUILD)/rex.img --sys $(BUILD)/rex.bin --swap $(SWAP_SECTORS) \
-	    --add BASIC $(BUILD)/basic.obj --add-high SHELL $(BUILD)/shell.obj \
+	    --add BASIC $(BUILD)/basic.obj --add FBASIC $(BUILD)/fbasic.obj --add-high SHELL $(BUILD)/shell.obj \
 	    --add-high HELLO $(BUILD)/hello.obj \
 	    $(foreach u,$(UTILS),--add-high $(u) $(BUILD)/$(u).obj)
 

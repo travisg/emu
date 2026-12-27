@@ -167,7 +167,7 @@ def check_library(tmp):
     end = os.path.join(tmp, 'mlib_end.asm')
     mlib = os.path.join(HERE, '703', 'mlib.asm')
     with open(wrapper, 'w') as f:
-        f.write("M.PAGE          EQU     X'%X'\nM.BASE          EQU     0\n" % LIBRARY[0])
+        f.write("M.PAGE          EQU     X'%X'\nM.BASE          EQU     0\nM.MOD           EQU     0\n" % LIBRARY[0])
     with open(end, 'w') as f:
         f.write('                END\n')
     if CONTROL == 'library':

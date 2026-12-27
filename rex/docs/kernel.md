@@ -13,7 +13,7 @@ node in under `MSK`, which is what a shell does through `SPAWN` with
 what it loads. One is the console's, whose task loads the console's
 shell into it, and one the swapper, asleep until more is loaded than core
 holds; the machine comes up quiet, with nothing else running. Tiny BASIC
-is a module behind the `brex.asm` glue, which pays bcore's wrapper debts
+is a module behind the `brtask.asm` glue, which pays bcore's wrapper debts
 with the executive's services: a workspace from the pool at entry, output
 through the task's own mailbox, input through the console queue, the
 break taken from the kernel's flag, which is the console's holder's, `SAVE`

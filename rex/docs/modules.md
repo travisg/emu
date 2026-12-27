@@ -87,8 +87,8 @@ assembled into the module only if the module, or a part it has taken,
 names it -- so a module is its own code and what of the library it uses,
 and nothing is shared at run time.
 
-Tiny BASIC is the real module: `brex.asm` over `../test/703/bcore.asm`
-is `basic.obj`, and `RUN BASIC` (or `BASIC`) loads it, whereupon it
+Tiny BASIC is the real module: `brex.asm`, its workspace, and
+`brtask.asm`, its glue, over `../test/703/bcore.asm` are `basic.obj`, and `RUN BASIC` (or `BASIC`) loads it, whereupon it
 takes its workspace -- line buffer, variables, stacks, the array and a
 heap, 2,192 words -- as one block from the pool, adds the block's
 address to the core's address cells and prints READY; its `BYE` gives
@@ -106,4 +106,16 @@ that waits at its first read until it is attached. A file that is not
 there is the interpreter's `HOW?`, and so is a `SAVE` the disc has no
 room for.
 
-The module is 1,960 words of its 2,048-word page.
+The module is 1,961 words of its 2,048-word page.
+
+BASIC with floating point is `fbasic.obj`, and `RUN FBASIC` loads it: the
+same glue and interpreter, assembled with `FLOAT` set, behind the arithmetic,
+which is a segment of its own. `fbrex.asm` is its wrapper. The arithmetic is
+`../test/703/mlib.asm`, Raytheon's, and `fpbas.asm`, what BASIC needs around
+it, 2,046 words together, so there are two to spare in that page and
+anything more has to go in the other, which has 97, or in a third segment. A
+module of more than 1,024 words cannot refer to its own bytes directly, and
+one has no page to name in local mode, so `mlib.asm` is assembled with
+`M.MOD` 1: Raytheon's code but for how a shift is planted and two tables are
+indexed. Its workspace is 2,028 words, with 256 elements to the array and
+not 1,024, so that two of these tasks fit below word X'4000'.

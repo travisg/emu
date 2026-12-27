@@ -10,7 +10,7 @@
 ; of keystrokes and runs a command, and can load a module off the disc
 ; as a task of its own, printing through an interrupt-driven teletype
 ; driver they all share: Tiny BASIC, the interpreter of
-; test/703/bcore.asm behind the glue of brex.asm, is one, and RUN BASIC
+; test/703/bcore.asm behind the glue of brtask.asm, is one, and RUN BASIC
 ; hands it the console until its BYE -- or START BASIC PROG runs a saved
 ; program behind the prompt.  The other is the swapper (rexswap.asm),
 ; asleep until more is loaded than core holds.
@@ -364,8 +364,8 @@
 ; Build with make -C rex: asm703.py over rexmac.asm, this file,
 ; rexload.asm, rexrec.asm, rexfs.asm, rexswap.asm and rexname.asm, as one deck, into rex/build, with rexapi.asm, the
 ; interface the modules are assembled against, and the modules beside it
-; -- brex.asm over test/703/bcore.asm is basic.obj, the module RUN BASIC
-; loads.  make -C rex bootdisc puts the kernel, behind boot.asm, and the
+; -- brex.asm and brtask.asm over test/703/bcore.asm are basic.obj, the
+; module RUN BASIC loads.  make -C rex bootdisc puts the kernel, behind boot.asm, and the
 ; modules on a platter, rex/build/rex.img, and from the repo root
 ;
 ;   ./target/debug/emu -s ray703-load -r rex/build/rex.img --fast-io

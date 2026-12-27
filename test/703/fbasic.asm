@@ -26,6 +26,7 @@ FLOAT           EQU     1               ; numbers are floating point
 B.ENTRY         EQU     START           ; where the program starts
 M.PAGE          EQU     X'800'          ; where mlib.asm goes,
 M.BASE          EQU     X'800'          ; and the page that is in
+M.MOD           EQU     0               ; which is not a module
 
 ; ------------------------------------------------------------- workspace
 W.LBUF          EQU     X'2000'         ; input line buffer, 40 words
@@ -39,3 +40,4 @@ W.NBUF          EQU     X'2120'         ; number-print digit scratch, 5 words
 W.HEAP          EQU     X'2130'         ; program line heap...
 W.HEAPTOP       EQU     X'3000'         ; ...up to here
 W.ARRAY         EQU     X'3000'         ; @(0..1023), three words each
+W.ARRN          EQU     1024
