@@ -14,7 +14,7 @@ to the byte. The sessions run side by side:
 
   * the utilities, behind the API, the macros and the library;
   * the test modules, and asmt.asm, a deck with every kind of card;
-  * the shell;
+  * the shell, and EDIT;
   * both BASICs, whose decks are written without the library;
   * ASM itself;
   * three assemblies at once, more than core holds, so that each is put out
@@ -112,6 +112,7 @@ DECKS = {
     'shell': [behind('SHELL2', 'shell.asm')],
     'basic': [BASIC],
     'fbasic': [FBASIC],
+    'edit': [behind('EDIT', 'util/edit.asm')],
     'itself': [behind('ASM2', 'util/asm.asm')],
 }
 

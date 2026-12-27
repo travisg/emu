@@ -140,3 +140,24 @@ opcode or to the object format in `asm703.py` is made here as well. The
 source keeps to what it can read itself -- names of nine characters, no
 name below a `TRUE` that tests it -- since assembling itself is one of its
 tests, and so do `rexmac.asm`, `rexlib.asm` and `rexapi.asm`.
+
+## The editor
+
+`util/edit.asm` is `EDIT`, 2,385 words in two segments: the commands, the
+files and the messages in one; the lines, the changes and the core they are in
+in the other. Its header has the commands and how the text is kept: a chain of
+nodes, a run of blanks a byte, in blocks of 500 words from the pool. The blocks
+are small because the pool's free core is in pieces: with blocks of 2,000 words
+there is no room for `shell.asm`.
+
+Every change to the chain goes through a record (`RECNEW`, `RECAT`) of the run
+of nodes put in and the run it took the place of, and `U` exchanges the two. So
+a new command that changes text begins with `BEGIN`, which gives up what the
+last change cut out, and links nothing in or out but by a record. A chain that
+has changed needs `START`, since `FIND` goes on from the line it found last;
+making a record does that.
+
+It is loaded above word X'4000' and its text may lie on either side, so it
+compares no byte addresses but for equal. `run_edit_test.py` holds a model of
+it, and `ASM` assembles it in its own test, so its source keeps to what `ASM`
+can read.

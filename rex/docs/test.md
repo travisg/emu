@@ -2,8 +2,9 @@
 
 Paths here are relative to `rex/`. The rules are in `AGENTS.md`.
 
-`make -C rex test` runs two harnesses: the session, `run_rex_test.py`, here,
-and the assembler's, `run_asm_test.py`, at the end.
+`make -C rex test` runs three harnesses: the session, `run_rex_test.py`, here,
+and the assembler's, `run_asm_test.py`, and the editor's, `run_edit_test.py`,
+at the end.
 
 `make -C rex session` runs `run_rex_test.py` on a platter it makes in a scratch
 directory, driving the emulator over its debug port (`../tools/emudbg.py`).
@@ -135,12 +136,29 @@ The traps in checking by hand are in `AGENTS.md`.
 
 ## The assembler's
 
-`make -C rex asm-test` runs `run_asm_test.py`: nine REXes side by side, each on
+`make -C rex asm-test` runs `run_asm_test.py`: ten REXes side by side, each on
 a platter of its own, assembling with `ASM` every module there is a source of
--- the assembler itself, the shell and both BASICs among them -- and
+-- the assembler itself, the editor, the shell and both BASICs among them -- and
 `asmt.asm`, a deck of every kind of card, and a macro longer than a block of
 `ASM`'s heap. Each module has to be `../tools/asm703.py`'s to the byte. Three
 are made at once, in more core than there is, and have to come out the same;
 a deck of mistakes has to have each complained of and leave no module; and a
 program assembled there is run. Its module doc lists the negative controls,
 run as `ASM_CONTROL=bytes make -C rex asm-test`.
+
+## The editor's
+
+`make -C rex edit-test` runs `run_edit_test.py`, seventeen REXes side by side.
+Twelve have two hundred random commands each typed at `EDIT`, mistakes among
+them, and at `Model`, which is the editor in a page or two of Python with a
+list for the text: after every line the paper has to be the model's to the
+character, and at the end the files its bytes. The seeds are fixed, so a
+failure comes back. The other five are what the model has no part in: how files
+are kept and which are refused, the two platters, the keys that correct, core
+filled up, and a program written with `EDIT`, assembled with `ASM`, corrected
+and run. Its negative controls are run as `EDIT_CONTROL=undo make -C rex
+edit-test`.
+
+A line is typed a hundred keys at a time, each lot waited for by its echo and
+then by the console's queue being empty: the queue holds 128, and is empty
+before the keys have arrived as well as after they are read.

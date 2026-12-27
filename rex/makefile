@@ -16,7 +16,7 @@ G703      := ../test/703
 BCORE     := $(G703)/bcore.asm
 BUILD     := build
 
-.PHONY: all modules reloc-check bootdisc test session asm-test clean
+.PHONY: all modules reloc-check bootdisc test session asm-test edit-test clean
 
 all: $(BUILD)/rex.bin $(BUILD)/boot.bin modules bootdisc
 
@@ -53,7 +53,7 @@ $(BUILD)/boot.bin: boot.asm $(ASM703)
 # The utilities, each a file in util/ behind rexlib.asm, a library: the
 # assembler takes the routines a deck names and leaves the rest. And the test
 # modules beside them.
-UTILS := type copy del ren squish dump put dir asm
+UTILS := type copy del ren squish dump put dir asm edit
 UTIL_OBJS := $(UTILS:%=$(BUILD)/%.obj)
 
 modules: $(BUILD)/hello.obj $(BUILD)/basic.obj $(BUILD)/fbasic.obj $(UTIL_OBJS) \
@@ -211,7 +211,11 @@ session: $(BUILD)/rex.bin $(BUILD)/boot.bin modules
 asm-test: $(BUILD)/rex.bin $(BUILD)/boot.bin modules $(SQUEEZED)
 	./run_asm_test.py
 
-test: session asm-test
+# EDIT against a model of it, and with ASM.
+edit-test: $(BUILD)/rex.bin $(BUILD)/boot.bin modules $(SQUEEZED)
+	./run_edit_test.py
+
+test: session asm-test edit-test
 
 clean:
 	rm -rf $(BUILD)

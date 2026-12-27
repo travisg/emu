@@ -23,8 +23,8 @@ This file is what a change here needs. The rest of the reference is in
 | the scheduler, the switch, a task's node, the boot sector | `docs/kernel.md` |
 | the swapper, the allocator's waits | `docs/swapping.md` |
 | the filesystem, `fs703.py` | `docs/filesystem.md` |
-| a module, the loader, `rexlib.asm`, BASIC under REX, `ASM` | `docs/modules.md` |
-| the scripted session | `docs/test.md` |
+| a module, the loader, `rexlib.asm`, BASIC under REX, `ASM`, `EDIT` | `docs/modules.md` |
+| the tests | `docs/test.md` |
 | the 703 itself, the assembler | `../docs/ray703.md`, `../test/703/WRITING.md` |
 
 ## Working on it
@@ -66,6 +66,10 @@ This file is what a change here needs. The rest of the reference is in
   assembler under REX has to write `asm703.py`'s bytes for every module here,
   so a change to the language or the object format goes into both
   (`docs/modules.md`). Its negative controls are `ASM_CONTROL`'s.
+- **`EDIT`'s test** is `make -C rex edit-test`, which `test` runs too: random
+  commands typed at it and at `Model` in `run_edit_test.py`, so a change to what
+  a command does or says goes into both. Its negative controls are
+  `EDIT_CONTROL`'s.
 - **A stuck kernel** is looked at through the debug port, with the
   kernel's listing for names:
   `../tools/emudbg.py --symbols rex/build/rex.lst SOCK` gives `break`,

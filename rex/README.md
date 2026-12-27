@@ -166,6 +166,7 @@ The utilities are programs on the disc:
 | `DEL name` | delete one |
 | `DUMP name` | print a file in hexadecimal |
 | `SQUISH [unit:]` | close up the holes between the files |
+| `EDIT name` | make or change a file: see [below](#editing) |
 | `ASM file ...` | assemble a program: see [below](#assembling) |
 
 **Ctrl-C** is the running program's to act on, and the ones that print
@@ -202,7 +203,7 @@ from who it is given to:
 | `RUN`, `LOAD`, or the shell as a bare word | `.RX` | a program |
 | `@` | `.CM` | a command file |
 | a utility | `.TX` | text |
-| `ASM` | `.AS` | assembly source |
+| `ASM`, `EDIT` | `.AS` | assembly source |
 | BASIC's `SAVE` and `OLD` | `.BA` | a BASIC program |
 
 If unit 0 has an `INIT.CM`, the shell reads it when the machine comes up,
@@ -263,6 +264,59 @@ and `ABS`. `../docs/ray703.md` describes it. The array is `@(0..255)`.
 Everything above goes for it too, and its programs are `.BA` files like the
 other's: which BASIC reads one decides what its numbers are.
 
+## Editing
+
+`EDIT` is a line editor for a teletype, and its commands are those of Unix's
+`ed`, but that what is looked for is plain text and not a pattern. It reads
+the file into core, or says `NEW FILE`, and prints a `*` when it wants a
+command:
+
+```
+REX>  EDIT TWO
+9 LINES
+*,L
+   1 ; SAYS IT TWICE
+   2 TWO     CLR
+   3         LDW     =MSGT
+   4         JSX     L.MGS
+   ...
+*/MGS/
+        JSX     L.MGS
+*S/MGS/MSG/
+        JSX     L.MSG
+*W
+9 LINES
+*Q
+```
+
+| command | what it does |
+|---|---|
+| `12`, `$`, `.` | print that line, the last, the current one; Return prints the next |
+| `/TEXT/`, `?TEXT?` | the next line with that in it, the one before |
+| `1,20P`, `1,20L` | print lines, or list them with their numbers; `,L` is the whole file |
+| `A`, `I`, `C` | put text behind the line, in front of it, or in place of the lines; a line that is only a dot ends it |
+| `D`, `M9`, `T9` | delete the lines, move them behind line 9, copy them there |
+| `S/OLD/NEW/` | change the first `OLD` in each of the lines, or with `G` behind it every one |
+| `G/TEXT/` | list the lines with that in them |
+| `R NAME` | read a file in behind the line |
+| `W`, `W NAME` | write the file, or another; with lines in front, only those |
+| `U` | take the last change back; again, and it is made again |
+| `=` | how many lines there are |
+| `Q` | the end; it asks for a second one if something is not written |
+
+Lines are given in front of the command, and `+3` or `-` can be added to any:
+`/LOOP/,/LOOP/+5D`. Rubout takes back a character and Ctrl-U the line, TAB
+goes to the next eighth column, and Ctrl-C stops a listing or a search. A
+second Ctrl-C ends `EDIT`, and what is not written is lost.
+
+Nothing on the disc changes before `W`. With no unit in front of its name, a
+file is written to the data unit, and one found only on unit 0 is read from
+there. The whole file is in core, where there is room for about 1,400 lines of
+commented assembly; one there is no room for is not edited at all, and
+`NO ROOM` in the middle of a change can be taken back with `U`. At the
+machine's own speed reading or writing takes a second for forty such lines, and
+a search a second for some 170.
+
 ## Assembling
 
 `ASM` assembles a program on the machine. It takes the files that make it
@@ -280,8 +334,7 @@ DEL.RX 223 WORDS
 `API.AS` is the kernel's interface, `MAC.AS` the macros and `LIB.AS` the
 library, which are on the platter with `HELLO.AS` to try it on; the sources
 of the utilities are in `util/`, and `fs703.py --add DEL.AS util/del.asm` puts
-one on a platter. A source is written there or with `PUT`: there is no
-editor. A file with no unit in front is looked for on the data unit and then
+one on a platter. A source is written there or with `EDIT`. A file with no unit in front is looked for on the data unit and then
 on unit 0, so the three are found from either.
 
 It is the language of `../tools/asm703.py`, macros, literals, local labels,
@@ -357,7 +410,7 @@ is never swapped.
     brtask.asm         what the two share: BASIC's way to the executive
     hello.asm          a module: prints where it landed, sleeps, exits
     util/              the utilities: DIR, TYPE, PUT, COPY, REN, DEL, DUMP, SQUISH,
-                       and ASM, the assembler
+                       EDIT, the editor, and ASM, the assembler
     asmt.asm           a deck for testing ASM: every kind of card
     dskt.asm           a test module: writes a disc sector and reads it back, over and over
     fst.asm            a test module: makes, reads, replaces, renames and deletes files
@@ -371,6 +424,7 @@ is never swapped.
     squeeze.py         takes the comments out of a source ASM is to read
     run_rex_test.py    the end-to-end test
     run_asm_test.py    the test of ASM, against ../tools/asm703.py
+    run_edit_test.py   the test of EDIT, against a model of it
     makefile           builds everything into build/, which is gitignored
 
 `build/rexapi.asm`, the kernel interface every module's deck begins with,
@@ -399,8 +453,9 @@ entries named in `build/rexapi.asm`.
 ## Testing
 
 ```bash
-make -C rex test           # the scripted session, and ASM against the host's assembler
-make -C rex asm-test       # the second alone
+make -C rex test           # the scripted session, and the two below
+make -C rex asm-test       # ASM against the host's assembler
+make -C rex edit-test      # EDIT against a model of it
 make -C rex reloc-check    # the assembler's modules against the reference loader
 ```
 
