@@ -398,7 +398,7 @@ class Editor(Session):
         """The keys, no more at a time than the queue holds. They have been read
         once the queue is empty again, but it is that before they are in it
         too: the echo, which is the teletype's own, says when they are."""
-        keys, deadline = line + end, time.monotonic() + 20
+        keys, deadline = line + end, time.monotonic() + 60
         for i in range(0, len(keys), 100):
             some = keys[i:i + 100]
             echoed = len(self.emu.output) + sum(' ' <= c <= '~' for c in some) + 2 * some.count('\r')
@@ -409,7 +409,7 @@ class Editor(Session):
 
     def paper(self, start, want, what):
         """Everything printed since `start` is `want`, once that much is out."""
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 60
         want = want.encode('latin-1')
         while len(self.emu.output) - start < len(want) and time.monotonic() < deadline:
             time.sleep(.001)
@@ -421,7 +421,7 @@ class Editor(Session):
         """EDIT begun: what it said, up to its prompt or REX's."""
         start = len(self.emu.output)
         self.emu.key('EDIT %s\r' % name)
-        m = self.emu.wait_for_output(re.compile(rb'\r\n\*|REX>'), timeout=60, start=start + 5)
+        m = self.emu.wait_for_output(re.compile(rb'\r\n\*|REX>'), timeout=240, start=start + 5)
         self.at = m.end()
         return bytes(self.emu.output[start:m.end()]).decode('latin-1')
 
@@ -429,7 +429,7 @@ class Editor(Session):
         """A command, and what it printed up to the next prompt."""
         start = len(self.emu.output)
         self.type(line)
-        self.emu.wait_for_output(re.compile(rb'\r\n\*$|REX>'), timeout=60, start=start)
+        self.emu.wait_for_output(re.compile(rb'\r\n\*$|REX>'), timeout=240, start=start)
         self.emu.wait_quiet(idle=.05)
         self.at = len(self.emu.output)
         return bytes(self.emu.output[start:]).decode('latin-1')
@@ -572,7 +572,7 @@ def keys(workdir, edit, papers):
         s.emu.key(',P\r')
         s.emu.wait_for_output(b'LINE 5 OF', start=start)
         s.emu.key('\x03')
-        s.emu.wait_for_output(re.compile(rb'\r\n\*$'), timeout=30, start=start)
+        s.emu.wait_for_output(re.compile(rb'\r\n\*$'), timeout=240, start=start)
         if b'LINE 399' in s.emu.output[start:]:
             raise Failed('a Ctrl-C did not stop the listing')
         if '\r\nLINE 399 OF' not in s.command('$P'):

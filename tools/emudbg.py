@@ -263,7 +263,13 @@ class Emu:
             stderr=subprocess.STDOUT,
         )
         deadline = time.monotonic() + timeout
-        while not os.path.exists(socket_path):
+        while True:
+            # the socket is there a moment before anything listens on it
+            try:
+                emu = cls(socket_path, timeout=timeout)
+                break
+            except (FileNotFoundError, ConnectionRefusedError):
+                pass
             if child.poll() is not None:
                 raise DebugError('the emulator exited (status %d) before opening %s'
                                  % (child.returncode, socket_path))
@@ -271,7 +277,6 @@ class Emu:
                 child.kill()
                 raise TimeoutError('no debug socket at %s after %gs' % (socket_path, timeout))
             time.sleep(0.02)
-        emu = cls(socket_path, timeout=timeout)
         emu.child = child
         emu.socket_dir = socket_dir
         return emu

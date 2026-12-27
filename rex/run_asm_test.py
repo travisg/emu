@@ -72,6 +72,9 @@ FS703 = os.path.join(HERE, 'fs703.py')
 LOG_FILE = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(BUILD, 'asm_test.log')
 CONTROL = os.environ.get('ASM_CONTROL', '')
 SWAP_SECTORS = 1024
+# Seconds for an assembly. The longest is a minute of a fast host's core, with a
+# debug build, and CI has few cores, slower, for all the sessions at once.
+TIMEOUT = 600
 PROMPT = re.compile(rb'REX>')
 
 # What a control changes in util/asm.asm: the card, and what it becomes.
@@ -255,7 +258,7 @@ class Session:
             args += ['--add', name + '.AS', source]
         return args
 
-    def wait(self, pattern, timeout=120):
+    def wait(self, pattern, timeout=TIMEOUT):
         m = self.emu.wait_for_output(pattern, timeout=timeout, start=self.at)
         self.at = m.end()
         return m
@@ -366,7 +369,7 @@ def together(workdir, asm, papers):
             s.say('START ASM ' + ' '.join(deck))
         s.say('ASM ' + ' '.join(decks[-1]))
         # each says when it is done, in whatever order
-        s.emu.wait_for_output(re.compile(rb'(?:\d+ (?:WORDS|ERRORS)\r.*?){3}', re.S), timeout=180, start=start)
+        s.emu.wait_for_output(re.compile(rb'(?:\d+ (?:WORDS|ERRORS)\r.*?){3}', re.S), timeout=TIMEOUT, start=start)
         s.emu.wait_quiet()
         paper = bytes(s.emu.output[start:]).decode('latin-1')
         s.at = len(s.emu.output)
