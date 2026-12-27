@@ -18,6 +18,7 @@ pub mod pdp8;
 pub mod ray703;
 pub mod rk8e;
 pub mod rx50;
+pub mod teledisk;
 pub mod uart16550;
 pub mod wd1793;
 pub mod z80ctc;

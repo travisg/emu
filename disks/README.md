@@ -33,6 +33,12 @@ tracked**, for the same reason as `roms/` — see that README and
   keep a copy if that matters; `test/run_altair8800_cpm_test.py` works on
   scratch copies. `altair8800-zork.dsk` beside it is Zork I-III on a
   bootable CP/M disk, also from deramp and the fetch script.
+- `decmate2-os278.td0` — the DECmate II's system diskette, mounted in drive
+  A by `emu -s decmate2`: DEC's OS/278 V2.0, saved with Teledisk.
+  `tools/fetch-roms.py` puts it here. It is always mounted as a copy in
+  memory; `savedisk a NEW.rx50` keeps what was written, as a plain image of
+  409,600 bytes (80 tracks x 10 sectors x 512 bytes) that writes go through
+  to.
 - `cpm/` — CP/M programs to put on a Kaypro floppy: the Z80 instruction
   exercisers `zexdoc.com` and `zexall.com` and the `prelim.com` in front of
   them, which `test/run_kaypro_zex_test.py` runs. `tools/fetch-roms.py`

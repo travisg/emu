@@ -91,6 +91,9 @@ roms/decmate2/23-399E2.bin     e2ec072a60f7ddb0650f6b5e7da58751639bf5245c9a5410c
 roms/decmate2/23-400E2.bin     16f9af01ef43aa73718cd5530ddd92c0a91cc156b307c9ab2a5682448f67a684  https://www.9track.net/roms/files/dec/pc278/23-400E2.bin  computers/PDP8/decmate/rom/dumps/23-400E2.bin
 roms/decmate2/23-401E2.bin     52a78476e03f6d15fbbc201c7c0e92df12f6c524001a62876c2f8c0d1b7cc914  https://www.9track.net/roms/files/dec/pc278/23-401E2.bin  computers/PDP8/decmate/rom/dumps/23-401E2.bin
 roms/decmate2/23-114E4.bin     1034a6c8e7ae92b9b80a3761828949a14848b958746a55689c236efc6e16c11f  https://www.9track.net/roms/files/dec/pc278/23-114E4.bin  computers/PDP8/decmate/rom/dumps/23-114E4.bin
+# And its operating system, OS/278 V2.0, on a diskette saved with Teledisk. It
+# is mounted as a copy in memory, so it goes on matching.
+disks/decmate2-os278.td0       d95de26ec13bce0557ddc8d202434f4d41ce7a16f9de23cc2606ea6325aebbfd  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/os278wc.zip#OS278WC.TD0  computers/PDP8/decmate/OS278WC.TD0
 
 # Raytheon 703: Raytheon's own 1970 diagnostics for the 700 series, as the
 # paper tapes the University of Stuttgart's computer museum read off its 704

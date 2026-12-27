@@ -35,9 +35,9 @@ A terminal-driven emulator for several vintage computer systems, written in Rust
   is the screen beside the panel. `-s pdp8-8i` gives it the PDP-8/I's processor and
   `pdp8-6120` the DECmate's, and `pdp8-eae` has the extended arithmetic element. Written from DEC's description of the machine and held to
   DEC's own diagnostics.
-- **DECmate II (1982)**: DEC's PDP-8 word processor, a 6120 with a screen of its own, as far as
-  its boot rom goes: the self test and the machine's name in a window (`-s decmate2`). Its
-  floppy drives and keyboard are still to come.
+- **DECmate II (1982)**: DEC's PDP-8 word processor, a 6120 with a screen of its own and RX50
+  floppies, which boots OS/278 to its prompt in a window (`-s decmate2`). Its keyboard is still
+  to come.
 - **Raytheon 703 (1967, 16-bit)**: a machine with no ROM at all, running sixteen levels of real
   interrupts, an interrupt-driven teletype, a fixed-head disc and a working front panel. Not a
   port of anything — it is written from the manufacturer's manuals. See below.
@@ -324,13 +324,13 @@ cargo test                          # the whole suite: no ROMs, no external bina
 make -C test basic6809-test         # end-to-end: boots BASIC and runs a language test program
 ```
 
-`cargo test` needs nothing outside the repo, except the eight tests it skips: the Z80 core against
+`cargo test` needs nothing outside the repo, except the nine tests it skips: the Z80 core against
 the SingleStepTests suite, whose data `tools/fetch-sst.py` fetches (`cargo test --release -- --ignored sst`), the
 8080 core against the CP/M instruction exercisers, which `tools/fetch-i8080-tests.py` fetches
 (`cargo test --release -- --ignored i8080_exercisers`), the PDP-8/E core against DEC's MAINDEC tapes, which
 `tools/fetch-pdp8-maindec.py` fetches (`cargo test --release -- --ignored pdp8_maindec`), its 6120 against the rom monitor of a board built
 on one, fetched with them (`cargo test --release -- --ignored pdp8_sbc6120`), the DECmate II's boot rom
-(`cargo test --release -- --ignored pdp8_decmate`), and the 6800, Z80 and 8080 disassemblers against
+and OS/278 (`cargo test --release -- --ignored pdp8_decmate`), and the 6800, Z80 and 8080 disassemblers against
 ASxxxx's own assembler tests, which `tools/fetch-asxxxx.py` fetches (`cargo test -- --ignored t6800 tz80
 t8080`). The end-to-end scripts do: the 6809 one needs
 `roms/6809/BASIC.HEX` and python3, driving the emulator over its debug port as the Raytheon 703

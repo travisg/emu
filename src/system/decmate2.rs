@@ -7,14 +7,14 @@
  * https://opensource.org/licenses/MIT
  */
 //! The DECmate II (1982): a 6120, 32K words of memory, 32K more of control
-//! panel memory, and a screen.
+//! panel memory, a screen and floppies.
 //!
 //! To a PDP-8 program it looks like a PDP-8 with a terminal on it. There is
 //! no terminal: a main memory program's IOT to device 03 or 04 is a trap to
 //! the control panel program, which draws in the display buffer in panel
 //! memory (`dev::decmate_video`) and reads the real keyboard. That program
-//! comes off the system's diskette. What the rom has is a self test and the
-//! program that reads the diskette.
+//! comes off the system's diskette (`dev::rx50`). What the rom has is a self
+//! test and the program that reads the diskette.
 //!
 //! The rom lies over panel memory's field 0 from power on. The 6120's `WSR`,
 //! writing the switch register, chooses on this board where words come from,
@@ -31,25 +31,28 @@
 //! rom, which wins: it has the keyboard's two device codes the other way
 //! round from the specification's section 4.3.
 //!
-//! Not here: a drive on the RX50 controller; the keyboard, but for its answer
-//! to a reset and its bell; the communications port, devices 30, 31 and 36;
+//! Not here: the keyboard, but for its answer to a reset and its bell; the communications port, devices 30, 31 and 36;
 //! and any of the options, which `LAS` says are absent. The printer port has
 //! nothing on it. The tenth of the processor's time that the screen takes is
 //! not taken.
 
 use crate::bus::{Bus, Endian, IntStatus};
-use crate::console::{Bell, ConsoleEndpoint};
+use crate::console::{Bell, ConsoleEndpoint, DiskImage};
 use crate::cpu::pdp8::{Cpu8, Model, CAF, CLOCK_HZ};
 use crate::dev::decmate_video::{Screen, Video};
 use crate::dev::rx50::Rx50;
+use crate::dev::wd1793::{drive_letter, image_note};
 use crate::snapshot::{Reader, Writer};
 use std::collections::VecDeque;
+use std::path::Path;
 
 /// The boot rom: bits 0 to 7 of its two halves, then bits 8 to 11 of both.
 pub const ROMS: [&str; 3] =
     ["roms/decmate2/23-399E2.bin", "roms/decmate2/23-400E2.bin", "roms/decmate2/23-401E2.bin"];
 /// The character generator.
 pub const FONT: &str = "roms/decmate2/23-114E4.bin";
+/// The system diskette in drive A.
+pub const DEFAULT_DISK: &str = "disks/decmate2-os278.td0";
 pub const ROM_WORDS: usize = 0o10000;
 const HALF: usize = ROM_WORDS / 2;
 /// 512 characters of sixteen lines.
@@ -282,6 +285,7 @@ impl DecmateII {
 
     pub fn set_fast_io(&mut self) {
         self.fast_io = true;
+        self.disk.set_fast_io();
         self.set_rates();
     }
 
@@ -475,6 +479,23 @@ impl Bus for DecmateII {
         self.set_rates();
     }
 
+    fn change_disk(&mut self, drive: usize, image: Option<DiskImage>) -> Result<(), String> {
+        self.disk.mount(drive, image)?;
+        match self.disk.disk(drive) {
+            Some(i) => println!("DECmate II: drive {}: inserted '{}'{}", drive_letter(drive), i.path.display(), image_note(i)),
+            None => println!("DECmate II: drive {}: ejected", drive_letter(drive)),
+        }
+        Ok(())
+    }
+
+    fn save_disk(&self, drive: usize, path: &Path) -> Result<(), String> {
+        crate::snapshot::write_new_file(path, &self.disk.disk_contents(drive)?)
+    }
+
+    fn commit_loaded_disks(&mut self) {
+        self.disk.commit_loaded();
+    }
+
     fn save_state(&self, w: &mut Writer) -> Result<(), String> {
         let DecmateII {
             memory,
@@ -511,8 +532,9 @@ impl Bus for DecmateII {
             keyboard.save(w);
         });
         w.section(b"CRTC", |w| video.save(w));
-        w.section(b"RX50", |w| disk.save(w));
-        Ok(())
+        let mut saved = Ok(());
+        w.section(b"RX50", |w| saved = disk.save(w));
+        saved
     }
 
     fn load_state(&mut self, r: &mut Reader) -> Result<(), String> {
@@ -576,7 +598,8 @@ mod tests {
             }
             cpu.step(m);
         }
-        panic!("still going at {:o}", cpu.pc());
+        let screen: Vec<_> = (0..24).map(|n| row(m, n)).collect();
+        panic!("still going at {:o}, with {screen:?}", cpu.pc());
     }
 
     #[test]
@@ -788,25 +811,95 @@ mod tests {
         assert_eq!(save(&other), save(&m), "and they go on alike");
     }
 
+    #[test]
+    fn a_disk_goes_in_through_the_bus() {
+        let mut m = bare();
+        let bytes: Vec<u8> = (0..crate::dev::rx50::IMAGE_BYTES).map(|n| (n >> 9) as u8).collect();
+        m.change_disk(1, Some(DiskImage::in_memory("x".into(), bytes.clone(), false))).unwrap();
+        assert!(m.change_disk(4, None).is_err());
+        let path = std::env::temp_dir().join(format!("emu-decmate2-{}", std::process::id()));
+        std::fs::remove_file(&path).ok();
+        m.save_disk(1, &path).unwrap();
+        assert!(std::fs::read(&path).unwrap() == bytes);
+        assert!(m.save_disk(1, &path).is_err(), "never over a file");
+        std::fs::remove_file(&path).unwrap();
+        let mut w = Writer::new();
+        m.save_state(&mut w).unwrap();
+        let mut other = bare();
+        other.load_state(&mut Reader::new(&w.into_bytes())).unwrap();
+        other.commit_loaded_disks();
+        assert!(other.disk.disk_contents(1).unwrap() == bytes);
+        m.change_disk(1, None).unwrap();
+        assert!(m.save_disk(1, &path).is_err());
+
+        // and its instructions reach it, at the pace the machine is told
+        let done = |m: &mut DecmateII, cycles| {
+            poll(m, cycles);
+            m.pdp8_iot(0o6755, 0, 0).1
+        };
+        assert!(done(&mut other, CLOCK_HZ as u32));
+        other.set_fast_io();
+        for (ir, ac) in [(0o6751, 0o26), (0o6752, 5), (0o6752, 40)] {
+            other.pdp8_iot(ir, ac, 0);
+        }
+        assert!(done(&mut other, CLOCK_HZ as u32 / 10_000) && !other.pdp8_iot(0o6754, 0, 0).1);
+    }
+
+    /// The machine with DEC's rom in it, and a row of its screen.
+    fn real() -> (Cpu8, DecmateII) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let chips = ROMS.map(|f| std::fs::read(root.join(f)).unwrap());
+        let mut m = machine(DecmateII::assemble_rom([&chips[0], &chips[1], &chips[2]]).unwrap());
+        let mut cpu = DecmateII::cpu();
+        cpu.reset(&mut m);
+        (cpu, m)
+    }
+
+    fn row(m: &DecmateII, n: usize) -> (RowSize, String) {
+        let frame = m.screen().frame();
+        let Some(row) = frame.rows.get(n) else { return (RowSize::Normal, String::new()) };
+        (row.size, row.cells.iter().map(|c| ((*c & 0o177) as u8).max(b' ') as char).collect())
+    }
+
     /// The real rom, from power on: its self test passes, which takes the
     /// switch, the traps, the clock, the ports, the keyboard and the disk
     /// controller's silo, and it puts its name on the screen.
     #[test]
     #[ignore = "needs the DECmate II's boot rom from tools/fetch-roms.py"]
     fn pdp8_decmate_boot_rom_passes_its_self_test() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let chips = ROMS.map(|f| std::fs::read(root.join(f)).unwrap());
-        let mut m = machine(DecmateII::assemble_rom([&chips[0], &chips[1], &chips[2]]).unwrap());
-        let mut cpu = DecmateII::cpu();
-        cpu.reset(&mut m);
-        let row = |m: &DecmateII, n: usize| {
-            let frame = m.screen().frame();
-            let Some(row) = frame.rows.get(n) else { return (RowSize::Normal, String::new()) };
-            (row.size, row.cells.iter().map(|c| (*c & 0o177) as u8 as char).filter(|c| *c != '\0').collect::<String>())
-        };
+        let (mut cpu, mut m) = real();
         run(&mut cpu, &mut m, 6_000_000, |_, m| m.bell().rings() == 1);
         run(&mut cpu, &mut m, 100_000, |_, m| !row(m, 10).1.trim().is_empty());
-        assert_eq!(row(&m, 10), (RowSize::Top, " DECmate II ".to_string()), "or the number of an error");
-        assert_eq!(row(&m, 11), (RowSize::Bottom, " DECmate II ".to_string()));
+        assert_eq!((row(&m, 10).0, row(&m, 10).1.trim()), (RowSize::Top, "DECmate II"), "or the number of an error");
+        assert_eq!((row(&m, 11).0, row(&m, 11).1.trim()), (RowSize::Bottom, "DECmate II"));
+    }
+
+    /// And with its system diskette: the rom loads DEC's terminal program
+    /// into panel memory and OS/278 into main, which puts its title up
+    /// through the one and waits in the other for a command. A `DIR` clears
+    /// the screen, loads a program and reads the directory. There being no
+    /// keyboard, each of its characters is put in the monitor's hand where
+    /// it has read one: past the `KRS`, at the `KCC`.
+    #[test]
+    #[ignore = "needs the DECmate II's rom and OS/278 from tools/fetch-roms.py"]
+    fn pdp8_decmate_boots_os278() {
+        let (mut cpu, mut m) = real();
+        m.set_fast_io();
+        let disk = Path::new(env!("CARGO_MANIFEST_DIR")).join(DEFAULT_DISK);
+        m.change_disk(0, Some(DiskImage::open(disk).unwrap())).unwrap();
+        const MONITOR_WAITS: u32 = 0o1207;
+        let prompts = |m: &DecmateII, n: usize| row(m, n).1.trim_end() == "}";
+        run(&mut cpu, &mut m, 12_000_000, |cpu, m| cpu.pc() == MONITOR_WAITS && prompts(m, 15));
+        assert_eq!((row(&m, 12).0, row(&m, 12).1.trim()), (RowSize::Wide, "System Version 2.0"));
+        for c in "DIR\r".bytes() {
+            run(&mut cpu, &mut m, 100_000, |cpu, _| cpu.pc() == MONITOR_WAITS);
+            cpu.set_register("AC", c as u32 | 0o200);
+            cpu.set_register("PC", 0o1213);
+            cpu.step(&mut m);
+        }
+        run(&mut cpu, &mut m, 5_000_000, |cpu, m| cpu.pc() == MONITOR_WAITS && prompts(m, 21));
+        assert_eq!(row(&m, 1).1.trim(), "23-Jan-84");
+        assert!(row(&m, 3).1.starts_with("ABSLDR.SV   6 23-Jan-84     CCL   .SV  29 23-Jan-84     DIRECT.SV   7 23-Jan-84"));
+        assert_eq!(row(&m, 18).1.trim(), "100 Free blocks");
     }
 }

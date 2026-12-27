@@ -1,12 +1,12 @@
 # DECmate II
 
-**`decmate2` is DEC's word processor of 1982, a PDP-8 on a chip with a screen** (`src/system/decmate2.rs`): the 6120 of `docs/pdp8.md`, 32K words of memory, 32K of control panel memory, a video controller and an RX50 floppy controller, in one window. **It gets as far as its boot rom does with no diskette**: the self test, about five seconds of memory patterns on the screen at the real speed, then a beep and "DECmate II" in double-height letters, and there it waits for a drive to be ready. There are no drives yet, and no keyboard.
+**`decmate2` is DEC's word processor of 1982, a PDP-8 on a chip with a screen** (`src/system/decmate2.rs`): the 6120 of `docs/pdp8.md`, 32K words of memory, 32K of control panel memory, a video controller and RX50 floppies, in one window. **It boots the diskette in drive A**, OS/278 unless another is named: the self test, about five seconds of memory patterns on the screen at the real speed, then a beep, eight seconds of the drive, and OS/278's title and its prompt, which on this copy is a `}`. There it stops, because **there is no keyboard yet**. With no diskette the rom puts up "DECmate II" in double-height letters and waits for one, and `disk a PATH` at the `emu>` prompt puts one in.
 
 The rom is DEC's, three chips off the board of a PC278, with the character generator a fourth; `tools/fetch-roms.py` puts them in `roms/decmate2`, and `rom`, `rom2`, `rom3` and `chargen` name others. The first two hold bits 0 to 7 of the rom's two halves and the third the low four bits of both, interleaved.
 
 ## How it is a PDP-8
 
-A program in main memory sees a PDP-8 with a terminal on it, and there is none. Its `603x` and `604x` instructions, but for the skips and the interrupt enables, raise a flag that takes the 6120 into its panel program, which does what they ask: it draws characters in the display buffer, and reads the real keyboard. That program is not in the rom. It is loaded off the system diskette ("slushware"), so with no drive a main memory program has no console.
+A program in main memory sees a PDP-8 with a terminal on it, and there is none. Its `603x` and `604x` instructions, but for the skips and the interrupt enables, raise a flag that takes the 6120 into its panel program, which does what they ask: it draws characters in the display buffer, and reads the real keyboard. That program is not in the rom. It is loaded off the system diskette ("slushware"), so a main memory program has a console once a diskette has been booted.
 
 **The rom lies over field 0 of panel memory at power on**, and the 6120's `WSR`, which has no switch register to write here, says where words come from: AC bit 11 the instructions and pointers, bit 0 the operands indirect references reach, a one for memory. The instructions' half waits for the next `JMP` or `JMS`, as a change of instruction field does; the rom's own copy loop needs the instruction after its `WSR` to come from the rom. Writes always go to memory. The debugger reads what a fetch would and writes the memory under it.
 
@@ -34,9 +34,21 @@ The video controller is an SMC CRT9007 (`src/dev/decmate_video.rs`). It reads th
 
 `src/console/decmate_view.rs` draws the frame, a dot to a pixel and two pixels to a scan line, from the character generator's own dots. 132 columns are squeezed into the window 80 fit. The colors of the four levels of brightness are invented.
 
+The hardware erase has two bits, and the specification's table asks for the screen with both. DEC's terminal program, which is what draws everything once a diskette is in, asks with the second alone, so either will do.
+
+## The diskettes
+
+**Four drives, `a` to `d`** (`src/dev/rx50.rs`), two to an RX50. `a` is `disks/decmate2-os278.td0`, which `tools/fetch-roms.py` puts there, and is empty if that is missing; `--disk PATH` or `a = PATH` names another. OS/278 calls them `RX50` to `RX53`. They are changed at run time by the debug port's and the `emu>` prompt's `disk`, `eject` and `savedisk`; the window has no doors to click.
+
+An image is one of two kinds. **A plain one is 409,600 bytes**, 80 tracks of 10 sectors of 512 bytes, each track's sectors in the order of their numbers, and writes go through to it. **A Teledisk image** (`.td0`, `src/dev/teledisk.rs`), which is how DEC's diskettes are archived, goes in as a copy in memory: what is written to it is gone when the machine is. To keep it, `savedisk a NEW.rx50` writes a plain one, and that is the one to mount. Teledisk's advanced compression is not read.
+
+A 12-bit word is two bytes, the low one first, and the high four bits of the second are not used. The disk turns five times a second, the heads take 6 ms to a track, and a sector is waited for until it comes round, so the operating system's interleaving matters as it did; `fast-io` takes all that away. A deleted data mark is not kept.
+
+The specification does not give the status word or the error codes. That the status has 0200 for a ready drive is from the boot rom; the codes are the RX02's, and nothing that has been run looks at them.
+
 ## Where it stops
 
-- **No drive on the RX50 controller** (`src/dev/rx50.rs`): its silo works, which the self test checks, its status says no drive is ready, and a read ends in an error.
+- **DEC's Master Menu diskette** (`MASTMENA`) boots and then waits forever for the hard disk it is there to install itself on.
 - **The keyboard** answers its reset and rings its bell, and no key reaches it.
 - **The communications port**, devices 30, 31 and 36, answers nothing; the self test only uses it on a production line. The printer port has no printer.
 - **The options**, the Z80 board, the hard disk and the graphics board, are absent, and `LAS` says so.
@@ -48,4 +60,4 @@ An error in the self test puts a two-digit number on the screen in place of the 
 
 The *DECmate II Specification* of January 1983, and the boot rom, which wins where they differ: the specification's section 4.3 has the keyboard's two device codes the other way round, and calls the bit that blanks the screen an enable. Charles Lasner's reconstruction of the rom's source, for a slightly different revision, explains what it does.
 
-`cargo test --release -- --ignored pdp8_decmate` boots the real rom and looks for the name on the screen (`docs/testing.md`).
+`cargo test --release -- --ignored pdp8_decmate` boots the real rom, without a diskette and with (`docs/testing.md`).

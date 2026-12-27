@@ -136,7 +136,7 @@ Of 22 faults put in the chip's part one at a time, it fails on 17, among them `R
 
 ### The DECmate II's boot rom
 
-`cargo test --release -- --ignored pdp8_decmate` (`src/system/decmate2.rs`) runs the machine's own rom, which `tools/fetch-roms.py` fetches, from power on until the keyboard's bell rings, and wants the machine's name on the screen where a failed self test would put a number. That takes the rom switch, the panel interrupts, the clock, both serial ports looped back, the keyboard's reset and the RX50 controller's silo. It is under a second; `docs/decmate2.md` has what the numbers mean.
+`cargo test --release -- --ignored pdp8_decmate` (`src/system/decmate2.rs`) runs the machine's own rom, which `tools/fetch-roms.py` fetches, from power on until the keyboard's bell rings, and wants the machine's name on the screen where a failed self test would put a number. That takes the rom switch, the panel interrupts, the clock, both serial ports looped back, the keyboard's reset and the RX50 controller's silo; `docs/decmate2.md` has what the numbers mean. A second boot has the OS/278 diskette in, off the same script, and wants the system's title, its prompt, and then the listing of a `DIR`, whose characters the test puts in the monitor's hand for want of a keyboard. Both are under a second.
 
 Of 34 faults put one at a time in the board, the video, the RX50 controller, the drawing and what the core tells the bus, it fails on 12: what a self test sees is the hardware it uses. The unit tests of those files fail on all 34.
 
@@ -214,7 +214,7 @@ For `pdp8-panel8e`: that CONT boots OS/8, that the selector's names change what 
 
 For `pdp8-vt100`: that OS/8's banner comes up on the screen at 9,600 baud's pace, that letters typed arrive as capitals, and that Backspace erases.
 
-For `decmate2`: that the memory test's patterns fill the window, that after about five seconds it beeps and shows "DECmate II" in tall reversed letters with a cursor blinking at the top left, and that closing the window exits.
+For `decmate2`: that the memory test's patterns fill the window, that after about five seconds it beeps and some eight later shows OS/278's title and a `}` with a cursor blinking after it, that `eject a` before the beep leaves "DECmate II" there in tall reversed letters instead and `disk a disks/decmate2-os278.td0` then boots, and that closing the window exits.
 
 For `altair680-panel`: that it starts with HALT lit and the address lamps following the toggles as they are clicked, the data lamps the byte there; that RUN brings the monitor's `.` to the terminal with the lamps a blur; and that with `altair680-noterm-panel`, HALT, RESET, a program deposited at 0 and RUN runs it.
 

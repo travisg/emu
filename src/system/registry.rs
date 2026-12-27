@@ -743,6 +743,14 @@ fn build_decmate2(config: &Config, console: ConsoleEndpoint) -> io::Result<Machi
     if config.flag("fast-io") {
         bus.set_fast_io();
     }
+    // Drive A's default is looked for, and one that was named has to be there.
+    for (drive, name) in ["a", "b", "c", "d"].into_iter().enumerate() {
+        let Some(path) = config.file(name).filter(|p| config.given(name).is_some() || p.is_file()) else {
+            continue;
+        };
+        let image = crate::console::DiskImage::open(path).map_err(invalid)?;
+        bus.change_disk(drive, Some(image)).map_err(invalid)?;
+    }
     let view = crate::console::decmate_view::DecmateView::new(bus.screen(), font);
     Ok(Machine {
         display: Some(Display::DecmateII { title: "DECmate II", view, bell: bus.bell() }),
@@ -1121,7 +1129,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
     },
     SystemDescriptor {
         name: "decmate2",
-        title: "DECmate II: the boot rom's self test and screen, no drives yet",
+        title: "DECmate II (1982): boots the diskette in drive A; no keyboard yet",
         cpu: "pdp8",
         radix: crate::cpu::Radix::Octal,
         factory: build_decmate2,
@@ -1131,12 +1139,24 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             OptionSpec::file("rom2", "its second, bits 0-7 of 4000-7777", Some(decmate2::ROMS[1])),
             OptionSpec::file("rom3", "its third, bits 8-11 of both", Some(decmate2::ROMS[2])),
             OptionSpec::file("chargen", "the character generator", Some(decmate2::FONT)),
+            OptionSpec::disk("a", "drive A, an RX50 diskette or a Teledisk image of one", Some(decmate2::DEFAULT_DISK)),
+            OptionSpec::disk("b", "drive B, empty unless given", None),
+            OptionSpec::disk("c", "drive C, of the second RX50", None),
+            OptionSpec::disk("d", "drive D", None),
             FAST_IO,
         ],
         refused: &[],
         launch: Launch {
             name: "DECmate II",
-            modes: &[LaunchMode { variant: "", what: "boot rom", media: Media::Fixed, fetch: FETCH_ROMS }],
+            modes: &[LaunchMode {
+                variant: "",
+                what: "diskette in drive A",
+                media: Media::Disk(
+                    Files { dirs: &["disks"], exts: &["td0", "rx50"], name_has: "", size: FileSize::Any },
+                    decmate2::ROMS[0],
+                ),
+                fetch: FETCH_ROMS,
+            }],
             needs: &[decmate2::ROMS[1], decmate2::ROMS[2], decmate2::FONT],
         },
     },

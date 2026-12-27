@@ -32,8 +32,9 @@ use std::sync::{Arc, Mutex};
 /// The control register, loaded from the accumulator by 6126.
 pub mod control {
     /// Hardware erase, from the cursor on, at the next retrace: to the end
-    /// of the line, or with `ERASE_SCREEN` as well the end of the screen.
-    pub const ERASE: u16 = 0o4000;
+    /// of the line, or of the screen. The specification asks for the screen
+    /// with both bits; DEC's terminal program does with the second alone.
+    pub const ERASE_LINE: u16 = 0o4000;
     pub const ERASE_SCREEN: u16 = 0o2000;
     pub const BLANK: u16 = 0o100;
     /// The machine's serial ports loop back, for the self test.
@@ -253,7 +254,7 @@ impl Video {
         if !self.started {
             return false;
         }
-        if self.control & control::ERASE != 0 {
+        if self.control & (control::ERASE_LINE | control::ERASE_SCREEN) != 0 {
             self.erase(panel);
         }
         self.screen.publish(self.frame(panel));
@@ -444,14 +445,16 @@ mod tests {
         load(&mut v, 0o30, 3);
         load(&mut v, 0o31, 10);
         full(&mut panel);
-        v.iot(6, control::ERASE, false);
+        v.iot(6, control::ERASE_LINE, false);
         v.poll(FRAME, &mut panel);
         assert_eq!([(3, 9), (3, 10), (3, 79), (4, 0)].map(|(r, c)| panel[at(r, c)]), [0o101, 0, 0, 0o101]);
-        full(&mut panel);
-        v.iot(6, control::ERASE | control::ERASE_SCREEN, false);
-        v.poll(FRAME, &mut panel);
-        assert_eq!([(3, 9), (3, 10), (4, 0), (23, 79)].map(|(r, c)| panel[at(r, c)]), [0o101, 0, 0, 0]);
-        assert_eq!(panel[at(3, 80)], 0o101, "what is past the row is not its");
+        for screen in [control::ERASE_LINE | control::ERASE_SCREEN, control::ERASE_SCREEN] {
+            full(&mut panel);
+            v.iot(6, screen, false);
+            v.poll(FRAME, &mut panel);
+            assert_eq!([(3, 9), (3, 10), (4, 0), (23, 79)].map(|(r, c)| panel[at(r, c)]), [0o101, 0, 0, 0]);
+            assert_eq!(panel[at(3, 80)], 0o101, "what is past the row is not its");
+        }
     }
 
     /// 6122's bits 0 and 1 hold it off or on for half its blink after the
