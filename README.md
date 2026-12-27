@@ -220,6 +220,7 @@ make -C test ray703                                   # build the guests first
 
 ./target/debug/emu -s ray703                          # a demo: banner, then echoes what you type
 ./target/debug/emu -s ray703 -r roms/703/basic.bin    # Tiny BASIC, ~1,850 words, written for it
+./target/debug/emu -s ray703 -r roms/703/fbasic.bin   # the same in floating point, on Raytheon's arithmetic
 ./target/debug/emu -s ray703 -r roms/703/xray.bin     # X-RAY EXEC, transcribed from a 1968 listing
 ./target/debug/emu -s ray703-tty-tape -r roms/703/tapes/PTIOS.bin   # the museum's PTIOS, at ASSIGN I-O
 ```

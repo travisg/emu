@@ -44,7 +44,11 @@ rather than transcriptions: `demo.asm`, the interrupt-driven echo the
 end-to-end test drives; `bcore.asm`, a Tiny BASIC interpreter running on
 the hardware multiply/divide option, with `basic.asm` the wrapper that
 makes it a standalone machine (and `../../rex/brex.asm` the one that makes
-it a module under REX); `disc.asm`, the 74601 disc exerciser;
+it a module under REX); the same interpreter with floating point, whose
+wrapper is `fbasic.asm` and whose arithmetic is Raytheon's (`mlib.asm`,
+with `fpbas.asm` around it to read and print numbers); `btty.asm`, the
+teletype driver of both standalone BASICs; `disc.asm`, the 74601 disc
+exerciser;
 `boot.asm`, the one-sector program the controller's LOAD button reads;
 and `tape.asm`, the image the PTB bootstrap loads off paper tape.
 `docs/testing.md` describes the harness each of them runs under.

@@ -42,6 +42,7 @@ the terminal, and which opens a pty of its own with python's `pty`.
     make -C test rc2014-zex-test     # the Z80 exercisers under the RC2014's CP/M
     make -C test ray703-test         # the 703 demo: banner, echo, clean halt
     make -C test ray703-basic-test   # a scripted Tiny BASIC session
+    make -C test ray703-fbasic-test  # floating point BASIC, against the host's arithmetic
     make -C test ray703-disc-test    # the 74601 disc, over two interrupt levels
     make -C test ray703-boot-test    # the disc controller's LOAD button
     make -C test ray703-dis-test     # the disassembler, against the 1968 listings

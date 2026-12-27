@@ -55,6 +55,7 @@
 ; pointers stay positive under this machine's signed-only compares, which
 ; the pool's own ceiling sees to.
 REXGLUE         EQU     1               ; BYE hands the console back
+FLOAT           EQU     0               ; numbers are integers
 B.ENTRY         EQU     BASENT          ; the module's entry, for END
 
 W.LBUF          EQU     0               ; input line buffer, 41 words

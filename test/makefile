@@ -37,7 +37,7 @@ $(M6809)/memtest.bin: $(M6809)/memtest.ihx
 
 clean:
 	rm -f $(M6809)/*.rel $(M6809)/*.lst $(M6809)/*.rst $(M6809)/*.ihx $(M6809)/*.bin
-	rm -f 703/demo.lst 703/basic.lst 703/disc.lst 703/boot.lst 703/tape.lst
+	rm -f 703/demo.lst 703/basic.lst 703/fbasic.lst 703/disc.lst 703/boot.lst 703/tape.lst
 	rm -f 703/boot.bin 703/tape.bin 703/listings/loader.bin
 	rm -f *.log
 
@@ -129,9 +129,9 @@ MKDISC703    := ../tools/mkdisc703.py
 RAY703_ROMS  := ../roms/703
 RAY703_DISKS := ../disks
 
-.PHONY: ray703 ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-test ray703-basic-test ray703-disc-test ray703-boot-test ray703-dis-test ray703-asm-test ray703-diag-test ray703-math-test ray703-fortran-test ray703-sym-test ray703-disasm ray703-disasm-test ray703-listings ray703-verify ray703-xray-test ray703-punch-test ray703-initload-test ray703-edit-test ray703-boot-disc ray703-blank-disc
+.PHONY: ray703 ray703-demo ray703-tape ray703-basic ray703-fbasic ray703-disc ray703-boot ray703-test ray703-basic-test ray703-fbasic-test ray703-disc-test ray703-boot-test ray703-dis-test ray703-asm-test ray703-diag-test ray703-math-test ray703-fortran-test ray703-sym-test ray703-disasm ray703-disasm-test ray703-listings ray703-verify ray703-xray-test ray703-punch-test ray703-initload-test ray703-edit-test ray703-boot-disc ray703-blank-disc
 
-ray703: ray703-demo ray703-tape ray703-basic ray703-disc ray703-boot ray703-listings
+ray703: ray703-demo ray703-tape ray703-basic ray703-fbasic ray703-disc ray703-boot ray703-listings
 
 ray703-demo: $(RAY703_ROMS)/demo.bin
 
@@ -158,15 +158,28 @@ ray703-boot: 703/boot.bin
 		echo "error: boot.bin is $$size bytes; the LOAD button reads one 94-byte sector"; \
 		rm -f $@; exit 1; fi
 
-# Tiny BASIC, the largest guest in the tree and the reason the emulator has
-# hardware multiply/divide.  Two files, one deck: basic.asm is the machine
-# (driver, workspace, section layout) and bcore.asm the interpreter -- which
-# rex/ also assembles, behind its own wrapper, into REX.
+# Tiny BASIC, the reason the emulator has hardware multiply/divide.  Three
+# files, one deck: basic.asm is the machine (workspace, section layout),
+# btty.asm its teletype driver and bcore.asm the interpreter -- which rex/
+# also assembles, behind its own wrapper, into REX.
 ray703-basic: $(RAY703_ROMS)/basic.bin
 
-$(RAY703_ROMS)/basic.bin: 703/basic.asm 703/bcore.asm $(ASM703)
+BASIC_DECK  := 703/basic.asm 703/btty.asm 703/bcore.asm
+
+$(RAY703_ROMS)/basic.bin: $(BASIC_DECK) $(ASM703)
 	@mkdir -p $(RAY703_ROMS)
-	$(ASM) 703/basic.asm 703/bcore.asm -o $@ -l 703/basic.lst
+	$(ASM) $(BASIC_DECK) -o $@ -l 703/basic.lst
+
+# The same interpreter with floating point: Raytheon's arithmetic (mlib.asm)
+# and what BASIC needs around it (fpbas.asm) in a page of their own.  The
+# macros are REX's.
+ray703-fbasic: $(RAY703_ROMS)/fbasic.bin
+
+FBASIC_DECK := 703/fbasic.asm 703/btty.asm ../rex/rexmac.asm 703/mlib.asm 703/fpbas.asm 703/bcore.asm
+
+$(RAY703_ROMS)/fbasic.bin: $(FBASIC_DECK) $(ASM703)
+	@mkdir -p $(RAY703_ROMS)
+	$(ASM) $(FBASIC_DECK) -o $@ -l 703/fbasic.lst
 
 # tape.asm is punched rather than loaded: the .tape is what the ray703-ptb
 # subsystem feeds through the paper tape reader. The .bin is only a build
@@ -255,6 +268,10 @@ ray703-punch-test:
 
 ray703-basic-test: ray703-basic
 	./run_ray703_basic_test.sh
+
+# Floating point BASIC held to the host's arithmetic, over the debug port.
+ray703-fbasic-test: ray703-fbasic
+	./run_ray703_fbasic_test.py
 
 ray703-disc-test: ray703-disc
 	./run_ray703_disc_test.sh

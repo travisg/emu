@@ -10,10 +10,18 @@
 ; implied.  The arithmetic runs on the hardware multiply/divide option
 ; (section 6 of the reference manual, MPY/DIV).
 ;
+; With FLOAT set a number is floating point instead: 7/2 is 3.5, literals
+; have points and exponents, ^ is a power, and INT SGN SQR SIN COS TAN ATN
+; EXP LOG join the functions.  Line numbers stay integers, and a line number
+; or a subscript that is calculated is the nearest whole number.  What a
+; number is, and everything done to one, is fpbas.asm's; the two builds
+; differ here only between TRUE or FALS FLOAT=0 and ENDC.
+;
 ; This file is the interpreter alone.  It is the tail of a deck: a wrapper
 ; in front of it owns the machine -- the console, the workspace, how the
 ; program comes to be in core -- and asm703.py assembles the deck as one.
-; basic.asm is the wrapper for the standalone machine, an absolute image;
+; basic.asm is the wrapper for the standalone machine, an absolute image,
+; and fbasic.asm the one for the same machine with floating point;
 ; rex/brex.asm the wrapper that makes it a module under REX, relocatable,
 ; with the kernel's interface, rex/build/rexapi.asm, ahead of both.
 ;
@@ -22,6 +30,8 @@
 ;   REXGLUE     EQU: 0 = the standalone machine, where BYE halts; 1 =
 ;               under an executive, where BYE jumps to the wrapper's
 ;               B.BYEX and the machine belongs to other tasks too
+;   FLOAT       EQU: 0 = numbers are 16-bit integers; 1 = floating point,
+;               with mlib.asm and fpbas.asm in the deck, in another page
 ;   B.ENTRY     EQU: where the program starts, which this file's END names
 ;   B.CORE      EQU: where this file begins.  The core is one contiguous
 ;               stream, and the whole deck -- wrapper and core together --
@@ -80,7 +90,8 @@
 ;    pairs: that cell is the wrapper's to place, so its
 ;    references keep the adjacent SMB in front (SMB governs exactly the
 ;    one memory reference after it, 1-3, and selecting the current page
-;    costs nothing when the cell is near).  Where an SMB/JMP or SMB/JSX
+;    costs nothing when the cell is near), and FLOAT's calls of
+;    fpbas.asm, which has a page of its own.  Where an SMB/JMP or SMB/JSX
 ;    pair does appear -- here or in a wrapper -- it is kept adjacent and
 ;    never made a skip target: a skip landing on the JMP would jump the
 ;    SMB, and one fired between the two would leave the selected page
@@ -433,6 +444,7 @@ B.BREAK         JSX     T.BRKC
 ; ------------------------------------------------------------ statements
 ; LET, spelled out or implied: a variable A-Z or an element @(i), an equals
 ; sign, an expression.
+                TRUE    FLOAT=0
 S.LET           JSX     P.PEEK
                 CLB     X'C0'           ; '@'
                 SNE
@@ -453,15 +465,76 @@ S.LTV           SUB     K1.CA           ; its cell
                 JMP     S.LTEQ
 S.LTAR          JSX     S.SUBSC         ; @(i): the element's cell
                 STW     S.LTGT
+                ENDC
+                FALS    FLOAT=0
+S.LET           JSX     S.TGT
+                STW     S.LTGT
+                ENDC
 S.LTEQ          JSX     P.GET
                 CLB     X'BD'           ; '='
                 SNE
                 JMP     S.LTE2
                 JMP     E.WHAT
 S.LTE2          JSX     EVAL
+                TRUE    FLOAT=0
                 LDX     S.LTGT
                 STW     *0
+                ENDC
+                FALS    FLOAT=0
+                LDW     S.LTGT
+                SMB     V.ST
+                JSX     V.ST
+                ENDC
                 JMP     B.NEXT
+
+                FALS    FLOAT=0
+; S.TGT: what a value is to be put into, at the cursor -- a variable or an
+; element -- as an address.
+S.TGT           SUBR
+                JSX     P.PEEK
+                CLB     X'C0'           ; '@'
+                SNE
+                JMP     S.TGAR
+                JSX     S.VAR
+                EXIT    S.TGT
+S.TGAR          JSX     S.SUBSC
+                EXIT    S.TGT
+
+; S.VAR: consume a variable's letter, and return its address.
+S.VAR           SUBR
+                JSX     P.GET
+                AND     K1.DF
+                CLB     'A'
+                SLS
+                JMP     S.VR1
+                JMP     E.WHAT          ; below 'A'
+S.VR1           CLB     'Z'
+                SGR
+                JMP     S.VR2           ; a letter
+                JMP     E.WHAT          ; above 'Z'
+S.VR2           SUB     K1.CA
+                STW     S.X3
+                SLL     1               ; three words each
+                ADD     S.X3
+                ADD     K1.VARSW
+                EXIT    S.VAR
+
+; S.ELEM: the address of the element whose subscript is the accumulator.
+S.ELEM          SUBR
+                SMB     V.CINT
+                JSX     V.CINT
+                SAM                     ; 0 <= i < 1024
+                JMP     S.EL1
+                JMP     E.HOW
+S.EL1           CMW     K1.1024
+                SLS
+                JMP     E.HOW           ; 1024 and up is out of bounds
+                STW     S.X3
+                SLL     1
+                ADD     S.X3
+                ADD     K1.ARRW
+                EXIT    S.ELEM
+                ENDC
 
 ; S.SUBSC: consume '@ ( expr )' from the cursor ('@' still under it) and
 ; return the element's word address.
@@ -473,12 +546,15 @@ S.SUBSC         SUBR
                 JMP     S.SB2
                 JMP     E.WHAT
 S.SB2           JSX     EVAL
+                TRUE    FLOAT=0
                 STW     S.SBT
+                ENDC
                 JSX     P.GET
                 CLB     X'A9'           ; ')'
                 SNE
                 JMP     S.SB3
                 JMP     E.WHAT
+                TRUE    FLOAT=0
 S.SB3           LDW     S.SBT
                 SAM                     ; 0 <= i < 1024
                 JMP     S.SB4
@@ -487,6 +563,10 @@ S.SB4           CMW     K1.1024
                 SLS
                 JMP     E.HOW          ; 1024 and up is out of bounds
                 ADD     K1.ARRW
+                ENDC
+                FALS    FLOAT=0
+S.SB3           JSX     S.ELEM
+                ENDC
                 EXIT    S.SUBSC
 
 ; IF expr [THEN] statement: false skips the rest of the line.
@@ -501,6 +581,10 @@ S.IF2           LDW     K1.THEND        ; an optional THEN
 
 ; GOTO expr / GOSUB's shared tail: find the line and run it.
 S.GOTO          JSX     EVAL
+                FALS    FLOAT=0
+                SMB     V.CINT          ; to the nearest line number
+                JSX     V.CINT
+                ENDC
 S.GOX           JSX     L.FIND
                 LDW     L.FEQ
                 SAZ
@@ -534,9 +618,10 @@ S.RN2           JSX     E.RESET
                 STW     L.CURLIN
                 JMP     B.STEP0
 
-; PRINT: items separated by ; (nothing) and , (the next eight-column
-; zone); a quoted string prints itself; anything else is an expression.
-; A trailing separator holds the carriage return for the next PRINT.
+; PRINT: items separated by ; (nothing) and , (the next zone, eight
+; columns wide, or sixteen for floating point's longer numbers); a quoted
+; string prints itself; anything else is an expression. A trailing separator
+; holds the carriage return for the next PRINT.
 S.PRT           CLR
                 STW     S.PSEP
 S.PRLP          JSX     P.PEEK
@@ -553,7 +638,13 @@ S.PRLP          JSX     P.PEEK
                 SNE
                 JMP     S.PRCOM
                 JSX     EVAL            ; an expression
+                TRUE    FLOAT=0
                 JSX     M.PUTN
+                ENDC
+                FALS    FLOAT=0
+                SMB     V.PRT
+                JSX     V.PRT
+                ENDC
                 CLR
                 STW     S.PSEP
                 JMP     S.PRLP
@@ -565,7 +656,12 @@ S.PRCOM         JSX     P.GET
 S.PRC2          LLB     X'A0'           ; at least one space, then out to
                 JSX     T.PUTC          ; the zone boundary
                 LDW     T.COL
+                TRUE    FLOAT=0
                 AND     K1.7
+                ENDC
+                FALS    FLOAT=0
+                AND     K1.15
+                ENDC
                 SAZ
                 JMP     S.PRC2
                 LDW     K1.ONE
@@ -676,7 +772,12 @@ L.MD            WORD    0               ; destination,
 L.ME            WORD    0               ; end,
 L.MT            WORD    0               ; and carried word
 S.LTGT          WORD    0               ; LET's target cell
+                TRUE    FLOAT=0
 S.SBT           WORD    0               ; S.SUBSC's index
+                ENDC
+                FALS    FLOAT=0
+S.X3            WORD    0               ; a number to be multiplied by three
+                ENDC
 S.PSEP          WORD    0               ; PRINT: a separator was last
 S.PRS           WORD    0               ; PRINT: string scan
 S.LP            WORD    0               ; LIST: record
@@ -685,7 +786,12 @@ S.LE            WORD    0               ; LIST: text end (byte)
 
 K1.ONE          WORD    1
 K1.TWO          WORD    2
+                TRUE    FLOAT=0
 K1.7            WORD    7
+                ENDC
+                FALS    FLOAT=0
+K1.15           WORD    15
+                ENDC
 K1.DF           WORD    X'FFDF'         ; the case fold
 K1.CA           WORD    X'00C1'         ; 'A', for variable arithmetic
 K1.1024         WORD    1024
@@ -693,7 +799,12 @@ K1.LBUFA        WORD    W.LBUF*2        ; the workspace, from the wrapper's
 K1.HEAP         WORD    W.HEAP          ; EQUs -- see the header
 K1.HPTOP        WORD    W.HEAPTOP
 K1.VARSW        WORD    W.VARS
+                TRUE    FLOAT=0
 K1.VARSE        WORD    W.VARS+26
+                ENDC
+                FALS    FLOAT=0
+K1.VARSE        WORD    W.VARS+78
+                ENDC
 K1.ARRW         WORD    W.ARRAY
 K1.RDYD         WORD    P1RDYD          ; message descriptors for M.MSG
 K1.BRKD         WORD    P1BRKD
@@ -913,6 +1024,11 @@ M.PNE2          STW     M.PD
 ;   6 =   7 <>   8 <   9 >   10 <=   11 >=
 ;   12 @(   13 RND(   14 ABS(
 ;
+; With FLOAT an operand is a number of three words, and goes on and off the
+; stack by way of fpbas.asm's accumulator. Operator 13 is then ^, which binds
+; tighter than a unary minus, and a function is a marker below zero: its
+; place in the table of names, negated.
+;
 ; A ')' with no marker open ends the expression, unconsumed -- that is what
 ; lets LET and S.SUBSC share the evaluator for subscripts.
 EVAL            SUBR
@@ -933,7 +1049,15 @@ E.OPD           JSX     P.PEEK          ; operand position
                 CLB     X'B0'           ; a number
                 SLS
                 JMP     E.OD1
+                TRUE    FLOAT=0
                 JMP     E.ONUM0         ; below '0': try a name
+                ENDC
+                FALS    FLOAT=0
+                CLB     X'AE'           ; '.' begins one too
+                SNE
+                JMP     E.ONUM
+                JMP     E.ONUM0         ; below '0': try a name
+                ENDC
 E.OD1           CLB     X'B9'
                 SGR
                 JMP     E.ONUM          ; a digit
@@ -947,7 +1071,13 @@ E.OD2           CLB     'Z'
                 SGR
                 JMP     E.ONAM          ; a letter
                 JMP     E.WHAT          ; above 'Z'
+                TRUE    FLOAT=0
 E.ONUM          JSX     M.GETN
+                ENDC
+                FALS    FLOAT=0
+E.ONUM          SMB     V.NUM
+                JSX     V.NUM
+                ENDC
                 JSX     E.PUSH
                 JMP     E.OPER
 E.ONEG          JSX     P.GET
@@ -962,6 +1092,7 @@ E.OARR          JSX     E.EATLP         ; '@' then '('
                 LDW     K2.TWELVE
                 JSX     E.MARK
                 JMP     E.OPD
+                TRUE    FLOAT=0
 E.ONAM          LDW     K2.RNDD         ; RND( ?
                 STW     M.LP
                 JSX     M.LIT
@@ -974,20 +1105,48 @@ E.ONAM          LDW     K2.RNDD         ; RND( ?
                 LDW     M.LF
                 SAZ
                 JMP     E.OABS
+                ENDC
+                FALS    FLOAT=0
+E.ONAM          CLR                     ; a function?
+E.OF1           STW     E.OPC
+                CMW     K2.FNN
+                SLS
+                JMP     E.OF2
+                ADD     K2.FNADR
+                CAX
+                LDW     *0
+                STW     M.LP
+                JSX     M.LIT
+                LDW     M.LF
+                SAZ
+                JMP     E.OFUN
+                LDW     E.OPC
+                ADD     K2.ONE
+                JMP     E.OF1
+E.OF2           EQU     $
+                ENDC
                 LDW     K2.SIZD         ; SIZE ?
                 STW     M.LP
                 JSX     M.LIT
                 LDW     M.LF
                 SAZ
                 JMP     E.OSIZ
+                TRUE    FLOAT=0
                 JSX     P.GET           ; a variable, then
                 AND     K2.DF
                 SUB     K2.CA
                 ADD     K2.VARSW
                 CAX
                 LDW     *0
+                ENDC
+                FALS    FLOAT=0
+                JSX     S.VAR           ; a variable, then
+                SMB     V.LD
+                JSX     V.LD
+                ENDC
                 JSX     E.PUSH
                 JMP     E.OPER
+                TRUE    FLOAT=0
 E.ORND          JSX     E.EATP          ; its '('
                 LDW     K2.THIRT
                 JSX     E.MARK
@@ -996,9 +1155,21 @@ E.OABS          JSX     E.EATP
                 LDW     K2.FOURT
                 JSX     E.MARK
                 JMP     E.OPD
+                ENDC
+                FALS    FLOAT=0
+E.OFUN          JSX     E.EATP          ; its '('
+                LDW     E.OPC
+                INV                     ; the first is -1
+                JSX     E.MARK
+                JMP     E.OPD
+                ENDC
 E.OSIZ          LDW     L.PGMEND
                 CMP
                 ADD     K2.HPTOP        ; heap top - heap end = free words
+                FALS    FLOAT=0
+                SMB     V.FLT
+                JSX     V.FLT
+                ENDC
                 JSX     E.PUSH
                 JMP     E.OPER
 
@@ -1029,6 +1200,11 @@ E.OPER          JSX     P.PEEK
                 CLB     X'AF'           ; '/'
                 SNE
                 JMP     E.BDIV
+                FALS    FLOAT=0
+                CLB     X'DE'           ; '^'
+                SNE
+                JMP     E.BPOW
+                ENDC
                 CLB     X'AB'           ; '+'
                 SNE
                 JMP     E.BADD
@@ -1052,6 +1228,10 @@ E.BMUL          LDW     K2.THREE
                 JMP     E.BIN1
 E.BDIV          LDW     K2.FOUR
                 JMP     E.BIN1
+                FALS    FLOAT=0
+E.BPOW          LDW     K2.THIRT
+                JMP     E.BIN1
+                ENDC
 E.BADD          LDW     K2.ONE
                 JMP     E.BIN1
 E.BSUB          LDW     K2.TWO
@@ -1139,13 +1319,20 @@ E.RPMK          JSX     E.OPOP          ; which marker was it?
                 CMW     K2.TWELVE       ; @(
                 SNE
                 JMP     E.RPARR
+                TRUE    FLOAT=0
                 CMW     K2.THIRT        ; RND(
                 SNE
                 JMP     E.RPRND
                 CMW     K2.FOURT        ; ABS(
                 SNE
                 JMP     E.RPABS
+                ENDC
+                FALS    FLOAT=0
+                SAP
+                JMP     E.RPFN          ; a function
+                ENDC
                 JMP     E.OPER          ; a plain parenthesis
+                TRUE    FLOAT=0
 E.RPARR         JSX     E.POP           ; @(i): fetch the element
                 SAM
                 JMP     E.RPA2
@@ -1190,6 +1377,22 @@ E.RPABS         JSX     E.POP
                 CMP
 E.RPB2          JSX     E.PUSH
                 JMP     E.OPER
+                ENDC
+                FALS    FLOAT=0
+E.RPARR         JSX     E.POP           ; @(i): fetch the element
+                JSX     S.ELEM
+                SMB     V.LD
+                JSX     V.LD
+                JSX     E.PUSH
+                JMP     E.OPER
+E.RPFN          JSX     E.POP
+                LDW     E.T2
+                CMP                     ; its place, from one
+                SMB     V.FN
+                JSX     V.FN
+                JSX     E.PUSH
+                JMP     E.OPER
+                ENDC
 
 ; End of expression: reduce what is left; exactly one operand must remain.
 E.FIN           LDW     E.OSP
@@ -1199,14 +1402,23 @@ E.FIN           LDW     E.OSP
 E.FN2           JSX     E.APPLY         ; an unclosed marker is a WHAT,
                 JMP     E.FIN           ; which E.APPLY delivers itself
 E.FN3           LDW     E.SP
+                TRUE    FLOAT=0
                 CMW     K2.ONE
                 SEQ
                 JMP     E.WHAT
                 JSX     E.POP
+                ENDC
+                FALS    FLOAT=0
+                CMW     K2.THREE
+                SEQ
+                JMP     E.WHAT
+                JSX     E.POP
+                ENDC
                 EXIT    EVAL
 
 ; ------------------------------------------------- evaluator plumbing
 ; The operand stack.
+                TRUE    FLOAT=0
 E.PUSH          SUBR
                 STW     E.T
                 LDW     E.SP
@@ -1232,6 +1444,41 @@ E.PO2           SUB     K2.ONE
                 CAX
                 LDW     *0
                 EXIT    E.POP
+                ENDC
+                FALS    FLOAT=0
+E.PUSH          SUBR                    ; push the accumulator
+                LDW     E.SP
+                CMW     K2.48
+                SLS
+                JMP     E.SORRY         ; too deep
+                ADD     K2.ESTKW
+                SMB     V.ST
+                JSX     V.ST
+                LDW     E.SP
+                ADD     K2.THREE
+                STW     E.SP
+                EXIT    E.PUSH
+E.POP           SUBR                    ; pop into the accumulator; A is its
+                JSX     E.DROP          ; high word, which is 0 if it is
+                SMB     V.LD
+                JSX     V.LD
+                EXIT    E.POP
+E.DROP          SUBR                    ; pop, and return where it is
+                LDW     E.SP
+                SAZ
+                JMP     E.DR2
+                JMP     E.WHAT
+E.DR2           SUB     K2.THREE
+                STW     E.SP
+                ADD     K2.ESTKW
+                EXIT    E.DROP
+E.TWO           SUBR                    ; pop two: the left one into the
+                JSX     E.DROP          ; accumulator, the right one's
+                STW     E.RHS           ; address in A
+                JSX     E.POP
+                LDW     E.RHS
+                EXIT    E.TWO
+                ENDC
 
 ; The operator stack, plus a peek at its top.
 E.OPSH          SUBR
@@ -1266,6 +1513,10 @@ E.OTOP          SUBR
 
 ; Precedence of the operator in ACR, from the table.
 E.PREC          SUBR
+                FALS    FLOAT=0
+                SAP                     ; a function is a marker, like 0
+                CLR
+                ENDC
                 ADD     K2.PRECW
                 CAX
                 LDW     *0
@@ -1274,6 +1525,10 @@ E.PREC          SUBR
 ; Apply the top operator to the top operands, through the jump table.
 E.APPLY         SUBR
                 JSX     E.OPOP
+                FALS    FLOAT=0
+                SAP                     ; a function is a marker, like 0
+                CLR
+                ENDC
                 ADD     K2.APLW
                 CAX
                 LDW     *0
@@ -1283,6 +1538,7 @@ E.APDN          EXIT    E.APPLY
 
 E.AMRK          JMP     E.WHAT          ; a marker never applies
 
+                TRUE    FLOAT=0
 E.AADD          JSX     E.POP
                 STW     E.RHS
                 JSX     E.POP
@@ -1321,6 +1577,43 @@ E.ANEG          JSX     E.POP
                 SNO                     ; negating -32768 wraps, deliberately;
                 NOP                     ; leave the flag clear
                 JMP     E.APSH
+                ENDC
+                FALS    FLOAT=0
+E.AADD          JSX     E.TWO
+                SMB     V.OP
+                JSX     V.OP
+                WORD    FAD
+                JMP     E.APSH
+E.ASUB          JSX     E.TWO
+                SMB     V.OP
+                JSX     V.OP
+                WORD    FSB
+                JMP     E.APSH
+E.AMUL          JSX     E.TWO
+                SMB     V.OP
+                JSX     V.OP
+                WORD    FMP
+                JMP     E.APSH
+E.ADIV          JSX     E.TWO
+                CAX
+                LDW     *1
+                SAZ
+                JMP     E.DV2
+                JMP     E.HOW           ; divide by zero
+E.DV2           LDW     E.RHS
+                SMB     V.OP
+                JSX     V.OP
+                WORD    FDV
+                JMP     E.APSH
+E.APOW          JSX     E.TWO
+                SMB     V.POW
+                JSX     V.POW
+                JMP     E.APSH
+E.ANEG          JSX     E.POP
+                SMB     D2C
+                JSX     D2C
+                JMP     E.APSH
+                ENDC
 E.AEQ           JSX     E.ACMP
                 SEQ
                 JMP     E.AP0
@@ -1346,14 +1639,30 @@ E.AGE           JSX     E.ACMP
                 JMP     E.AP1
                 JMP     E.AP0
 E.ACMP          SUBR                    ; set the compare flip flops on
+                TRUE    FLOAT=0
                 JSX     E.POP           ; lhs ? rhs
                 STW     E.RHS
                 JSX     E.POP
                 CMW     E.RHS
+                ENDC
+                FALS    FLOAT=0
+                JSX     E.TWO           ; lhs ? rhs
+                SMB     V.CMP
+                JSX     V.CMP
+                ENDC
                 EXIT    E.ACMP
+                TRUE    FLOAT=0
 E.AP1           LDW     K2.ONE
                 JMP     E.APSH
 E.AP0           CLR
+                ENDC
+                FALS    FLOAT=0
+E.AP1           LDW     K2.ONE
+                JMP     E.APFL
+E.AP0           CLR
+E.APFL          SMB     V.FLT
+                JSX     V.FLT
+                ENDC
 E.APSH          JSX     E.PUSH
                 JMP     E.APDN
 
@@ -1386,7 +1695,9 @@ E.ERDN          JSX     T.CRLF
 
 ; ---------------------------------------------------- FOR / NEXT
 ; The frame holds the variable's cell, the limit, the step, and the word
-; address of the FOR line itself; NEXT restarts the line after it.
+; address of the FOR line itself; NEXT restarts the line after it. With
+; FLOAT the line is ahead of the limit and the step, three words each.
+                TRUE    FLOAT=0
 S.FOR           JSX     P.GET
                 AND     K2.DF
                 CLB     'A'
@@ -1399,6 +1710,10 @@ S.FO0           CLB     'Z'
                 JMP     E.WHAT          ; above 'Z'
 S.FO1           SUB     K2.CA
                 ADD     K2.VARSW
+                ENDC
+                FALS    FLOAT=0
+S.FOR           JSX     S.VAR
+                ENDC
                 STW     S.FVAR
                 JSX     P.GET
                 CLB     X'BD'           ; '='
@@ -1406,8 +1721,15 @@ S.FO1           SUB     K2.CA
                 JMP     S.FO2
                 JMP     E.WHAT
 S.FO2           JSX     EVAL
+                TRUE    FLOAT=0
                 LDX     S.FVAR
                 STW     *0
+                ENDC
+                FALS    FLOAT=0
+                LDW     S.FVAR
+                SMB     V.ST
+                JSX     V.ST
+                ENDC
                 LDW     K2.TOD          ; TO is not optional
                 STW     M.LP
                 JSX     M.LIT
@@ -1415,6 +1737,7 @@ S.FO2           JSX     EVAL
                 SAZ
                 JMP     S.FO3
                 JMP     E.WHAT
+                TRUE    FLOAT=0
 S.FO3           JSX     EVAL
                 STW     S.FLIM
                 LDW     K2.ONE          ; STEP is
@@ -1446,6 +1769,41 @@ S.FO5           LDW     S.FSP           ; push the frame
                 LDX     S.FT
                 LDW     L.CURLIN
                 STW     *3
+                ENDC
+                FALS    FLOAT=0
+S.FO3           LDW     S.FSP           ; a new frame, which counts once
+                CMW     K2.EIGHT        ; the expressions have come out right
+                SLS
+                JMP     E.SORRY         ; nested eight deep already
+                SLL     3               ; eight words each
+                ADD     K2.FSTKW
+                STW     S.FT
+                CAX
+                LDW     S.FVAR
+                STW     *0
+                LDW     L.CURLIN
+                STW     *1
+                JSX     EVAL
+                LDW     S.FT
+                ADD     K2.TWO
+                SMB     V.ST
+                JSX     V.ST
+                LDW     K2.STPD         ; STEP is
+                STW     M.LP
+                JSX     M.LIT
+                LDW     M.LF
+                SAZ
+                JMP     S.FO4
+                LDW     K2.ONE
+                SMB     V.FLT
+                JSX     V.FLT
+                JMP     S.FO5
+S.FO4           JSX     EVAL
+S.FO5           LDW     S.FT
+                ADD     K2.FIVE
+                SMB     V.ST
+                JSX     V.ST
+                ENDC
                 LDW     S.FSP
                 ADD     K2.ONE
                 STW     S.FSP
@@ -1453,6 +1811,7 @@ S.FO5           LDW     S.FSP           ; push the frame
 
 ; NEXT: find the frame for this variable, discarding anything stacked
 ; inside it, step, test, and either loop or fall out.
+                TRUE    FLOAT=0
 S.NXT           JSX     P.GET
                 AND     K2.DF
                 CLB     'A'
@@ -1465,14 +1824,24 @@ S.NX0           CLB     'Z'
                 JMP     E.WHAT          ; above 'Z'
 S.NX1           SUB     K2.CA
                 ADD     K2.VARSW
+                ENDC
+                FALS    FLOAT=0
+S.NXT           JSX     S.VAR
+                ENDC
                 STW     S.FVAR
 S.NXSCN         LDW     S.FSP           ; scan down for it
                 SAZ
                 JMP     S.NX2
                 JMP     E.HOW           ; NEXT without FOR
 S.NX2           SUB     K2.ONE
+                TRUE    FLOAT=0
                 SLL     2
                 ADD     K2.FSTKW
+                ENDC
+                FALS    FLOAT=0
+                SLL     3
+                ADD     K2.FSTKW
+                ENDC
                 STW     S.FT
                 CAX
                 LDW     *0
@@ -1484,6 +1853,7 @@ S.NXPOP         LDW     S.FSP
                 SUB     K2.ONE
                 STW     S.FSP
                 JMP     S.NXSCN
+                TRUE    FLOAT=0
 S.NX3           LDX     S.FT            ; step the variable
                 LDW     *2
                 STW     S.FSTP
@@ -1513,6 +1883,36 @@ S.NXDWN         LDX     S.FT
                 JMP     S.NXOUT
 S.NXGO          LDX     S.FT            ; loop: rerun from the FOR line
                 LDW     *3
+                ENDC
+                FALS    FLOAT=0
+S.NX3           LDW     S.FVAR          ; step the variable
+                SMB     V.LD
+                JSX     V.LD
+                LDW     S.FT
+                ADD     K2.FIVE
+                SMB     V.OP
+                JSX     V.OP
+                WORD    FAD
+                LDW     S.FVAR
+                SMB     V.ST
+                JSX     V.ST
+                LDW     S.FT
+                ADD     K2.TWO
+                SMB     V.CMP           ; with the limit
+                JSX     V.CMP
+                LDX     S.FT            ; which way is the test?
+                LDW     *6
+                SAM
+                JMP     S.NXUP
+                SLS
+                JMP     S.NXGO          ; var >= limit: go around
+                JMP     S.NXOUT
+S.NXUP          SGR
+                JMP     S.NXGO          ; var <= limit: go around
+                JMP     S.NXOUT         ; var passed it: done
+S.NXGO          LDX     S.FT            ; loop: rerun from the FOR line
+                LDW     *1
+                ENDC
                 STW     L.CURLIN
                 JMP     B.STEP
 S.NXOUT         LDW     S.FSP
@@ -1523,6 +1923,10 @@ S.NXOUT         LDW     S.FSP
 ; ---------------------------------------------------- GOSUB / RETURN
 ; The frame is one word: the line the GOSUB was on.  RETURN steps past it.
 S.GOSUB         JSX     EVAL
+                FALS    FLOAT=0
+                SMB     V.CINT          ; to the nearest line number
+                JSX     V.CINT
+                ENDC
                 STW     S.FT2
                 LDW     S.GSP
                 CMW     K2.EIGHT
@@ -1559,6 +1963,7 @@ S.INPUT         LDW     S.RUNMOD
                 SAZ
                 JMP     S.IN1
                 JMP     E.HOW
+                TRUE    FLOAT=0
 S.IN1           JSX     P.PEEK          ; the target
                 CLB     X'C0'
                 SNE
@@ -1579,6 +1984,11 @@ S.IN2           SUB     K2.CA
                 JMP     S.INASK
 S.INAR          JSX     S.SUBSC
                 STW     S.ITGT
+                ENDC
+                FALS    FLOAT=0
+S.IN1           JSX     S.TGT
+                STW     S.ITGT
+                ENDC
 S.INASK         LDW     L.TXTPTR        ; the program cursor, kept safe
                 STW     S.ITP           ; while the reply overwrites LBUF
 S.INAGN         LDW     K2.ASKD
@@ -1597,6 +2007,11 @@ S.INMIN         JSX     P.GET
                 LDW     K2.ONE
                 STW     S.ISGN
 S.INDIG         JSX     P.PEEK          ; a digit had better follow
+                FALS    FLOAT=0
+                CLB     X'AE'           ; or a point
+                SNE
+                JMP     S.IN3
+                ENDC
                 CLB     X'B0'
                 SLS
                 JMP     S.IND2
@@ -1605,6 +2020,7 @@ S.IND2          CLB     X'B9'
                 SGR
                 JMP     S.IN3           ; a digit
                 JMP     S.INAGN         ; above '9': ask again
+                TRUE    FLOAT=0
 S.IN3           JSX     M.GETN
                 STW     S.FT2
                 LDW     S.ISGN
@@ -1617,6 +2033,20 @@ S.IN4           LDW     S.FT2
 S.IN5           LDW     S.FT2
                 LDX     S.ITGT
                 STW     *0
+                ENDC
+                FALS    FLOAT=0
+S.IN3           SMB     V.NUM
+                JSX     V.NUM
+                LDW     S.ISGN
+                SAZ
+                JMP     S.IN4
+                JMP     S.IN5
+S.IN4           SMB     D2C
+                JSX     D2C
+S.IN5           LDW     S.ITGT
+                SMB     V.ST
+                JSX     V.ST
+                ENDC
                 LDW     S.ITP           ; back to the program text
                 STW     L.TXTPTR
                 JSX     P.PEEK
@@ -1635,9 +2065,11 @@ E.T             WORD    0
 E.T2            WORD    0
 E.OPC           WORD    0               ; the operator being stacked
 E.RHS           WORD    0
+                TRUE    FLOAT=0
 M.ARG           WORD    0               ; MPY/DIV operand cell
 M.T             WORD    0
 M.SEED          WORD    1               ; RND state; never zero
+                ENDC
 M.LP            WORD    0               ; M.LIT: the keyword (byte address)
 M.LF            WORD    0               ; M.LIT: matched
 M.LC            WORD    0
@@ -1652,8 +2084,10 @@ M.PC            WORD    0
 S.GSP           WORD    0               ; GOSUB stack depth
 S.FSP           WORD    0               ; FOR stack depth
 S.FVAR          WORD    0
+                TRUE    FLOAT=0
 S.FLIM          WORD    0
 S.FSTP          WORD    0
+                ENDC
 S.FT            WORD    0
 S.FT2           WORD    0
 S.ITGT          WORD    0               ; INPUT target cell
@@ -1673,26 +2107,43 @@ K2.TEN2         WORD    10
 K2.ELEVEN       WORD    11
 K2.TWELVE       WORD    12
 K2.THIRT        WORD    13
+                TRUE    FLOAT=0
 K2.FOURT        WORD    14
+                ENDC
 K2.16           WORD    16
+                FALS    FLOAT=0
+K2.48           WORD    48              ; sixteen numbers
+                ENDC
 K2.TEN          WORD    10              ; MPY/DIV's radix
 K2.7FFF         WORD    X'7FFF'
 K2.B0           WORD    X'00B0'         ; '0'
+                TRUE    FLOAT=0
 K2.CA           WORD    X'00C1'         ; 'A'
+                ENDC
 K2.DF           WORD    X'FFDF'
+                TRUE    FLOAT=0
 K2.1024         WORD    1024
+                ENDC
 K2.ESTKW        WORD    W.ESTK
 K2.OSTKW        WORD    W.OSTK
 K2.GSTKW        WORD    W.GSTK
 K2.FSTKW        WORD    W.FSTK
 K2.NBUFW        WORD    W.NBUF
+                TRUE    FLOAT=0
 K2.VARSW        WORD    W.VARS
 K2.ARRW         WORD    W.ARRAY
+                ENDC
 K2.HPTOP        WORD    W.HEAPTOP
 K2.TOD          WORD    P2TO*2          ; M.LIT keywords
 K2.STPD         WORD    P2STEP*2
+                TRUE    FLOAT=0
 K2.RNDD         WORD    P2RND*2
 K2.ABSD         WORD    P2ABS*2
+                ENDC
+                FALS    FLOAT=0
+K2.FNADR        WORD    FNADR           ; the functions' names
+K2.FNN          WORD    11
+                ENDC
 K2.SIZD         WORD    P2SIZE*2
 K2.WHTD         WORD    P2WHTD          ; M.MSG descriptors
 K2.HOWD         WORD    P2HOWD
@@ -1703,15 +2154,43 @@ K2.ASKD         WORD    P2ASKD
 ; The operator precedence and apply tables, indexed by operator code.
 K2.PRECW        WORD    PRECT
 K2.APLW         WORD    APLT
+                TRUE    FLOAT=0
 PRECT           WORD    0,2,2,3,3,4,1,1,1,1,1,1,0,0,0
+                ENDC
+                FALS    FLOAT=0
+PRECT           WORD    0,2,2,3,3,4,1,1,1,1,1,1,0,5
+                ENDC
 APLT            WORD    E.AMRK,E.AADD,E.ASUB,E.AMUL,E.ADIV
                 WORD    E.ANEG,E.AEQ,E.ANE,E.ALT,E.AGT
+                TRUE    FLOAT=0
                 WORD    E.ALE,E.AGE,E.AMRK,E.AMRK,E.AMRK
+                ENDC
+                FALS    FLOAT=0
+                WORD    E.ALE,E.AGE,E.AMRK,E.APOW
+                ENDC
 
 P2TO            BYTE    2,'T','O'
 P2STEP          BYTE    4,'S','T','E','P'
+                TRUE    FLOAT=0
 P2RND           BYTE    3,'R','N','D'
 P2ABS           BYTE    3,'A','B','S'
+                ENDC
+                FALS    FLOAT=0
+; The functions, in the order of fpbas.asm's V.FN.
+FN01            BYTE    3,'R','N','D'
+FN02            BYTE    3,'A','B','S'
+FN03            BYTE    3,'I','N','T'
+FN04            BYTE    3,'S','G','N'
+FN05            BYTE    3,'S','Q','R'
+FN06            BYTE    3,'S','I','N'
+FN07            BYTE    3,'C','O','S'
+FN08            BYTE    3,'T','A','N'
+FN09            BYTE    3,'A','T','N'
+FN10            BYTE    3,'E','X','P'
+FN11            BYTE    3,'L','O','G'
+FNADR           WORD    FN01*2,FN02*2,FN03*2,FN04*2,FN05*2,FN06*2
+                WORD    FN07*2,FN08*2,FN09*2,FN10*2,FN11*2
+                ENDC
 P2SIZE          BYTE    4,'S','I','Z','E'
 
 P2WHTD          WORD    P2WHT*2
