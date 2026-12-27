@@ -151,7 +151,7 @@ printed as they are laid down.
 
 ## The editor
 
-`util/edit.asm` is `EDIT`, 2,385 words in two segments: the commands, the
+`util/edit.asm` is `EDIT`, 2,422 words in two segments: the commands, the
 files and the messages in one; the lines, the changes and the core they are in
 in the other. Its header has the commands and how the text is kept: a chain of
 nodes, a run of blanks a byte, in blocks of 500 words from the pool. The blocks

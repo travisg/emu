@@ -13,7 +13,7 @@
 ;                       next line
 ;       1,20P           print, L the same with their numbers
 ;       A  I  C         text behind the line, in front of it, or in place of
-;                       the lines, up to a line that is only a dot
+;                       the lines, up to ESC or a line that is only a dot
 ;       D  M9  T9       delete; move, or copy, to behind line 9
 ;       S/OLD/NEW/      in each of the lines, once; G behind it, every time
 ;       G/TEXT/         the lines with TEXT in them, numbered
@@ -25,7 +25,10 @@
 ;
 ; Rubout takes back a character and Ctrl-U the line; TAB is blanks to the
 ; next eighth column.  Ctrl-C stops a listing or a search.  A line has 256
-; characters at the most, and what is typed behind them is lost.
+; characters at the most, and what is typed behind them is lost.  ESC (ALT
+; MODE) in the middle of a line of text keeps what there is of it.  Any other
+; control character typed, and ESC in a command, is refused with the bell; one
+; that is in the file already is left alone.
 ;
 ; A file goes back as it came, bit 7 set or not and a carriage return in
 ; front of the line feed or not; a new one is as PUT makes them, with
@@ -56,6 +59,8 @@ PMAX            EQU     60              ; and to the text looked for
 K.HT            EQU     X'0089'
 K.RUB           EQU     X'00FF'
 K.KIL           EQU     X'0095'         ; Ctrl-U
+K.ESC           EQU     X'009B'
+K.BEL           EQU     X'0087'
 
 INC             MACRO   CELL
                 LDW     CELL
@@ -141,6 +146,8 @@ SAY             JSX     L.MSG
 CMD             LDW     QUIT            ; Q is only good twice running
                 SRL     1
                 STW     QUIT
+                CLR
+                STW     ESCQ
                 LDW     ='*'
                 JSX     L.PUTC
                 LDW     CBUF
@@ -277,7 +284,7 @@ HQ              JSX     ENDCM
                 LDW     =MCHG
                 JMP     SAY
 
-; Text, up to a line that is only a dot.
+; Text, up to ESC or a line that is only a dot.
 HC              JSX     ENDCM
                 JSX     LINES
                 CALL    BEGIN
@@ -296,9 +303,16 @@ HA1             STW     A2
                 LDW     A2
                 STW     CUR
                 CALL    RECNEW
-HTXT            LDW     LBUF
+HTXT            LDW     =1
+                STW     ESCQ
+                LDW     LBUF
                 JSX     GETL
-                LDX     LBUF
+                LDW     ESCQ
+                CMW     =2
+                JNE     .L
+                LDW     GLEN
+                JZ      .X              ; ESC with nothing in front of it?
+.L              LDX     LBUF
                 LDW     GLEN
                 CMW     =1
                 JNE     .T
@@ -309,6 +323,9 @@ HTXT            LDW     LBUF
                 CALL    PACK
                 JZ      .FULL
                 CALL    PUTIN
+                LDW     ESCQ
+                CMW     =2
+                JEQ     .X
                 JMP     HTXT
 .FULL           LDW     =MROOM
                 JSX     L.MSG
@@ -806,7 +823,8 @@ SKB             SUBR
                 JMP     .L
 .X              EXIT    SKB
 
-; A line from the keyboard into ACR on, a zero after it, GLEN long.
+; A line from the keyboard into ACR on, a zero after it, GLEN long.  ESC ends
+; it as well if ESCQ is not zero, and makes that a 2.
 GETL            SUBR
                 STW     .B
                 CLR
@@ -827,7 +845,20 @@ GETL            SUBR
                 JEQ     .KIL
                 CMW     =K.HT
                 JEQ     .TAB
+                CMW     =K.ESC
+                JEQ     .ESC
+                CMW     =' '
+                JLT     .BEL
                 JSX     .PUT
+                JMP     .L
+.ESC            LDW     ESCQ
+                JZ      .BEL
+                LDW     =2
+                STW     ESCQ
+                JSX     L.NL            ; which only Return echoes
+                JMP     .X
+.BEL            LDW     =K.BEL
+                JSX     L.PUTC
                 JMP     .L
 .TAB            LDW     =' '
                 STW     .C
@@ -1182,6 +1213,7 @@ CUR             WORD    0               ; the current line, .
 LAST            WORD    0               ; the last, $
 CHG             WORD    0               ; something is not written
 QUIT            WORD    0
+ESCQ            WORD    0               ; ESC: 1 if it ends the line, 2 if it did
 CP              WORD    0               ; the cursor in the command
 CC              WORD    0               ; the command, or a text's delimiter
 NA              WORD    0               ; how many addresses it has,

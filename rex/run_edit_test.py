@@ -21,14 +21,15 @@ Then what the model has no part in, a session to each:
     kept, and a whole source as large as SHELL.AS among them; one too large for
     core, or with a line too long, is not edited at all; one that is not on
     the data platter is read off the system's and written to the data's;
-  * keys: rubout, Ctrl-U and TAB, and a Ctrl-C that stops a listing;
+  * keys: rubout, Ctrl-U and TAB, the bell for the ones it refuses, and a
+    Ctrl-C that stops a listing;
   * room: core filled up while text is typed, and what was typed still there;
   * use: a program typed at EDIT, assembled by ASM, corrected and run.
 
 Negative controls, each of which must FAIL: EDIT_CONTROL=undo (a line that S
 changed not put back), =cut (the count of the lines wrong after a D or a C),
-=blanks (runs of blanks one short) and =free (a line given up while it is still
-in the text).
+=blanks (runs of blanks one short), =free (a line given up while it is still
+in the text) and =esc (what is typed in front of an ESC lost).
 """
 
 import contextlib
@@ -50,9 +51,11 @@ LOG_FILE = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(B
 CONTROL = os.environ.get('EDIT_CONTROL', '')
 SEEDS = range(12)
 STEPS = 200                             # commands to a random session
+ESC = '\x1b'
 LMAX, PMAX = 256, 60                    # util/edit.asm's: a line, and a text to look for
 
 CONTROLS = {
+    'esc': ('                LDW     GLEN\n                JZ      .X  ', '                JMP     .X  '),
     'undo': ('                LDW     *R.OF\n                JZ      .NO\n', '                JMP     .NO\n'),
     'cut': ('                SMB     A2\n                SUB     A2\n                SMB     CUR\n                ADD     CUR\n',
             '                SMB     A2\n                SUB     A2\n                SMB     A1\n                ADD     A1\n'),
@@ -158,8 +161,14 @@ class Model:
 
     def line(self, typed):
         """What typing this line prints."""
-        typed = typed[:LMAX]
+        typed = typed.removesuffix(ESC)[:LMAX] + ESC * typed.endswith(ESC)
         if self.typing is not None:
+            if typed.endswith(ESC):
+                self.typing = None
+                if typed[:-1] not in ('', '.'):
+                    self.lines.insert(self.cur, typed[:-1])
+                    self.cur += 1
+                return '*'
             if typed == '.':
                 self.typing = None
                 return '*'
@@ -359,7 +368,8 @@ def some_command(rng, model):
                             'S/A/B/G G', 'T', 'G/%s/' % ('X' * 61), 'S/A/%s/' % ('Y' * 61), 'G/%s/' % ('X' * 60)])]
     if kind in 'AIC':
         return [some_address(rng, last) + kind if kind != 'C' else where + kind,
-                *[some_text(rng) for _ in range(rng.randint(0, 5))], '.']
+                *[some_text(rng) for _ in range(rng.randint(0, 5))],
+                rng.choice(['.', '.', ESC, '.' + ESC, some_text(rng) + ESC])]
     if kind in 'MT':
         return [where + kind + some_address(rng, last)]
     if kind == 'S':
@@ -407,13 +417,16 @@ class Editor(Session):
                 if time.monotonic() > deadline:
                     raise Failed('%r was never read' % line)
 
-    def paper(self, start, want, what):
-        """Everything printed since `start` is `want`, once that much is out."""
+    def paper(self, start, want, what, bells=0):
+        """Everything printed since `start` is `want`, once that much is out,
+        and so many bells anywhere in it."""
         deadline = time.monotonic() + 60
         want = want.encode('latin-1')
-        while len(self.emu.output) - start < len(want) and time.monotonic() < deadline:
+        while len(self.emu.output) - start < len(want) + bells and time.monotonic() < deadline:
             time.sleep(.001)
         got = bytes(self.emu.output[start:])
+        if bells and got.count(b'\x07') == bells:
+            got = got.replace(b'\x07', b'')
         if got != want:
             raise Failed('after %s the paper has %r, not %r' % (what, got[-300:], want[-300:]))
 
@@ -470,9 +483,11 @@ def at_random(seed, workdir, edit, papers):
         start, want, typed = len(s.emu.output), '', 0
         while typed < STEPS:
             for line in some_command(rng, model) if typed < STEPS - 1 else ['W']:
+                if model.typing is None:    # the command was refused, so this is one too
+                    line = line.removesuffix(ESC)
                 echo = line + '\r\n'
                 want += echo + model.line(line)
-                s.type(line)
+                s.type(line, '' if line.endswith(ESC) else '\r')
                 s.paper(start, want, repr(line))
                 if len(want) > 4000:
                     start, want = len(s.emu.output), ''
@@ -562,9 +577,14 @@ def keys(workdir, edit, papers):
         s.type('\tA\tB')
         s.type('lower')
         s.type('X' * 250 + '\t\tY')     # a TAB with nowhere to go
-        s.type('.')
+        start = len(s.emu.output)
+        s.type('BE\x02L\x0cL' + ESC, '')       # refused, and rung for, but for the ESC
+        s.paper(start, 'BE\x02L\x0cL' + ESC + '\r\n*', 'control characters', bells=2)
+        start = len(s.emu.output)
+        s.type(ESC + '=')
+        s.paper(start, ESC + '=\r\n7\r\n*', 'ESC in a command', bells=1)
         s.command('W')
-        if s.file('NEW.AS') != bytes(c | 0x80 for c in b'AB\r\nD\r\nKEPT\r\n        A       B\r\nlower\r\n' + b'X' * 250 + b' ' * 6 + b'\r\n'):
+        if s.file('NEW.AS') != bytes(c | 0x80 for c in b'AB\r\nD\r\nKEPT\r\n        A       B\r\nlower\r\n' + b'X' * 250 + b' ' * 6 + b'\r\nBELL\r\n'):
             raise Failed('the keys that correct: %r' % s.file('NEW.AS'))
         s.quit()
         s.edit('LONG')
@@ -578,7 +598,7 @@ def keys(workdir, edit, papers):
         if '\r\nLINE 399 OF' not in s.command('$P'):
             raise Failed('EDIT after a Ctrl-C')
         s.quit()
-    return 7
+    return 9
 
 
 def room(workdir, edit, papers):

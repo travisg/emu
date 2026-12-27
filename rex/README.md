@@ -294,7 +294,7 @@ REX>  EDIT TWO
 | `12`, `$`, `.` | print that line, the last, the current one; Return prints the next |
 | `/TEXT/`, `?TEXT?` | the next line with that in it, the one before |
 | `1,20P`, `1,20L` | print lines, or list them with their numbers; `,L` is the whole file |
-| `A`, `I`, `C` | put text behind the line, in front of it, or in place of the lines; a line that is only a dot ends it |
+| `A`, `I`, `C` | put text behind the line, in front of it, or in place of the lines; ESC ends it, or a line that is only a dot |
 | `D`, `M9`, `T9` | delete the lines, move them behind line 9, copy them there |
 | `S/OLD/NEW/` | change the first `OLD` in each of the lines, or with `G` behind it every one |
 | `G/TEXT/` | list the lines with that in them |
@@ -306,8 +306,8 @@ REX>  EDIT TWO
 
 Lines are given in front of the command, and `+3` or `-` can be added to any:
 `/LOOP/,/LOOP/+5D`. Rubout takes back a character and Ctrl-U the line, TAB
-goes to the next eighth column, and Ctrl-C stops a listing or a search. A
-second Ctrl-C ends `EDIT`, and what is not written is lost.
+goes to the next eighth column, and Ctrl-C stops a listing or a search. The
+bell rings for any other control character, which is left out. A second Ctrl-C ends `EDIT`, and what is not written is lost.
 
 Nothing on the disc changes before `W`. With no unit in front of its name, a
 file is written to the data unit, and one found only on unit 0 is read from
