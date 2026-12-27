@@ -9,6 +9,7 @@ Raytheon shipped. It boots off a disc platter and gives you:
 - programs loaded off the disc, run in front of the prompt or behind it
 - a filesystem, with the usual utilities: `DIR`, `TYPE`, `COPY`, `DEL` ...
 - Tiny BASIC, with programs saved to disc, and one with floating point
+- an assembler, for writing programs for it on it
 - swapping, when more is loaded than core holds
 
 Underneath is a round-robin scheduler, preemptive and cooperative at
@@ -165,6 +166,7 @@ The utilities are programs on the disc:
 | `DEL name` | delete one |
 | `DUMP name` | print a file in hexadecimal |
 | `SQUISH [unit:]` | close up the holes between the files |
+| `ASM file ...` | assemble a program: see [below](#assembling) |
 
 **Ctrl-C** is the running program's to act on, and the ones that print
 at length do: Tiny BASIC stops the program it is running, `TYPE` and
@@ -200,6 +202,7 @@ from who it is given to:
 | `RUN`, `LOAD`, or the shell as a bare word | `.RX` | a program |
 | `@` | `.CM` | a command file |
 | a utility | `.TX` | text |
+| `ASM` | `.AS` | assembly source |
 | BASIC's `SAVE` and `OLD` | `.BA` | a BASIC program |
 
 If unit 0 has an `INIT.CM`, the shell reads it when the machine comes up,
@@ -260,6 +263,51 @@ and `ABS`. `../docs/ray703.md` describes it. The array is `@(0..255)`.
 Everything above goes for it too, and its programs are `.BA` files like the
 other's: which BASIC reads one decides what its numbers are.
 
+## Assembling
+
+`ASM` assembles a program on the machine. It takes the files that make it
+up, in order, and names the program after the last:
+
+```
+REX>  ASM API HELLO
+HELLO.RX 130 WORDS
+REX>  HELLO
+HELLO FROM WORD 4098
+REX>  ASM API MAC LIB DEL
+DEL.RX 223 WORDS
+```
+
+`API.AS` is the kernel's interface, `MAC.AS` the macros and `LIB.AS` the
+library, which are on the platter with `HELLO.AS` to try it on; the sources
+of the utilities are in `util/`, and `fs703.py --add DEL.AS util/del.asm` puts
+one on a platter. A source is written there or with `PUT`: there is no
+editor. A file with no unit in front is looked for on the data unit and then
+on unit 0, so the three are found from either.
+
+It is the language of `../tools/asm703.py`, macros, literals, local labels,
+library parts, segments and all, and makes the same program from the same
+source, to the byte. What it leaves out -- listings, warnings, names of more
+than nine characters -- is at the top of `util/asm.asm`, which it
+can assemble too. A mistake is printed with its file, its line and the card,
+and then no program is written:
+
+```
+DEL.AS 10 UNDEFINED
+                JSX     L.MGS
+1 ERRORS
+```
+
+At the machine's own speed `HELLO` takes about fifteen seconds and `DEL` half
+a minute. A file is read a character at a time and at least twice over, so
+its comments cost time: `squeeze.py` takes them out, and has out of the
+platter's three.
+
+The program goes on unit 0, where `RUN` looks for one, unless the last file's
+name has a unit in front, and unit 0 is `rex.img`, which `make bootdisc` makes
+afresh: keep the source on the data platter. It loads below word X'4000', in
+the core that BASIC needs, since only `fs703.py --add-high` can mark a program
+as one that need not.
+
 ## More terminals
 
 Teletypes 1 to 3 sit beside the console, on Raytheon's Teletype
@@ -308,7 +356,9 @@ is never swapped.
     fbrex.asm          the same for BASIC with floating point
     brtask.asm         what the two share: BASIC's way to the executive
     hello.asm          a module: prints where it landed, sleeps, exits
-    util/              the utilities: DIR, TYPE, PUT, COPY, REN, DEL, DUMP, SQUISH
+    util/              the utilities: DIR, TYPE, PUT, COPY, REN, DEL, DUMP, SQUISH,
+                       and ASM, the assembler
+    asmt.asm           a deck for testing ASM: every kind of card
     dskt.asm           a test module: writes a disc sector and reads it back, over and over
     fst.asm            a test module: makes, reads, replaces, renames and deletes files
     nap.asm            a test module: never ends, for the shell to end
@@ -318,7 +368,9 @@ is never swapped.
     plat.asm           a test module: a write on unit 1 across a look at unit 0
     fs703.py           the filesystem from the host's side: lists, checks and
                        puts files on a platter, the kernel and swap file too
+    squeeze.py         takes the comments out of a source ASM is to read
     run_rex_test.py    the end-to-end test
+    run_asm_test.py    the test of ASM, against ../tools/asm703.py
     makefile           builds everything into build/, which is gitignored
 
 `build/rexapi.asm`, the kernel interface every module's deck begins with,
@@ -347,7 +399,8 @@ entries named in `build/rexapi.asm`.
 ## Testing
 
 ```bash
-make -C rex test           # the scripted session
+make -C rex test           # the scripted session, and ASM against the host's assembler
+make -C rex asm-test       # the second alone
 make -C rex reloc-check    # the assembler's modules against the reference loader
 ```
 

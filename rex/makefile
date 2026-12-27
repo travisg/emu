@@ -16,7 +16,7 @@ G703      := ../test/703
 BCORE     := $(G703)/bcore.asm
 BUILD     := build
 
-.PHONY: all modules reloc-check bootdisc test clean
+.PHONY: all modules reloc-check bootdisc test session asm-test clean
 
 all: $(BUILD)/rex.bin $(BUILD)/boot.bin modules bootdisc
 
@@ -53,7 +53,7 @@ $(BUILD)/boot.bin: boot.asm $(ASM703)
 # The utilities, each a file in util/ behind rexlib.asm, a library: the
 # assembler takes the routines a deck names and leaves the rest. And the test
 # modules beside them.
-UTILS := type copy del ren squish dump put dir
+UTILS := type copy del ren squish dump put dir asm
 UTIL_OBJS := $(UTILS:%=$(BUILD)/%.obj)
 
 modules: $(BUILD)/hello.obj $(BUILD)/basic.obj $(BUILD)/fbasic.obj $(UTIL_OBJS) \
@@ -110,6 +110,20 @@ $(BUILD)/fst.obj: $(API) rexmac.asm rexlib.asm fst.asm $(ASM703)
 $(BUILD)/plat.obj: $(API) rexmac.asm rexlib.asm plat.asm $(ASM703)
 	@mkdir -p $(BUILD)
 	$(ASM) $(API) rexmac.asm rexlib.asm plat.asm --object $@ -l $(BUILD)/plat.lst
+
+# What a deck assembled under REX begins with -- the kernel's interface, the
+# macros, the library -- less its comments, which ASM would read a character
+# at a time.
+SQUEEZED := $(BUILD)/api.as $(BUILD)/mac.as $(BUILD)/lib.as
+
+$(BUILD)/api.as: $(API) squeeze.py
+	./squeeze.py $< $@
+$(BUILD)/mac.as: rexmac.asm squeeze.py
+	@mkdir -p $(BUILD)
+	./squeeze.py $< $@
+$(BUILD)/lib.as: rexlib.asm squeeze.py
+	@mkdir -p $(BUILD)
+	./squeeze.py $< $@
 
 # Tiny BASIC as a module: its workspace, the glue that pays the
 # interpreter's wrapper debts with the executive's services, and the
@@ -170,24 +184,34 @@ reloc-check: $(BUILD)/hello.obj $(BUILD)/basic.obj $(BUILD)/fbasic.obj $(BUILD)/
 SWAP_SECTORS := 1024
 
 # A platter that is the whole system: the boot sector, the kernel as
-# REX.SY, a swap file and the modules -- every one but the BASICs marked as
-# loadable above word X'4000', which leaves the core below it to BASIC. From the repo root,
+# REX.SY, a swap file, the modules -- every one but the BASICs marked as
+# loadable above word X'4000', which leaves the core below it to BASIC --
+# and what ASM wants to build one with, hello.asm to try it on. From the
+# repo root,
 #     ./target/debug/emu -s ray703-load -r rex/build/rex.img --fast-io
 # presses LOAD on it. A build product, made afresh each time: nothing
 # written to it outlives the next build, and the build writes nothing
 # outside rex/build.
-bootdisc: $(BUILD)/rex.bin $(BUILD)/boot.bin modules
+bootdisc: $(BUILD)/rex.bin $(BUILD)/boot.bin modules $(SQUEEZED)
 	$(MKDISC703) $(BUILD)/rex.img --force --boot $(BUILD)/boot.bin
 	$(FS703) $(BUILD)/rex.img --sys $(BUILD)/rex.bin --swap $(SWAP_SECTORS) \
 	    --add BASIC $(BUILD)/basic.obj --add FBASIC $(BUILD)/fbasic.obj --add-high SHELL $(BUILD)/shell.obj \
 	    --add-high HELLO $(BUILD)/hello.obj \
-	    $(foreach u,$(UTILS),--add-high $(u) $(BUILD)/$(u).obj)
+	    $(foreach u,$(UTILS),--add-high $(u) $(BUILD)/$(u).obj) \
+	    --add API.AS $(BUILD)/api.as --add MAC.AS $(BUILD)/mac.as --add LIB.AS $(BUILD)/lib.as \
+	    --add HELLO.AS hello.asm
 
 # The scripted session, on a platter it makes for itself in a scratch
 # directory -- so it wants the kernel and the modules. EMU_BIN in the
 # environment names another emulator binary; the default is the debug build.
-test: $(BUILD)/rex.bin $(BUILD)/boot.bin modules
+session: $(BUILD)/rex.bin $(BUILD)/boot.bin modules
 	./run_rex_test.py
+
+# ASM's modules against asm703.py's, the assembler itself among them.
+asm-test: $(BUILD)/rex.bin $(BUILD)/boot.bin modules $(SQUEEZED)
+	./run_asm_test.py
+
+test: session asm-test
 
 clean:
 	rm -rf $(BUILD)

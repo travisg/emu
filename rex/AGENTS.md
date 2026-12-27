@@ -23,7 +23,7 @@ This file is what a change here needs. The rest of the reference is in
 | the scheduler, the switch, a task's node, the boot sector | `docs/kernel.md` |
 | the swapper, the allocator's waits | `docs/swapping.md` |
 | the filesystem, `fs703.py` | `docs/filesystem.md` |
-| a module, the loader, `rexlib.asm`, BASIC under REX | `docs/modules.md` |
+| a module, the loader, `rexlib.asm`, BASIC under REX, `ASM` | `docs/modules.md` |
 | the scripted session | `docs/test.md` |
 | the 703 itself, the assembler | `../docs/ray703.md`, `../test/703/WRITING.md` |
 
@@ -57,11 +57,15 @@ This file is what a change here needs. The rest of the reference is in
   fence, so it compares no two byte addresses but for equal (see the
   pool's rule below). Without it on unit 0 the console says `NO SHELL.RX`
   and the machine stops.
-- **The session** is `make -C rex test`, which builds the kernel and the
+- **The session** is `make -C rex session`, which builds the kernel and the
   modules and makes its own platters, so it does not need or remake
   `build/rex.img`. `EMU_BIN` names another emulator binary, the
   transcript is `build/rex_test.log`, and one negative control is run as
   `REX_CONTROL=nolock make -C rex test`, which must FAIL.
+- **`ASM`'s test** is `make -C rex asm-test`, which `test` runs too, and CI: the
+  assembler under REX has to write `asm703.py`'s bytes for every module here,
+  so a change to the language or the object format goes into both
+  (`docs/modules.md`). Its negative controls are `ASM_CONTROL`'s.
 - **A stuck kernel** is looked at through the debug port, with the
   kernel's listing for names:
   `../tools/emudbg.py --symbols rex/build/rex.lst SOCK` gives `break`,

@@ -121,3 +121,22 @@ one has no page to name in local mode, so `mlib.asm` is assembled with
 `M.MOD` 1: Raytheon's code but for how a shift is planted and two tables are
 indexed. Its workspace is 2,028 words, with 256 elements to the array and
 not 1,024, so that two of these tasks fit below word X'4000'.
+
+## The assembler
+
+`util/asm.asm` is `ASM`, which assembles a module under REX and writes what
+`asm703.py --object` writes, byte for byte; its header is the reference for
+how it works and what it leaves out. It is three segments, each with some
+400 words of its page to spare: the files, the object text and the
+messages; the cards; the macros, the expressions and the symbols.
+
+What it knows of a deck is on a heap of its own, blocks of 2,000 words
+asked of the pool as they are wanted, above word X'4000' while there is
+room there. A block is asked for in the middle of its work, so two assemblies that do not
+fit beside each other take turns through the swapper.
+
+**The two assemblers are one language**: a change to a card's meaning, to an
+opcode or to the object format in `asm703.py` is made here as well. The
+source keeps to what it can read itself -- names of nine characters, no
+name below a `TRUE` that tests it -- since assembling itself is one of its
+tests, and so do `rexmac.asm`, `rexlib.asm` and `rexapi.asm`.

@@ -2,7 +2,10 @@
 
 Paths here are relative to `rex/`. The rules are in `AGENTS.md`.
 
-`make -C rex test` runs `run_rex_test.py` on a platter it makes in a scratch
+`make -C rex test` runs two harnesses: the session, `run_rex_test.py`, here,
+and the assembler's, `run_asm_test.py`, at the end.
+
+`make -C rex session` runs `run_rex_test.py` on a platter it makes in a scratch
 directory, driving the emulator over its debug port (`../tools/emudbg.py`).
 Its module doc says the same of each machine at more length. There are
 eight:
@@ -129,3 +132,15 @@ The table of them is in `run_rex_test.py`'s module doc, a name to a line
 with what it breaks, and a new one goes there.
 
 The traps in checking by hand are in `AGENTS.md`.
+
+## The assembler's
+
+`make -C rex asm-test` runs `run_asm_test.py`: nine REXes side by side, each on
+a platter of its own, assembling with `ASM` every module there is a source of
+-- the assembler itself, the shell and both BASICs among them -- and
+`asmt.asm`, a deck of every kind of card, and a macro longer than a block of
+`ASM`'s heap. Each module has to be `../tools/asm703.py`'s to the byte. Three
+are made at once, in more core than there is, and have to come out the same;
+a deck of mistakes has to have each complained of and leave no module; and a
+program assembled there is run. Its module doc lists the negative controls,
+run as `ASM_CONTROL=bytes make -C rex asm-test`.

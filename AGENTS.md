@@ -88,7 +88,7 @@ Beyond that, run what covers the change. Build `emu` first: the harnesses run `t
 | PDP-8/E | `cargo test --release -- --ignored pdp8_maindec` (local); `make -C test pdp8-os8-test` (local) |
 | 703 core or devices | `make -C test ray703-test ray703-basic-test ray703-fbasic-test ray703-disc-test ray703-boot-test ray703-xray-test ray703-initload-test`; `make -C rex test`; `ray703-diag-test`, `ray703-punch-test`, `ray703-math-test`, `ray703-fortran-test`, `ray703-sym-test`, `ray703-edit-test` (local) |
 | a disassembler | `cargo test -- --ignored t6800 tz80 t8080` (local); `make -C test ray703-dis-test` |
-| `tools/asm703.py` | `make -C test ray703-asm-test ray703-verify`; `make -C rex reloc-check`; if a mnemonic changed, `make -C tools/editor` |
+| `tools/asm703.py` | `make -C test ray703-asm-test ray703-verify`; `make -C rex reloc-check asm-test`, since `rex/util/asm.asm` is the same language; if a mnemonic changed, `make -C tools/editor` |
 | a device's state, or `src/snapshot.rs` | `make -C test snapshot-test` |
 | the launcher | `make -C test launcher-test` |
 | `web/`, or a view the pages draw | `make -C web check` |
