@@ -38,6 +38,7 @@ use crate::console::panel8e::PanelWindow8e;
 use crate::console::panel8i::PanelWindow8i;
 use crate::console::terminal::TerminalFrontend;
 use crate::console::sdl::Beeper;
+use crate::console::screenshot;
 use crate::console::tape_view::TapeWindow;
 use crate::console::tty33::TtyWindow;
 use crate::console::vt100_window::Vt100Window;
@@ -135,6 +136,7 @@ pub struct WindowsFrontend {
     /// console in a window it is still there behind Ctrl-].
     emu_console: Option<crate::console::terminal::Console>,
     end_of_input_exits: bool,
+    pictures: screenshot::Desk,
 }
 
 impl WindowsFrontend {
@@ -205,17 +207,46 @@ impl WindowsFrontend {
             console_window,
             emu_console: None,
             end_of_input_exits: true,
+            pictures: screenshot::Desk::default(),
         })
     }
 
     /// The window with this id, whichever kind it is.
     fn window(&mut self, id: u32) -> Option<&mut ZoomWindow> {
-        let panels = self.panels.iter_mut().map(|p| p.win());
-        let ttys = self.ttys.iter_mut().map(|t| t.win());
-        let tape = self.tape.iter_mut().map(|t| t.win());
-        let vt100 = self.vt100.iter_mut().map(|(v, _)| v.win());
-        let decmate = self.decmate.iter_mut().map(|(d, ..)| d.win());
-        panels.chain(ttys).chain(tape).chain(vt100).chain(decmate).find(|w| w.id() == id)
+        self.windows_by_name().map(|(_, w)| w).find(|w| w.id() == id)
+    }
+
+    /// Every window, by the name of the token that opens it.
+    fn windows_by_name(&mut self) -> impl Iterator<Item = (String, &mut ZoomWindow)> {
+        let panels = self.panels.iter_mut().map(|p| {
+            let name = if matches!(p, PanelWindow::Pdp8e(_)) { "panel8e" } else { "panel" };
+            (name.to_string(), p.win())
+        });
+        let ttys = self.ttys.iter_mut().map(|t| (if t.line == 0 { "tty".to_string() } else { format!("tty{}", t.line) }, t.win()));
+        let tape = self.tape.iter_mut().map(|t| ("tape".to_string(), t.win()));
+        let vt100 = self.vt100.iter_mut().map(|(v, _)| ("vt100".to_string(), v.win()));
+        let decmate = self.decmate.iter_mut().map(|(d, ..)| ("screen".to_string(), d.win()));
+        panels.chain(ttys).chain(tape).chain(vt100).chain(decmate)
+    }
+
+    /// Draw every window again, whatever has changed. The panels always are.
+    fn invalidate(&mut self) {
+        self.ttys.iter_mut().for_each(|t| t.invalidate());
+        self.tape.iter_mut().for_each(|t| t.invalidate());
+        self.vt100.iter_mut().for_each(|(v, _)| v.invalidate());
+        self.decmate.iter_mut().for_each(|(d, ..)| d.invalidate());
+    }
+
+    /// Have the windows asked for photographed as they are next drawn.
+    fn take_pictures(&mut self) {
+        while let Some(request) = self.pictures.next() {
+            self.invalidate();
+            let (names, mut windows): (Vec<_>, Vec<_>) = self.windows_by_name().unzip();
+            match screenshot::pick(&names, request.window.as_deref()) {
+                Ok(n) => windows[n].photograph(request.reply),
+                Err(e) => drop(request.reply.send(Err(e))),
+            }
+        }
     }
 
     fn event_loop(&mut self, shutdown: &Arc<AtomicBool>) {
@@ -323,6 +354,7 @@ impl WindowsFrontend {
                 }
             }
 
+            self.take_pictures();
             // the panel redraws every frame (its lamps move every
             // instruction); the paper only when it changed
             for p in &mut self.panels {
@@ -356,6 +388,10 @@ impl WindowsFrontend {
 impl ConsoleFrontend for WindowsFrontend {
     fn set_console(&mut self, console: crate::console::terminal::Console) {
         self.emu_console = Some(console);
+    }
+
+    fn windows(&self) -> Option<Sender<screenshot::Request>> {
+        Some(self.pictures.sender())
     }
 
     fn set_end_of_input_exits(&mut self, exits: bool) {

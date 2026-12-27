@@ -199,7 +199,8 @@ watchpoints, a disassembler for each CPU in its assembler's syntax, the last tho
 addresses, and save states (`snapshot PATH`, `restore PATH`, or `--restore PATH` at startup). A
 restore never writes into a disk image you own: a floppy or a 703 platter comes back in memory,
 copy-on-write, and `savedisk` writes one out to a new file; the RC2014's card is checked against
-the snapshot and a changed card refuses the restore. `tools/emudbg.py` is the client, and reads
+the snapshot and a changed card refuses the restore. `screenshot PATH` saves a window's picture as a
+PNG. `tools/emudbg.py` is the client, and reads
 symbols from the assemblers' listings and maps.
 
 The terminal systems run in raw mode and pass every key through to the guest, Ctrl-C and Ctrl-D

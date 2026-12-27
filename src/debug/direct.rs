@@ -47,6 +47,7 @@ pub fn execute(emu: &mut Emulator, line: &str, key: &mut dyn FnMut(u8), reply: &
             reply("err a wait needs the machine to run on, which it does between this console's commands".into())
         }
         Ok(Command::Backlog) => reply("err no backlog is kept here".into()),
+        Ok(Command::Screenshot { .. }) => reply("err there is no window here, only the page".into()),
         Ok(Command::Kill) => reply("err there is no emulator to shut down here, only the page".into()),
     }
 }

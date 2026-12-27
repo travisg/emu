@@ -117,6 +117,7 @@ fn a_client_drives_a_703_over_the_socket() {
             shutdown: Arc::clone(&shutdown),
             banner: "test".into(),
             radix: emu::cpu::Radix::Hex,
+            windows: None,
         },
     )
     .unwrap();

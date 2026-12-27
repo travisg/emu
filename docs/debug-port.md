@@ -18,6 +18,8 @@ The port and the panel compose (`ray703-panel --debug ...`: RUN on either moves 
 
 Two things a client has to know: events are asynchronous and may precede the reply of the command that caused them (`run` into a breakpoint), so a parser treats `!` lines separately from the one `ok`/`err` per command; and the port injects keystrokes through the same channel the terminal does, so the 703's ten-characters-a-second keyboard and its habit of dropping keys typed before a prompt has drained (`wait_quiet`, in [testing.md](testing.md)) apply unchanged.
 
+**`screenshot [WINDOW] PATH` saves a window's picture as a PNG** (`src/console/screenshot.rs`): the window draws itself once more, at its own size, so the file is the same whatever the zoom and whatever is on top of it, with no title bar, and needs no permission from the host. A machine with one window needs no name; with several, WINDOW is the token that opens it, `panel`, `panel8e`, `tape`, `vt100`, `tty` for the console's teletype and `tty1` and up for the others, or `screen` for the Kaypro's and the DECmate II's. It goes over an older PNG but over no other file. Under `SDL_VIDEODRIVER=dummy` it works with no display at all.
+
 The Kaypro's tap sees nothing — its console is the screen — but `key` still reaches it.
 
 A debugger write the machine would drop is refused rather than lost: `err rom at ...` under the Kaypro's banked-in rom, in the RC2014's rom window or in the Altair 680's proms, `err no memory at ...` where nothing is decoded (System09's and the Altair 680's holes, the RC2014 classic's under its ram); `Bus::poke8` returns a `Result`.
@@ -36,7 +38,7 @@ Symbols are the client's as well, so the port stays address-only: `--symbols FIL
 
 ## The emulator's own console: Ctrl-]
 
-**Ctrl-] is the emulator's own console** (`src/console/terminal.rs`): an `emu>` prompt on the terminal that takes the debug port's commands (above) through a session of its own, with no socket and no `--debug` — `status`, `regs`, `mem`, `dis`, `break`, `halt`, `step`, `run`, `disk`, `snapshot`, the `wait`s; `help` lists them.
+**Ctrl-] is the emulator's own console** (`src/console/terminal.rs`): an `emu>` prompt on the terminal that takes the debug port's commands (above) through a session of its own, with no socket and no `--debug` — `status`, `regs`, `mem`, `dis`, `break`, `halt`, `step`, `run`, `disk`, `snapshot`, `screenshot`, the `wait`s; `help` lists them.
 
 A line is edited with Backspace and Ctrl-U, the up and down arrows recall earlier ones, and Return on an empty line, Ctrl-] again or Ctrl-C goes back to the guest, which has been running all the while unless a command halted it. **Ctrl-D at the prompt ends the emulator**, as `kill` does: it is the exit, since a Ctrl-D typed at the machine is the guest's.
 

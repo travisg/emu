@@ -24,6 +24,8 @@ pub enum Command {
     Key(Vec<u8>),
     /// The sink's backlog of guest output.
     Backlog,
+    /// A window's picture, the only one's if it names none, into a file.
+    Screenshot { window: Option<String>, path: std::path::PathBuf },
     /// Block until something has happened.
     Wait(Wait),
     /// The most seconds a `wait` that follows may take; 0 for no limit.
@@ -113,6 +115,18 @@ pub fn parse_in(line: &str, radix: Radix) -> Result<Command, String> {
             }
             return Ok(Command::Machine(op(std::path::PathBuf::from(path))));
         }
+    }
+    // and `screenshot`, after a window's name if the first word is one
+    if let Some(rest) = line.strip_prefix("screenshot").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace)) {
+        let rest = rest.trim();
+        let (window, path) = match rest.split_once(char::is_whitespace) {
+            Some((word, path)) if crate::console::screenshot::is_window_name(word) => (Some(word.to_string()), path.trim()),
+            _ => (None, rest),
+        };
+        if path.is_empty() {
+            return Err("screenshot takes a path, after a window's name if there are several".into());
+        }
+        return Ok(Command::Screenshot { window, path: path.into() });
     }
     // and `savetape`, and `tape` after its reader
     if let Some(rest) = line.strip_prefix("savetape").filter(|r| r.starts_with(char::is_whitespace)) {
@@ -523,6 +537,7 @@ pub const HELP: &[&str] = &[
     "savetape PATH          tear off what the punch has punched, to a new file",
     "ttypunch on            switch on the console teletype's punch: it punches what is printed",
     "ttypunch off PATH      switch it off, its tape to a new file",
+    "screenshot [WINDOW] PATH   a window's picture, as a PNG: panel, panel8e, tty, tty1, tape, vt100, screen",
     "snapshot PATH          the whole machine into a file",
     "restore PATH           the machine back from a snapshot, halted",
     "backlog                the last 16 KiB of guest output",
@@ -589,6 +604,9 @@ mod tests {
             ("ttypunch on", Command::Machine(DebugOp::TtyPunchOn)),
             ("ttypunch off a b.tape ", Command::Machine(DebugOp::TtyPunchOff("a b.tape".into()))),
             ("snapshot /tmp/a b.snap", Command::Machine(DebugOp::Snapshot("/tmp/a b.snap".into()))),
+            ("screenshot my shot.png", Command::Screenshot { window: None, path: "my shot.png".into() }),
+            ("screenshot tty1  my shot.png ", Command::Screenshot { window: Some("tty1".into()), path: "my shot.png".into() }),
+            ("screenshot panel", Command::Screenshot { window: None, path: "panel".into() }),
             ("restore x.snap ", Command::Machine(DebugOp::Restore("x.snap".into()))),
             ("backlog", Command::Backlog),
             ("wait out READY\\r", Command::Wait(Wait::Out(b"READY\r".to_vec()))),

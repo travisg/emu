@@ -23,12 +23,14 @@
 //! [`Settings`], as `zoom.NAME` in percent under the name of that kind of
 //! window, and the next window of the kind opens at it.
 
+use super::screenshot::Picture;
 use crate::settings::Settings;
 use sdl2::event::Event;
 use sdl2::keyboard::{Keycode, Mod};
-use sdl2::pixels::Color;
+use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::render::{Canvas, ScaleMode};
 use sdl2::video::Window;
+use std::sync::mpsc::Sender;
 
 /// The sizes the keys step through, in percent.
 const STEPS: [u32; 11] = [50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200];
@@ -65,6 +67,8 @@ pub(crate) struct ZoomWindow {
     /// Where the zoom is kept between runs, and the name it is kept under.
     settings: Settings,
     key: String,
+    /// Who wants the picture the next `draw` makes.
+    photographers: Vec<Sender<Result<Picture, String>>>,
 }
 
 impl ZoomWindow {
@@ -99,7 +103,7 @@ impl ZoomWindow {
         let window = builder.build().map_err(|e| e.to_string())?;
         let mut canvas = window.into_canvas().build().map_err(|e| e.to_string())?;
         canvas.set_logical_size(width, height).map_err(|e| e.to_string())?;
-        Ok(ZoomWindow { canvas, width, height, settings, key })
+        Ok(ZoomWindow { canvas, width, height, settings, key, photographers: Vec::new() })
     }
 
     /// The SDL window id the frontends route events by.
@@ -109,6 +113,11 @@ impl ZoomWindow {
 
     pub(crate) fn canvas(&mut self) -> &mut Canvas<Window> {
         &mut self.canvas
+    }
+
+    /// Send the picture the next `draw` makes, at the window's own size.
+    pub(crate) fn photograph(&mut self, to: Sender<Result<Picture, String>>) {
+        self.photographers.push(to);
     }
 
     pub(crate) fn zoom(&mut self, zoom: Zoom) {
@@ -125,21 +134,40 @@ impl ZoomWindow {
     pub(crate) fn draw(&mut self, f: impl FnOnce(&mut Canvas<Window>)) {
         let size = (self.width, self.height);
         let output = self.canvas.output_size().unwrap_or(size);
+        let photographers = std::mem::take(&mut self.photographers);
+        // what has been drawn, before it is presented and so undefined
+        let send = |c: &Canvas<Window>| {
+            let picture = c
+                .output_size()
+                .and_then(|(width, height)| Ok(Picture { width, height, rgb: c.read_pixels(None, PixelFormatEnum::RGB24)? }));
+            for p in &photographers {
+                let _ = p.send(picture.clone());
+            }
+        };
+        let photographed = !photographers.is_empty();
         let creator = self.canvas.texture_creator();
-        let picture = if output == size || !self.canvas.render_target_supported() {
+        let picture = if (output == size && !photographed) || !self.canvas.render_target_supported() {
             None
         } else {
             creator.create_texture_target(None, size.0, size.1).ok()
         };
         let Some(mut picture) = picture else {
             f(&mut self.canvas);
+            if photographed {
+                send(&self.canvas);
+            }
             self.canvas.present();
             return;
         };
         // whole multiples stay crisp
         let whole = output.0.is_multiple_of(size.0) && output.1.is_multiple_of(size.1);
         picture.set_scale_mode(if whole { ScaleMode::Nearest } else { ScaleMode::Linear });
-        let _ = self.canvas.with_texture_canvas(&mut picture, f);
+        let _ = self.canvas.with_texture_canvas(&mut picture, |c| {
+            f(c);
+            if photographed {
+                send(c);
+            }
+        });
         self.canvas.set_draw_color(Color::BLACK);
         self.canvas.clear();
         let _ = self.canvas.copy(&picture, None, None);

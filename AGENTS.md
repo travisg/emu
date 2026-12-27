@@ -95,7 +95,7 @@ Beyond that, run what covers the change. Build `emu` first: the harnesses run `t
 | `web/`, or a view the pages draw | `make -C web check` |
 | a machine's boot or console | its BASIC or CP/M harness: `make -C test altair680-basic-test`, `altair8800-basic-test`, `altair8800-cpm-test`, `rc2014-basic-test`, `rc2014-cpm-test` (local) |
 
-Windows have no automated end-to-end test; `docs/testing.md` ends with what to check by hand for each.
+Windows have no automated end-to-end test but the `screenshot` command's, which is also how to look at one (`--do 'screenshot vt100 /tmp/a.png'`, with `SDL_VIDEODRIVER=dummy` where there is no display); `docs/testing.md` ends with what to check by hand for each.
 
 Writing tests:
 

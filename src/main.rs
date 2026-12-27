@@ -634,6 +634,7 @@ fn main() -> ExitCode {
             addressing.radix.name()
         ),
         radix: addressing.radix,
+        windows: frontend.windows(),
     });
     // Main's own sender goes away so that, with no debug port and no
     // commands, closing the panel window disconnects the channel and ends

@@ -538,6 +538,11 @@ class Emu:
         self.command('restore %s' % path)
         return self.wait_stopped()
 
+    def screenshot(self, path, window=None):
+        """A window's picture into the PNG at `path`; `window` is its name
+        ('panel', 'vt100', ...) where the machine has several."""
+        self.command('screenshot %s' % ' '.join(w for w in (window, path) if w))
+
     def kill(self):
         self.command('kill')
 

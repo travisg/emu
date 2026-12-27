@@ -46,6 +46,7 @@ pub mod paper_view;
 pub mod sdl;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod serial;
+pub mod screenshot;
 pub mod surface;
 pub mod tape_view;
 #[cfg(not(target_arch = "wasm32"))]
@@ -126,6 +127,11 @@ pub trait ConsoleFrontend {
     /// console; one with no terminal drops it.
     #[cfg(not(target_arch = "wasm32"))]
     fn set_console(&mut self, _console: terminal::Console) {}
+
+    /// Where to ask for a picture of one of its windows, if it has any.
+    fn windows(&self) -> Option<Sender<screenshot::Request>> {
+        None
+    }
 
     /// Whether the end of the terminal's input ends the run. It does
     /// unless the machine is being driven by commands, which say

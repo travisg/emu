@@ -46,6 +46,7 @@
 //! already-ticking loop, so the C++ `SDL_PushEvent(SDL_QUIT)` wake-up hack in
 //! `ConsoleSDL::Stop` has no equivalent here.
 
+use super::screenshot;
 use super::terminal::{Console, TerminalFrontend};
 use super::zoom::{Filtered, ZoomKeys, ZoomWindow};
 use super::{Bell, ConsoleFrontend, DiskImage, Display, DriveBayDisplay, DriveBaySnapshot, VideoBuffer, DRIVE_BAYS};
@@ -426,6 +427,7 @@ pub struct SdlFrontend {
     beeper: Option<Beeper>,
     /// The emulator's own console, for the terminal it was started from.
     emu_console: Option<Console>,
+    pictures: screenshot::Desk,
 }
 
 impl SdlFrontend {
@@ -457,6 +459,7 @@ impl SdlFrontend {
             bell,
             beeper,
             emu_console: None,
+            pictures: screenshot::Desk::default(),
         })
     }
 
@@ -658,6 +661,10 @@ impl ConsoleFrontend for SdlFrontend {
         self.emu_console = Some(console);
     }
 
+    fn windows(&self) -> Option<Sender<screenshot::Request>> {
+        Some(self.pictures.sender())
+    }
+
     fn run(&mut self, shutdown: Arc<AtomicBool>) {
         // The window is the machine's keyboard, so the terminal the
         // emulator was started from is free to be its own console: an idle
@@ -773,6 +780,12 @@ impl SdlFrontend {
             // every frame, not just on a dirty screen: the LEDs are a duty
             // over the frame, and the labels change under the doors
             self.video.take_dirty();
+            while let Some(request) = self.pictures.next() {
+                match screenshot::pick(&["screen".to_string()], request.window.as_deref()) {
+                    Ok(_) => self.win.photograph(request.reply),
+                    Err(e) => drop(request.reply.send(Err(e))),
+                }
+            }
             self.render(&mut font);
 
             std::thread::sleep(FRAME_DELAY);

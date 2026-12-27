@@ -66,6 +66,7 @@
 //! | `ttypunch off PATH` | `ok` | switch it off and write its tape to a new file at PATH; never over a file that is there, and then it stays on; `err` if it is off |
 //! | `snapshot PATH` | `ok` | the whole machine into the file at PATH (the rest of the line); see `crate::snapshot` |
 //! | `restore PATH` | `ok`, then `! stopped reason=restore` | the machine back as the snapshot at PATH has it, halted; breakpoints and watches stay, the history is emptied; `err` with the reason, and the machine as it was, if the snapshot is not of this machine or will not load |
+//! | `screenshot [WINDOW] PATH` | `ok W x H` | the window as it draws itself, at its own size whatever its zoom, into a PNG at PATH; over an older PNG, but over no other file. WINDOW is `panel`, `panel8e`, `tty` (the console's), `tty1` and up, `tape`, `vt100` or `screen` (the Kaypro's, the DECmate II's), and is wanted only with several open |
 //! | `backlog` | `ok TEXT` | the last 16 KiB of guest output, escaped |
 //! | `wait out TEXT` | `ok` | block until the guest has printed TEXT, escaped as `key`'s is, after the last text a `wait out` found -- for a socket's client, after it connected -- so a prompt that comes round again is waited for again; looks back no further than the backlog holds |
 //! | `wait quiet [MS]` | `ok` | block until the guest has printed nothing for MS milliseconds (decimal, default 300); what it had printed by then is behind the next `wait out` |

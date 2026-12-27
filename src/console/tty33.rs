@@ -45,6 +45,8 @@ pub(crate) struct TtyWindow {
     tx: Sender<u8>,
     view: PaperView,
     win: ZoomWindow,
+    /// 0 for the console's.
+    pub(crate) line: usize,
 }
 
 impl TtyWindow {
@@ -69,7 +71,7 @@ impl TtyWindow {
             let step = 32 * n as i32;
             window.set_position(WindowPos::Positioned(x + step), WindowPos::Positioned(y + step));
         }
-        Ok(TtyWindow { tx, view: PaperView::new(display.paper), win })
+        Ok(TtyWindow { tx, view: PaperView::new(display.paper), win, line: n })
     }
 
     /// The SDL window id the frontend routes events by.

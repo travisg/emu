@@ -26,6 +26,7 @@
 
 use super::protocol::{self, Command, Wait};
 use super::{DebugOp, DebugReply, DebugSink, WaitEnd};
+use crate::console::screenshot;
 use crate::emulator::Control;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -52,6 +53,8 @@ pub struct DebugServer {
     pub banner: String,
     /// How the machine's numbers are written, for commands and replies.
     pub radix: crate::cpu::Radix,
+    /// Where the windows take requests for their pictures, if there are any.
+    pub windows: Option<Sender<screenshot::Request>>,
 }
 
 /// Put one request to the run loop and wait for its reply.
@@ -65,6 +68,26 @@ fn ask(server: &DebugServer, op: DebugOp) -> DebugReply {
         Ok(reply) => reply,
         Err(RecvTimeoutError::Disconnected) => DebugReply::Err("emulator stopped".into()),
         Err(RecvTimeoutError::Timeout) => DebugReply::Err("no reply from the emulator".into()),
+    }
+}
+
+/// Have a window's picture taken and write it: the reply line.
+fn photograph(server: &DebugServer, window: Option<String>, path: &std::path::Path) -> String {
+    let Some(windows) = &server.windows else {
+        return "err this machine has no window".into();
+    };
+    let (reply, picture) = mpsc::channel();
+    if windows.send(screenshot::Request { window, reply }).is_err() {
+        return "err the windows are gone".into();
+    }
+    let taken = match picture.recv_timeout(REPLY_TIMEOUT) {
+        Ok(taken) => taken,
+        Err(RecvTimeoutError::Disconnected) => Err("the windows are gone".into()),
+        Err(RecvTimeoutError::Timeout) => Err("no picture from the window".into()),
+    };
+    match taken.and_then(|p| p.save(path).map(|_| p)) {
+        Ok(p) => format!("ok {} x {}", p.width, p.height),
+        Err(e) => format!("err {e}"),
     }
 }
 
@@ -117,6 +140,7 @@ impl Session {
                 }
             }
             Ok(Command::Backlog) => reply(format!("ok {}", protocol::escape(&self.server.sink.backlog()))),
+            Ok(Command::Screenshot { window, path }) => reply(photograph(&self.server, window, &path)),
             Ok(Command::Wait(wait)) => reply(self.wait(wait)),
             Ok(Command::Timeout(seconds)) => {
                 self.timeout = (seconds != 0).then(|| Duration::from_secs(seconds as u64));
@@ -339,6 +363,7 @@ mod tests {
             shutdown: Arc::new(AtomicBool::new(false)),
             banner: String::new(),
             radix: crate::cpu::Radix::Hex,
+            windows: None,
         };
         (server, typed)
     }
