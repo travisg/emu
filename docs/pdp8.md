@@ -6,7 +6,7 @@ The **PDP-8/E is not a port**: the core is written from DEC's description of the
 
 ## The machine
 
-**`pdp8` is a DEC PDP-8/E, put together from its settings** (`src/system/pdp8.rs`, `src/dev/pdp8.rs`, `src/cpu/pdp8.rs`): the KK8-E processor with the KM8-E memory extension and time-share control, core in 4K fields (`memory = 4k` to `32k`, all eight by default), the KL8-E console teletype at device codes 03 and 04, and the PC8-E high-speed reader and punch at 01 and 02 unless a config file leaves them out (`pc8e = off`).
+**`pdp8` is a DEC PDP-8/E, put together from its settings** (`src/system/pdp8.rs`, `src/dev/pdp8.rs`, `src/cpu/pdp8.rs`): the KK8-E processor with the KM8-E memory extension and time-share control (or an 8/I's, [below](#the-8is-processor)), core in 4K fields (`memory = 4k` to `32k`, all eight by default), the KL8-E console teletype at device codes 03 and 04, and the PC8-E high-speed reader and punch at 01 and 02 unless a config file leaves them out (`pc8e = off`).
 
 A device is a `Device8` — the device codes it answers to, the IOTs addressed to them, time passing, and whether it wants an interrupt — and the machine keeps the ones it was built with in a table by device code and knows nothing else about them; two devices wanting one code is refused when the second is attached, by name (`device code 03 is the console teletype (KL8-E), and ... wants it too`), which on the backplane was two boards driving one line.
 
@@ -28,9 +28,22 @@ Time is tenths of a microsecond, DEC's own unit: a fetch 1.2 us, a defer 1.2 (1.
 
 Not there yet: the KE8-E extended arithmetic element (its operate codes do nothing, the MQ register's own transfers are in, and OS/8's BASIC and FORTRAN IV do their arithmetic without it), a clock, DECtape, the RX8-E floppies, and the RF08 and the extra terminals TSS/8 wants.
 
+## The 8/I's processor
+
+**`cpu = 8i`** (`pdp8-8i`) puts the PDP-8/I's processor in the machine in place of the 8/E's (`cpu::pdp8::Model`), with the MC8/I memory extension and KT8/I time-sharing option, which program as the KM8-E does. **Only the processor changes**: the console, reader, punch and disk control stay the 8/E's, `KCF` and `KIE` included, so the machine is one DEC never sold. OS/8 with its BASIC, FORTRAN IV and Adventure runs on either.
+
+What the 8/I does otherwise:
+
+- There is no `BSW`: the rotate-twice bit with neither rotate does nothing. Both rotates at once give the AND of what each would have.
+- The MQ register belongs to the KE8/I arithmetic element, which is not here, so `MQL`, `MQA` and `SWP` do nothing. `CLA` in the same group still clears the accumulator.
+- Of the processor's IOTs there are only `ION` and `IOF`, the instruction's last two bits: no `SKON`, `SRQ`, `GTF`, `RTF`, `SGT` or `CAF`.
+- Every memory cycle is 1.5 us, an operate or a processor or memory extension IOT is one cycle, and a device's IOT is 4.25 us (4.3 here, time being counted in tenths).
+
+The sources are DEC's *PDP-8/I Maintenance Manual* (Table 5-14 for what gates each part of an operate), *Instruction List* (F-816, the times) and *KT8/I Functional Description*. Two things are not from DEC: the two rotates together, which the maintenance manual calls impossible and Douglas Jones's survey of the models describes, and `ION` with `IOF` in one instruction, which nothing found defines and which leaves interrupts off here.
+
 ## The PDP-8/I's panel
 
-Adding a `panel` token (`pdp8-panel`, `pdp8-bin-panel`) opens a front panel in an SDL window (`src/console/panel8i.rs`, `PanelView8i` drawing on any `Surface`), the console staying on the terminal. **It is the PDP-8/I's panel on the PDP-8/E**, because it shows every register at once where the 8/E's own console (`panel8e`, next) has one row of lamps behind a selector knob; the machine under it is still an 8/E. The layout and colors are off photographs, and what each lamp and key does is Table 3-1 of the *PDP-8/I Maintenance Manual* (DEC-8I-HR1A-D).
+Adding a `panel` token (`pdp8-panel`, `pdp8-bin-panel`) opens a front panel in an SDL window (`src/console/panel8i.rs`, `PanelView8i` drawing on any `Surface`), the console staying on the terminal. **It is the PDP-8/I's panel, by default on the PDP-8/E**, because it shows every register at once where the 8/E's own console (`panel8e`, next) has one row of lamps behind a selector knob; `pdp8-8i-panel` puts the 8/I's processor under it, and the multiplier quotient's lamps then stay dark. The layout and colors are off photographs, and what each lamp and key does is Table 3-1 of the *PDP-8/I Maintenance Manual* (DEC-8I-HR1A-D).
 
 The lamps are the data and instruction fields, the program counter, the memory address, the memory buffer, the link and accumulator, the step counter and the multiplier quotient, and in the box at the right the instruction, the major state, ION, PAUSE and RUN.
 

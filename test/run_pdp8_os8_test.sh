@@ -31,7 +31,8 @@ set -euo pipefail
 # Needs disks/pdp8-os8.rk05 (tools/fetch-roms.py), so it is not run in CI.
 #
 # PDP8_OS8_PANEL=1 runs it all with both front panels attached, and
-# PDP8_OS8_VT100=1 with the console on the VT100's screen.
+# PDP8_OS8_VT100=1 with the console on the VT100's screen. PDP8_OS8_CPU=8i
+# runs it on the PDP-8/I's processor.
 #
 # Controls, each of which must FAIL:
 #   PDP8_OS8_CONTROL=answer    expect 6*7 to be 43
@@ -82,8 +83,11 @@ if [[ -n "${PDP8_OS8_VT100:-}" ]]; then
     export SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software
 fi
 
+CPU="${PDP8_OS8_CPU:-8e}"
+
 settings() {
-    printf 'machine pdp8\nrk0 = %s\nfast-io = on\n%s\n%s\nrun\ntimeout 30\n' "$WORK/pack.rk05" "$PANEL" "$VT100"
+    printf 'machine pdp8\ncpu = %s\nrk0 = %s\nfast-io = on\n%s\n%s\nrun\ntimeout 30\n' \
+        "$CPU" "$WORK/pack.rk05" "$PANEL" "$VT100"
 }
 
 # The first boot: the system device's directory, then a program written,
@@ -245,4 +249,4 @@ if cmp -s "$PACK" "$WORK/pack.rk05"; then
     echo "FAIL: pdp8 os/8 test: the save never reached the pack's image"
     exit 1
 fi
-echo "PASS: pdp8 os/8 test ($EMU_BIN)"
+echo "PASS: pdp8 os/8 test (cpu $CPU, $EMU_BIN)"

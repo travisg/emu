@@ -7,7 +7,9 @@
  * https://opensource.org/licenses/MIT
  */
 //! The PDP-8/E's processor: the KK8-E with the KM8-E memory extension and
-//! time-share control, without the KE8-E extended arithmetic element.
+//! time-share control, without the KE8-E extended arithmetic element. As
+//! [`Model::Pdp8i`] it is the PDP-8/I's instead, with the MC8/I and KT8/I
+//! that are the same two options there, and without the KE8/I.
 //!
 //! Not a port. Written from DEC's description of the machine -- the *Small
 //! Computer Handbook*'s instruction set, which the comments quote by
@@ -15,7 +17,12 @@
 //! `pdp8_maindec.rs`). Bob Supnik's simh PDP-8 was a cross-check, not a
 //! base; the two places this takes something from it that no handbook
 //! states are named where they are used (the 8/E's answers to two rotates
-//! at once, and the bits `GTF` reads).
+//! at once, and the bits `GTF` reads). The 8/I's differences are from the
+//! *PDP-8/I Maintenance Manual* (DEC-8I-HR1A-D), whose Table 5-14 says what
+//! gates each part of an operate instruction, DEC's *PDP-8/I Instruction
+//! List* (F-816) for the times, and the *KT8/I Functional Description*
+//! (DEC-8I-H8NA-D); what comes from Douglas Jones's survey of the models
+//! instead says so.
 //!
 //! Twelve-bit words. Bit 0 is the most significant in every DEC
 //! description and every comment that quotes one; the octal constants here
@@ -29,7 +36,8 @@
 //! `JMS 0` in field 0 -- taken as a step of its own, as the 703's is.
 //! Cycles are tenths of a microsecond, the unit DEC's timing tables are in:
 //! a fetch is 1.2 us, a defer 1.2 us (1.4 through an autoindex register)
-//! and an execute 1.4 us, so `TAD` is 2.6 us and `JMP I` 2.4.
+//! and an execute 1.4 us, so `TAD` is 2.6 us and `JMP I` 2.4. An 8/I's
+//! cycles are all 1.5 us.
 
 use super::{Addressing, Cpu, Radix, Register, StepResult};
 use crate::bus::{Bus, Endian};
@@ -43,10 +51,44 @@ use std::io::Write;
 pub const CLOCK_HZ: u64 = 10_000_000;
 
 const WORD: u16 = 0o7777;
-const FETCH: u32 = 12;
-const DEFER: u32 = 12;
-const DEFER_AUTOINDEX: u32 = 14;
-const EXECUTE: u32 = 14;
+
+/// Which of the family the processor is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Model {
+    #[default]
+    Pdp8e,
+    /// The PDP-8/I: no `BSW`, no MQ register without the arithmetic
+    /// element, of the processor's IOTs only `ION` and `IOF`, and a 1.5 us
+    /// memory cycle.
+    Pdp8i,
+}
+
+/// What a model's cycles take, in tenths of a microsecond.
+struct Timing {
+    fetch: u32,
+    defer: u32,
+    defer_autoindex: u32,
+    execute: u32,
+    /// What an IOT adds to its fetch: one of the processor's or the memory
+    /// extension's, and one that goes to a device.
+    iot_processor: u32,
+    iot_device: u32,
+}
+
+impl Model {
+    fn timing(self) -> &'static Timing {
+        match self {
+            Model::Pdp8e => {
+                &Timing { fetch: 12, defer: 12, defer_autoindex: 14, execute: 14, iot_processor: 14, iot_device: 14 }
+            }
+            // the processor's own IOTs take no slow cycle; a device's is
+            // 4.25 us in all, which tenths make 4.3
+            Model::Pdp8i => {
+                &Timing { fetch: 15, defer: 15, defer_autoindex: 15, execute: 15, iot_processor: 0, iot_device: 28 }
+            }
+        }
+    }
+}
 
 /// The processor's own IOT, `6007`: clear all flags. It goes on to the bus
 /// as INITIALIZE.
@@ -98,6 +140,7 @@ impl PanelTap {
 
 #[derive(Default)]
 pub struct Cpu8 {
+    model: Model,
     ac: u16,
     link: bool,
     mq: u16,
@@ -148,8 +191,13 @@ pub struct Cpu8 {
 }
 
 impl Cpu8 {
+    /// A PDP-8/E's.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_model(model: Model) -> Self {
+        Cpu8 { model, ..Self::default() }
     }
 
     /// Set the switch register, as the operator's twelve toggles do.
@@ -309,8 +357,8 @@ impl Cpu8 {
         self.pc = 1;
     }
 
-    /// Operate group 1, in the order the 8/E does its parts: clear,
-    /// complement, increment, rotate.
+    /// Operate group 1, in the order the 8/E and the 8/I do its parts:
+    /// clear, complement, increment, rotate.
     fn operate_1(&mut self, ir: u16, at: u16) {
         if ir & 0o200 != 0 {
             self.ac = 0; // CLA
@@ -328,14 +376,24 @@ impl Cpu8 {
         if ir & 0o001 != 0 {
             lac = (lac + 1) & 0o17777; // IAC
         }
+        let ral = ((lac << 1) | (lac >> 12)) & 0o17777;
+        let rtl = ((lac << 2) | (lac >> 11)) & 0o17777;
+        let rar = ((lac >> 1) | (lac << 12)) & 0o17777;
+        let rtr = ((lac >> 2) | (lac << 11)) & 0o17777;
         lac = match (ir >> 1) & 7 {
             0 => lac,
+            // the 8/I shifts only for a rotate bit, so "twice" with neither
+            // is nothing done; with both, the two results come out ANDed
+            // (Jones)
+            1 if self.model == Model::Pdp8i => lac,
+            6 if self.model == Model::Pdp8i => rar & ral,
+            7 if self.model == Model::Pdp8i => rtr & rtl,
             // BSW: the two halves of the accumulator change places
             1 => (lac & 0o10000) | ((lac >> 6) & 0o77) | ((lac & 0o77) << 6),
-            2 => ((lac << 1) | (lac >> 12)) & 0o17777, // RAL
-            3 => ((lac << 2) | (lac >> 11)) & 0o17777, // RTL
-            4 => ((lac >> 1) | (lac << 12)) & 0o17777, // RAR
-            5 => ((lac >> 2) | (lac << 11)) & 0o17777, // RTR
+            2 => ral,
+            3 => rtl,
+            4 => rar,
+            5 => rtr,
             // Both rotates at once shift nothing: with neither path winning,
             // the 8/E's adder input is left with the instruction on it, and
             // the accumulator comes out ANDed with it (simh's reading of
@@ -377,11 +435,17 @@ impl Cpu8 {
 
     /// Operate group 3 without the extended arithmetic element: the MQ
     /// register's two transfers, which together exchange it with the
-    /// accumulator. The element's own codes do nothing.
+    /// accumulator. The element's own codes do nothing. On the 8/I the
+    /// register is the element's, and what is left is the clear: the
+    /// accumulator is loaded by any operate instruction and gated back into
+    /// itself unless bit 4 is set, whichever the group.
     fn operate_3(&mut self, ir: u16) {
         let mq = self.mq;
         if ir & 0o200 != 0 {
             self.ac = 0; // CLA
+        }
+        if self.model == Model::Pdp8i {
+            return;
         }
         if ir & 0o020 != 0 {
             self.mq = self.ac; // MQL
@@ -392,8 +456,20 @@ impl Cpu8 {
         }
     }
 
-    /// The processor's own IOTs, device 0.
+    /// The processor's own IOTs, device 0. The 8/I has only `ION` and
+    /// `IOF`, which are the instruction's last two bits; what the two do
+    /// together no manual says, and here the second wins.
     fn iot_processor(&mut self, bus: &mut dyn Bus, ir: u16, irq: bool) {
+        if self.model == Model::Pdp8i {
+            if ir & 1 != 0 {
+                self.ion = true;
+                self.ion_delay = true;
+            }
+            if ir & 2 != 0 {
+                self.ion = false;
+            }
+            return;
+        }
         match ir & 7 {
             // SKON: skip if interrupts are on, and turn them off
             0 => {
@@ -456,7 +532,7 @@ impl Cpu8 {
         }
     }
 
-    /// The KM8-E's IOTs, devices 20 to 27: the device's low digit is the
+    /// The KM8-E's IOTs, and the MC8/I's and KT8/I's, devices 20 to 27: the device's low digit is the
     /// field an instruction names.
     fn iot_extension(&mut self, ir: u16) {
         let field = ((ir >> 3) & 7) as u8;
@@ -506,11 +582,12 @@ impl Cpu8 {
         // control's is the processor's own.
         let irq = bus.poll_interrupts(self.cycles).irq || self.user_trap;
         self.irq = irq;
+        let time = self.model.timing();
         let enabled = self.ion && !self.ion_delay && !self.inhibit;
         self.ion_delay = false;
         if enabled && irq {
             self.enter_interrupt(bus);
-            self.cycles = EXECUTE;
+            self.cycles = time.execute;
             return StepResult::Ok;
         }
 
@@ -521,7 +598,7 @@ impl Cpu8 {
         self.ir = ir;
         self.tap(state::FETCH | state::READ, self.ifld, at, ir);
         self.pc = (self.pc + 1) & WORD;
-        self.cycles = FETCH;
+        self.cycles = time.fetch;
 
         let op = ir >> 9;
         if op < 6 {
@@ -538,9 +615,9 @@ impl Cpu8 {
                 if ea & 0o7770 == 0o0010 {
                     pointer = (pointer + 1) & WORD;
                     self.write(bus, self.ifld, ea, pointer);
-                    self.cycles += DEFER_AUTOINDEX;
+                    self.cycles += time.defer_autoindex;
                 } else {
-                    self.cycles += DEFER;
+                    self.cycles += time.defer;
                 }
                 self.tap(state::DEFER | state::READ, self.ifld, ea, pointer);
                 ea = pointer;
@@ -552,7 +629,7 @@ impl Cpu8 {
                     let operand = self.read(bus, field, ea);
                     self.tap(state::EXECUTE | state::READ, field, ea, operand);
                     self.ac &= operand;
-                    self.cycles += EXECUTE;
+                    self.cycles += time.execute;
                 }
                 // TAD: a carry out of the accumulator complements the link
                 1 => {
@@ -561,7 +638,7 @@ impl Cpu8 {
                     let sum = self.ac + operand;
                     self.link ^= sum > WORD;
                     self.ac = sum & WORD;
-                    self.cycles += EXECUTE;
+                    self.cycles += time.execute;
                 }
                 // ISZ
                 2 => {
@@ -571,14 +648,14 @@ impl Cpu8 {
                     if v == 0 {
                         self.skip();
                     }
-                    self.cycles += EXECUTE;
+                    self.cycles += time.execute;
                 }
                 // DCA
                 3 => {
                     self.write(bus, field, ea, self.ac);
                     self.tap(state::EXECUTE, field, ea, self.ac);
                     self.ac = 0;
-                    self.cycles += EXECUTE;
+                    self.cycles += time.execute;
                 }
                 // JMS: the return address goes in the subroutine's first
                 // word, in the field the jump goes to
@@ -587,7 +664,7 @@ impl Cpu8 {
                     self.write(bus, self.ifld, ea, self.pc);
                     self.tap(state::EXECUTE, self.ifld, ea, self.pc);
                     self.pc = (ea + 1) & WORD;
-                    self.cycles += EXECUTE;
+                    self.cycles += time.execute;
                 }
                 // JMP
                 _ => {
@@ -605,7 +682,7 @@ impl Cpu8 {
         }
 
         if op == 6 {
-            self.cycles += EXECUTE;
+            self.cycles += time.iot_processor;
             if self.uf {
                 // every IOT is privileged
                 self.user_trap = true;
@@ -615,6 +692,7 @@ impl Cpu8 {
                 0 => self.iot_processor(bus, ir, irq),
                 0o20..=0o27 => self.iot_extension(ir),
                 _ => {
+                    self.cycles = time.fetch + time.iot_device;
                     let (ac, skip) = bus.pdp8_iot(ir, self.ac);
                     self.ac = ac & WORD;
                     if skip {
@@ -627,7 +705,7 @@ impl Cpu8 {
             return StepResult::Ok;
         }
 
-        // operate: 1.2 us, whichever group
+        // operate: the fetch alone, whichever group
         if ir & 0o400 == 0 {
             self.operate_1(ir, at);
         } else if ir & 0o001 == 0 {
@@ -787,6 +865,8 @@ impl Cpu for Cpu8 {
 
     fn save_state(&self, w: &mut crate::snapshot::Writer) -> Result<(), String> {
         let Cpu8 {
+            // a setting of the machine's, whose token is in the snapshot's name
+            model: _configured,
             ac,
             link,
             mq,
@@ -1068,6 +1148,77 @@ mod tests {
         assert_eq!((cpu.link, cpu.ac), (true, 0o0216), "page 0200, low bits 016");
     }
 
+    /// The 8/I shifts for a rotate bit and for nothing else, and with both
+    /// ANDs what each would have made, the link with the rest.
+    #[test]
+    fn the_8i_has_no_bsw_and_ands_both_rotates() {
+        for (ir, link, ac, result) in [
+            (0o7002u16, true, 0o1234u16, (true, 0o1234u16)),
+            (0o7003, false, 0o1234, (false, 0o1235)), // IAC all the same
+            (0o7004, true, 0o3002, (false, 0o6005)),  // RAL
+            (0o7012, false, 0o0003, (true, 0o4000)),  // RTR
+            // left 0 6005, right 0 5401
+            (0o7014, true, 0o3002, (false, 0o4001)),
+            // twice left 1 4012, twice right 1 2600
+            (0o7016, true, 0o3002, (true, 0)),
+            (0o7016, true, 0o7777, (true, 0o7777)),
+            // IAC, then the rotate
+            (0o7325, false, 0, (false, 3)),
+        ] {
+            let (mut cpu, mut bus) = boot(&[ir]);
+            cpu.model = Model::Pdp8i;
+            cpu.link = link;
+            cpu.ac = ac;
+            run(&mut cpu, &mut bus, 1);
+            assert_eq!((cpu.link, cpu.ac), result, "{ir:o} with AC {ac:o} L {link}");
+        }
+    }
+
+    /// The MQ register is the arithmetic element's on the 8/I, which has
+    /// none here: the group is no operation but for its CLA.
+    #[test]
+    fn the_8i_has_no_mq_register() {
+        for (ir, ac) in [(0o7421u16, 0o1234u16), (0o7501, 0o1234), (0o7521, 0o1234), (0o7601, 0), (0o7621, 0), (0o7701, 0)] {
+            let (mut cpu, mut bus) = boot(&[ir]);
+            cpu.model = Model::Pdp8i;
+            (cpu.ac, cpu.mq) = (0o1234, 0o0777);
+            run(&mut cpu, &mut bus, 1);
+            assert_eq!((cpu.ac, cpu.mq, cpu.pc), (ac, 0o0777, 0o201), "{ir:o}");
+        }
+    }
+
+    /// Of the processor's IOTs the 8/I has ION and IOF: the 8/E's others
+    /// neither skip, nor touch the accumulator, nor reach the devices.
+    #[test]
+    fn the_8i_has_only_ion_and_iof() {
+        for (ir, before, after) in [
+            (0o6000u16, true, true), // SKON on an 8/E, which would skip and turn it off
+            (0o6001, false, true),
+            (0o6002, true, false),
+            (0o6003, true, false),
+            (0o6004, true, true),
+            (0o6005, false, true),
+            (0o6006, true, false),
+            (0o6007, true, false),
+        ] {
+            let (mut cpu, mut bus) = boot(&[ir]);
+            cpu.model = Model::Pdp8i;
+            (cpu.ac, cpu.link, cpu.gtf, cpu.ion) = (0o1234, true, true, before);
+            run(&mut cpu, &mut bus, 1);
+            assert_eq!((cpu.ac, cpu.link, cpu.pc), (0o1234, true, 0o201), "{ir:o}");
+            assert_eq!(cpu.ion, after, "{ir:o}");
+            assert!(bus.iots.is_empty(), "{ir:o}");
+        }
+        // and the enable still waits for the instruction after it
+        let (mut cpu, mut bus) = boot(&[0o6001, 0o7000, 0o7000]);
+        cpu.model = Model::Pdp8i;
+        bus.irq = true;
+        run(&mut cpu, &mut bus, 2);
+        assert_eq!(cpu.pc, 0o202);
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.pc, bus.words[0]), (1, 0o202));
+    }
+
     /// Group 2's skips are ORed, and bit 8 reverses the sense of them all.
     #[test]
     fn operate_group_2_skips() {
@@ -1244,6 +1395,38 @@ mod tests {
             run(&mut cpu, &mut bus, 1);
             assert_eq!(cpu.last_step_cycles(), cycles, "{ir:o}");
         }
+    }
+
+    /// The 8/I's, off its instruction list: 1.5 us a cycle whichever it is,
+    /// one cycle for the processor's and the memory extension's IOTs and
+    /// 4.25 us, near enough, for a device's.
+    #[test]
+    fn the_8i_takes_its_own_times() {
+        for (ir, cycles) in [
+            (0o7000u16, 15u32),
+            (0o7402, 15),
+            (0o5201, 15),
+            (0o5601, 30),
+            (0o5410, 30),
+            (0o1205, 30),
+            (0o1605, 45),
+            (0o1410, 45),
+            (0o4205, 30),
+            (0o6001, 15),
+            (0o6211, 15),
+            (0o6046, 43),
+        ] {
+            let (mut cpu, mut bus) = boot(&[ir]);
+            cpu.model = Model::Pdp8i;
+            cpu.ion = true; // so a jump to itself is not the end
+            run(&mut cpu, &mut bus, 1);
+            assert_eq!(cpu.last_step_cycles(), cycles, "{ir:o}");
+        }
+        let (mut cpu, mut bus) = boot(&[0]);
+        cpu.model = Model::Pdp8i;
+        (cpu.ion, bus.irq) = (true, true);
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.pc, cpu.last_step_cycles()), (1, 15), "the interrupt's JMS");
     }
 
     /// With a panel, each memory cycle charges the lamps: its address and

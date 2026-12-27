@@ -32,7 +32,7 @@ A terminal-driven emulator for several vintage computer systems, written in Rust
   panel, which shows every register at once, its lamps live and its switches and keys working
   (`-s pdp8-panel8e` is the 8/E's own console, with one row of lamps behind a selector).
   The console is a teletype, or a VT100 at 9600 baud (`-s pdp8-vt100`); `configs/pdp8-vt100.cfg`
-  is the screen beside the panel. Written from DEC's description of the machine and held to
+  is the screen beside the panel. `-s pdp8-8i` gives it the PDP-8/I's processor. Written from DEC's description of the machine and held to
   DEC's own instruction diagnostics.
 - **Raytheon 703 (1967, 16-bit)**: a machine with no ROM at all, running sixteen levels of real
   interrupts, an interrupt-driven teletype, a fixed-head disc and a working front panel. Not a

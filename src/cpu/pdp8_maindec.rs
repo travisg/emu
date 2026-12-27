@@ -27,6 +27,10 @@
 //! address the machine halts at. The random ISZ test has no such word, and
 //! passes on printing its `FC` line a number of times without an `F` line.
 //!
+//! They are the 8/E's tests, and most of them reach for what an 8/I does
+//! not have: `BSW`, `CAF`, the MQ register their arithmetic is done in. The
+//! ones that do not ([`ON_AN_8I`]) are run on that model as well.
+//!
 //! The tapes are fetched, not kept here (`tools/fetch-pdp8-maindec.py`),
 //! so the test is `#[ignore]`d and run on purpose, in release:
 //!
@@ -35,7 +39,7 @@
 //! PDP8_FILTER=d0cc cargo test --release -- --ignored pdp8_maindec
 //! ```
 
-use super::pdp8::Cpu8;
+use super::pdp8::{Cpu8, Model};
 use super::{Cpu, StepResult};
 use crate::console::ConsoleEndpoint;
 use crate::dev::pdp8::{Kl8e, Pc8e};
@@ -127,6 +131,9 @@ const TAPES: &[Tape] = &[
     },
 ];
 
+/// The tapes with nothing in them an 8/I lacks.
+const ON_AN_8I: &[&str] = &["maindec-8e-d0fc-pb", "maindec-8e-d0gc-pb"];
+
 struct Shared(Arc<Mutex<Vec<u8>>>);
 impl std::io::Write for Shared {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
@@ -139,7 +146,7 @@ impl std::io::Write for Shared {
 }
 
 /// Run one tape to its verdict.
-fn run(tape: &Tape, image: &[u8]) -> Result<(), String> {
+fn run(tape: &Tape, image: &[u8], model: Model) -> Result<(), String> {
     let (_keys, rx) = std::sync::mpsc::channel();
     let out = Arc::new(Mutex::new(Vec::new()));
     let mut machine = Pdp8::new(8);
@@ -150,7 +157,7 @@ fn run(tape: &Tape, image: &[u8]) -> Result<(), String> {
     for (addr, word) in tape.patches {
         machine.set_word(*addr, *word);
     }
-    let mut cpu = Cpu8::new();
+    let mut cpu = Cpu8::with_model(model);
     cpu.reset(&mut machine);
     cpu.set_switches(tape.switches);
     cpu.set_start(0, START);
@@ -207,12 +214,17 @@ fn pdp8_maindec() {
         let path = dir.join(format!("{}.bin", tape.name));
         let image = std::fs::read(&path)
             .unwrap_or_else(|e| panic!("{}: {e}; run tools/fetch-pdp8-maindec.py", path.display()));
-        let began = std::time::Instant::now();
-        match run(tape, &image) {
-            Ok(()) => println!("{}: pass ({}) in {:.1?}", tape.name, tape.what, began.elapsed()),
-            Err(e) => {
-                println!("{}: FAIL ({}): {e}", tape.name, tape.what);
-                failed.push(tape.name);
+        for model in [Model::Pdp8e, Model::Pdp8i] {
+            if model == Model::Pdp8i && !ON_AN_8I.contains(&tape.name) {
+                continue;
+            }
+            let began = std::time::Instant::now();
+            match run(tape, &image, model) {
+                Ok(()) => println!("{} on {model:?}: pass ({}) in {:.1?}", tape.name, tape.what, began.elapsed()),
+                Err(e) => {
+                    println!("{} on {model:?}: FAIL ({}): {e}", tape.name, tape.what);
+                    failed.push((tape.name, model));
+                }
             }
         }
         ran += 1;

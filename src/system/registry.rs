@@ -399,8 +399,8 @@ fn build_obc6809(config: &Config, console: ConsoleEndpoint) -> io::Result<Machin
     })
 }
 
-/// A PDP-8/E as its settings put it together: the core it was ordered
-/// with, the console, and each device that has not been left out.
+/// A PDP-8 as its settings put it together: the processor, the core it was
+/// ordered with, the console, and each device that has not been left out.
 fn build_pdp8(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machine> {
     use crate::dev::pdp8::{Device8, Kl8e, Pc8e};
     let invalid = |e: String| io::Error::new(io::ErrorKind::InvalidInput, format!("pdp8: {e}"));
@@ -473,7 +473,10 @@ fn build_pdp8(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machi
     if config.flag("fast-io") {
         bus.set_fast_io();
     }
-    let mut cpu = crate::cpu::pdp8::Cpu8::new();
+    let mut cpu = crate::cpu::pdp8::Cpu8::with_model(match config.choice("cpu") {
+        "8i" => crate::cpu::pdp8::Model::Pdp8i,
+        _ => crate::cpu::pdp8::Model::Pdp8e,
+    });
     // The front panels, each in a window, on one set of lamps and switches:
     // fed by the core, their keys on the run loop's channel. A live panel
     // wants real time, as the others do.
@@ -996,6 +999,14 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             ),
             OptionSpec::file("tape", "the BIN paper tape boot=bin loads and runs", None),
             OptionSpec::choice(
+                "cpu",
+                "whose processor it has; the devices are the 8/E's either way",
+                &[
+                    Pick { name: "8e", help: "the PDP-8/E's", rom: None },
+                    Pick { name: "8i", help: "the PDP-8/I's: no BSW, no MQ, a 1.5 us cycle", rom: None },
+                ],
+            ),
+            OptionSpec::choice(
                 "memory",
                 "how much core is installed",
                 &[
@@ -1458,6 +1469,14 @@ mod tests {
         while m.cpu.step(&mut *m.bus) != StepResult::Halted {
             steps += 1;
             assert!(steps < 100);
+        }
+        // the processor is the 8/E's unless it is named: the MQ register
+        // takes the accumulator on the one and is not there on the other
+        std::fs::write(&tape, crate::dev::pdp8::punch_bin(0o200, &[0o7240, 0o7421, 0o7402])).unwrap();
+        for (sets, mq) in [(&[][..], 0o7777), (&[("cpu", "8e")][..], 0o7777), (&[("cpu", "8i")][..], 0)] {
+            let mut m = build(sets).unwrap();
+            while m.cpu.step(&mut *m.bus) != StepResult::Halted {}
+            assert_eq!(m.cpu.registers().iter().find(|r| r.name == "MQ").unwrap().value, mq, "{sets:?}");
         }
         // the reader answered its IOT: with the pair left out, nothing does
         assert!(m.bus.load_tape(0, vec![1]).is_ok());
