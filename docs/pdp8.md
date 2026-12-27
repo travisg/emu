@@ -2,7 +2,7 @@
 
 ## Sources
 
-The **PDP-8/E is not a port**: the core is written from DEC's description of the instruction set and held to DEC's own MAINDEC instruction tests (see [testing.md](testing.md)). Bob Supnik's simh PDP-8 was a cross-check, not a base, and the two places the core takes something from it that no handbook states are named where they are used.
+The **PDP-8/E is not a port**: the core is written from DEC's description of the instruction set and held to DEC's own MAINDEC diagnostics (see [testing.md](testing.md)). The arithmetic element is from the *Small Computer Handbook* of 1973 (chapter 5), volume 2 of the *PDP-8/E Maintenance Manual* and the *KE8/I* manual. Bob Supnik's simh PDP-8 was a cross-check, not a base, and the two places the core takes something from it that no handbook states are named where they are used.
 
 ## The machine
 
@@ -26,7 +26,21 @@ The console sends as a Model 33 does, capitals with the eighth bit set, a key wa
 
 Time is tenths of a microsecond, DEC's own unit: a fetch 1.2 us, a defer 1.2 (1.4 through an autoindex register) and an execute 1.4, so the registry's clock is 10 MHz. A `HLT` leaves the program counter past it, and with a console or a debug port the machine halts there for `run` to continue, as CONT did.
 
-Not there yet: the KE8-E extended arithmetic element (its operate codes do nothing, the MQ register's own transfers are in, and OS/8's BASIC and FORTRAN IV do their arithmetic without it), a clock, DECtape, the RX8-E floppies, and the RF08 and the extra terminals TSS/8 wants.
+Not there yet: a clock, DECtape, the RX8-E floppies, and the RF08 and the extra terminals TSS/8 wants.
+
+## The extended arithmetic element
+
+**`eae = on`** (`pdp8-eae`) fits the KE8-E: multiply, divide, normalize and the long shifts, as codes in operate group 3 (`Cpu8::with_eae`, `arithmetic` in `cpu/pdp8.rs`). It is off by default, as it was an option on the machine, and without it those codes do nothing, the MQ register's own transfers being the 8/E processor's. OS/8's FORTRAN IV run-time system looks for it and uses it, in mode B on an 8/E; BASIC as the stock pack has it does not.
+
+- **Mode A** is the KE8/I's set, which the machine starts in: `MUY`, `DVI`, `SHL`, `ASR`, `LSR` and `SCL` take the next word as their operand, a shift goes one place more than its count, and `SCA` can go with another code.
+- **Mode B** is the 8/E's own, entered by `SWAB` (7431) and left by `SWBA` (7447), `CAF` or CLEAR. `MUY` and `DVI` take the address of their operand, in the data field and through the autoindex registers; a shift's count is exact, and a right one leaves the last bit out in the greater-than flag; 7403 loads the step counter from the accumulator; and there are 24-bit operations on the accumulator and MQ register, `DAD`, `DST`, `DPIC`, `DCM`, `DPSZ` and `SAM`, a pair in memory being low half first.
+- The step counter is `SC` in the debugger and mode B is `MB`, on a machine that has the element.
+
+The disassembler cannot know the mode or whether the element is there: it names 7403 `SCL`, and shows an operand as the next line.
+
+**With `cpu = 8i` it is the KE8/I**, mode A alone, at that machine's times. The MQ register comes with it, and the panel's step counter lamps with either.
+
+A multiply or divide on the 8/I takes 6.0 or 6.5 us here, the middle of the range DEC gives.
 
 ## The 8/I's processor
 
@@ -35,7 +49,7 @@ Not there yet: the KE8-E extended arithmetic element (its operate codes do nothi
 What the 8/I does otherwise:
 
 - There is no `BSW`: the rotate-twice bit with neither rotate does nothing. Both rotates at once give the AND of what each would have.
-- The MQ register belongs to the KE8/I arithmetic element, which is not here, so `MQL`, `MQA` and `SWP` do nothing. `CLA` in the same group still clears the accumulator.
+- The MQ register belongs to the KE8/I arithmetic element (`eae`, above), and without that `MQL`, `MQA` and `SWP` do nothing. `CLA` in the same group still clears the accumulator.
 - Of the processor's IOTs there are only `ION` and `IOF`, the instruction's last two bits, `ION` winning if both are set: no `SKON`, `SRQ`, `GTF`, `RTF`, `SGT` or `CAF`.
 - Every memory cycle is 1.5 us, an operate or a processor or memory extension IOT is one cycle, and a device's IOT is 4.25 us (4.3 here, time being counted in tenths).
 
@@ -43,11 +57,11 @@ The sources are DEC's *PDP-8/I Maintenance Manual* (Table 5-14 for what gates ea
 
 ## The PDP-8/I's panel
 
-Adding a `panel` token (`pdp8-panel`, `pdp8-bin-panel`) opens a front panel in an SDL window (`src/console/panel8i.rs`, `PanelView8i` drawing on any `Surface`), the console staying on the terminal. **It is the PDP-8/I's panel, by default on the PDP-8/E**, because it shows every register at once where the 8/E's own console (`panel8e`, next) has one row of lamps behind a selector knob; `pdp8-8i-panel` puts the 8/I's processor under it, and the multiplier quotient's lamps then stay dark. The layout and colors are off photographs, and what each lamp and key does is Table 3-1 of the *PDP-8/I Maintenance Manual* (DEC-8I-HR1A-D).
+Adding a `panel` token (`pdp8-panel`, `pdp8-bin-panel`) opens a front panel in an SDL window (`src/console/panel8i.rs`, `PanelView8i` drawing on any `Surface`), the console staying on the terminal. **It is the PDP-8/I's panel, by default on the PDP-8/E**, because it shows every register at once where the 8/E's own console (`panel8e`, next) has one row of lamps behind a selector knob; `pdp8-8i-panel` puts the 8/I's processor under it, and the multiplier quotient's lamps then stay dark unless `eae` is on. The layout and colors are off photographs, and what each lamp and key does is Table 3-1 of the *PDP-8/I Maintenance Manual* (DEC-8I-HR1A-D).
 
 The lamps are the data and instruction fields, the program counter, the memory address, the memory buffer, the link and accumulator, the step counter and the multiplier quotient, and in the box at the right the instruction, the major state, ION, PAUSE and RUN.
 
-The core charges every memory cycle to them (`Cpu8::attach_panel`, batched and flushed every 256 cycles, the charge out of line so a run with no panel pays only a test), a device's IOT charging a second one with PAUSE, and each is a filament showing its share of the last frame's cycles through the thermal lag the 703's lamps have (`lamps::LampFilter`). Halted, the memory address and buffer are the last cycle's, not the next instruction's, which is the program counter's to show. The step counter (the EAE's) and WORD COUNT, CURRENT ADDRESS and BREAK never light, a disk transfer's words moving all at once.
+The core charges every memory cycle to them (`Cpu8::attach_panel`, batched and flushed every 256 cycles, the charge out of line so a run with no panel pays only a test), a device's IOT charging a second one with PAUSE, and each is a filament showing its share of the last frame's cycles through the thermal lag the 703's lamps have (`lamps::LampFilter`). Halted, the memory address and buffer are the last cycle's, not the next instruction's, which is the program counter's to show. WORD COUNT, CURRENT ADDRESS and BREAK never light, a disk transfer's words moving all at once, and the step counter only on a machine with `eae`.
 
 The switches are down for a one: three for each field, the twelve of the switch register, which `OSR` reads and `set SR` moves, and the keys.
 

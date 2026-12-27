@@ -587,7 +587,9 @@ pub const PDP8_STATE: usize = 7;
 pub const PDP8E_MA: usize = 8;
 pub const PDP8E_STATE: usize = 9;
 pub const PDP8E_STATUS: usize = 10;
-pub const PDP8_ROWS: usize = 11;
+/// The 8/I's again: the arithmetic element's step counter, five lamps.
+pub const PDP8_SC: usize = 11;
+pub const PDP8_ROWS: usize = 12;
 
 /// The PDP-8's front panel's lamps and switches, shared as the Altair's
 /// are: the core charges each lamp for every memory cycle its line was

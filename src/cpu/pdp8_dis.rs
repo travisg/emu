@@ -15,9 +15,14 @@
 //! mnemonics of its bits, which PAL ORs together; an IOT is its name if it
 //! is the processor's, the memory extension's, the console's or the paper
 //! tape reader's and punch's. Everything else -- an IOT for a device this
-//! does not name, the extended arithmetic element's codes, an operate with
-//! no bits set in groups 2 and 3 -- is the word in octal, which is how PAL
-//! takes a constant.
+//! does not name, an operate with no bits set in groups 2 and 3 -- is the
+//! word in octal, which is how PAL takes a constant.
+//!
+//! The arithmetic element's codes mean different things in its two modes,
+//! which nothing here can know: bits 8-10 alone have mode A's names (`SCL`
+//! is mode B's `ACS`), and with bit 6 mode B's. The operand of one that
+//! has one is the next line, as it is in a listing, since on a machine
+//! without the element it is an instruction.
 
 use super::Disassembly;
 
@@ -111,10 +116,16 @@ fn operate(ir: u16) -> Option<String> {
         bit(&mut names, ir, 0o004, "OSR");
         bit(&mut names, ir, 0o002, "HLT");
     } else {
-        // group 3: the MQ register's transfers; the extended arithmetic
-        // element's codes are left as the word
-        if ir & 0o056 != 0 {
-            return None;
+        // group 3: DEC's names for whole words first, then the MQ
+        // register's transfers and the arithmetic element's code
+        match ir {
+            0o7431 => return Some("SWAB".into()),
+            0o7447 => return Some("SWBA".into()),
+            0o7573 => return Some("DPIC".into()),
+            0o7575 => return Some("DCM".into()),
+            0o7663 => return Some("DLD".into()),
+            0o7665 => return Some("DDZ".into()),
+            _ => {}
         }
         match ir & 0o320 {
             0o200 => names.push("CLA"),
@@ -125,6 +136,17 @@ fn operate(ir: u16) -> Option<String> {
             0o300 => names.push("ACL"),
             0o320 => names.push("CLA SWP"),
             _ => {}
+        }
+        match (ir >> 1) & 0o27 {
+            0 => {}
+            // only those are what these are for
+            0o23 | 0o25 | 0o26 => return None,
+            code @ 1..=7 => names.push(["SCL", "MUY", "DVI", "NMI", "SHL", "ASR", "LSR"][code as usize - 1]),
+            0o20 => names.push("SCA"),
+            0o21 => names.push("DAD"),
+            0o22 => names.push("DST"),
+            0o24 => names.push("DPSZ"),
+            _ => names.push("SAM"),
         }
     }
     names.retain(|n| !n.is_empty());
@@ -199,7 +221,24 @@ mod tests {
             (0o7701, "ACL"),
             (0o7400, "7400"),
             (0o7401, "7401"),
-            (0o7405, "7405"),
+            (0o7403, "SCL"),
+            (0o7405, "MUY"),
+            (0o7425, "MQL MUY"),
+            (0o7407, "DVI"),
+            (0o7411, "NMI"),
+            (0o7413, "SHL"),
+            (0o7415, "ASR"),
+            (0o7417, "LSR"),
+            (0o7641, "CLA SCA"),
+            (0o7431, "SWAB"),
+            (0o7447, "SWBA"),
+            (0o7443, "DAD"),
+            (0o7663, "DLD"),
+            (0o7445, "DST"),
+            (0o7451, "DPSZ"),
+            (0o7573, "DPIC"),
+            (0o7453, "7453"),
+            (0o7457, "SAM"),
         ] {
             assert_eq!(at(0o200, ir), text, "{ir:o}");
         }

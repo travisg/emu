@@ -108,13 +108,23 @@ The negative control is the Z80's H rule on a subtract in place of the 8080's AC
 
 ## PDP-8/E core
 
-**The PDP-8/E core has DEC's own diagnostics as its reference**: seven MAINDEC paper tapes — the two basic instruction tests (D0AB: AND, TAD, the operates, the MQ register; D0BB: indirection, the autoindex registers, DCA, ISZ, JMS, JMP, the interrupt and the processor's IOTs), the adder test, which also runs in the extended fields (D0CC), and the random AND, TAD, ISZ and DCA tests (D0DB to D0GC).
+**The PDP-8 core has DEC's own diagnostics as its reference**, sixteen MAINDEC paper tapes:
 
-`tools/fetch-pdp8-maindec.py` fetches them from a pinned commit of the simh project into the gitignored `tests/data/pdp8-maindec/` (or `--from` a simh checkout's `PDP8/tests/diags`), and `cargo test --release -- --ignored pdp8_maindec` (`src/cpu/pdp8_maindec.rs`; `PDP8_FILTER=d0cc` for one) loads each as the binary loader would and runs it from 0200 on the real machine, console at host speed, with the switch register as the test wants it. A test that finds an error halts where it found it; one that passes runs for ever, ringing the bell every so many passes, so the word that rings the bell is made a `HLT` and the verdict is the address the machine halts at — the patches and switch settings are the ones simh's own script for these tapes uses. Every one passes, the adder test in about fifteen seconds. The tapes are the 8/E's own, and only the random ISZ and DCA tests keep to instructions an 8/I has, so those two are run on that model as well; its differences are held by unit tests in `cpu/pdp8.rs`.
+- the 8/E's two basic instruction tests (D0AB: AND, TAD, the operates, the MQ register; D0BB: indirection, the autoindex registers, DCA, ISZ, JMS, JMP, the interrupt and the processor's IOTs) and the adder test, which also runs in the extended fields (D0CC);
+- the random AND, TAD, ISZ and DCA tests (D0DB to D0GC) and the JMP and JMS tests (D0HC, D0IB, D0JC);
+- the memory extension and time-share test (D1HA);
+- the KE8-E arithmetic element's: all but multiply and divide in both modes (D0LB), multiply and divide (D0MB), and the element in every field (DHKEA);
+- the 8/I's own two instruction tests (8I-D01B, 8I-D02B).
 
-Its controls, each a change to the core that must fail it and does: TAD setting the link where it should complement it (D0AB and the random AND test halt on it), ISZ never skipping, an autoindex register not incrementing, and ION taking effect at once (D0BB alone, 1,280 steps in).
+`tools/fetch-pdp8-maindec.py` fetches them into the gitignored `tests/data/pdp8-maindec/` from the simh project, Bernhard Baehr's PDP-8/E pages and pdp8online.com, checked by hash (or `--from` a directory, more than once if need be). `cargo test --release -- --ignored pdp8_maindec` (`src/cpu/pdp8_maindec.rs`; `PDP8_FILTER=d0cc` for one) loads each as the binary loader would and runs it on the real machine, console at host speed, with the switch register as its writeup has it, all side by side.
 
-Two things the tapes do not hold: the random ISZ test still passes with an ISZ that never skips, its verdict being a printed line and not a halt, and nothing in the seven notices `CIF` failing to hold interrupts off — the memory extension and the time-share control have a diagnostic of their own that is not among them, so those rest on the core's unit tests.
+A test that finds an error halts where it found it or prints it; one that passes runs for ever, ringing the bell or printing its name every so many passes. That output, often enough and with nothing else, is the verdict; or the word that rings the bell is made a `HLT` and the verdict is the address the machine halts at, with the patches and switch settings of simh's own script for these tapes. Every one passes, in about fifteen seconds, the adder test's time.
+
+**On `cpu = 8i`** its own two run, and those of the 8/E's that keep to instructions it has: ISZ, DCA, JMP and JMS, and D0MB in mode A with its one `SWBA` made a `NOP`, which is all there is for the KE8/I. The model's other differences are held by unit tests in `cpu/pdp8.rs`.
+
+Its controls, each a change to the core that must fail it and does: TAD setting the link where it should complement it (D0AB and the random AND test halt on it), ISZ never skipping, an autoindex register not incrementing, and ION taking effect at once (D0BB alone, 1,280 steps in). For the arithmetic element: the greater-than flag not set by a right shift or set in mode A, 4000 0000 not normalized to zero, a wrong count after a shift, `SAM` comparing unsigned, `DAD` or `DCM` losing its carry, a shift one short in mode A (D0LB); a divide overflow leaving the MQ register alone (D0MB); an operand from the instruction field or an autoindex register not stepped (DHKEA).
+
+Two things the tapes do not hold: the random ISZ test still passes with an ISZ that never skips, its verdict being a printed line and not a halt, and nothing looks at the step counter after a divide, 13 by the KE8/I's manual.
 
 ## PDP-8/E: OS/8
 
@@ -124,7 +134,7 @@ The first lists the system device, writes a BASIC program, runs it and saves it;
 
 Each boot is a config file the script writes — the machine's settings and then the session as commands, every `wait out` a failure if its text does not come — run with stdin closed, and the emulator's exit status is the verdict; the script is shell, with no client to drive the port.
 
-`PDP8_OS8_PANEL=1` runs the same four boots on the machine with both panels, the windows on SDL's dummy driver, which is every memory cycle through the lamps' tap (four times as long in a debug build), and `PDP8_OS8_VT100=1` with the console on the VT100's screen, read off the port's tap; the two compose. `PDP8_OS8_CPU=8i` runs them on the PDP-8/I's processor. `PDP8_OS8_CONTROL=answer` (6*7 expected to be 43), `=readonly` (a pack that cannot be written, so the save is refused) and `=blank` (a pack of zeros) each fail it.
+`PDP8_OS8_PANEL=1` runs the same four boots on the machine with both panels, the windows on SDL's dummy driver, which is every memory cycle through the lamps' tap (four times as long in a debug build), and `PDP8_OS8_VT100=1` with the console on the VT100's screen, read off the port's tap; the two compose. `PDP8_OS8_CPU=8i` runs them on the PDP-8/I's processor, and `PDP8_OS8_EAE=on` with the arithmetic element. `PDP8_OS8_CONTROL=answer` (6*7 expected to be 43), `=readonly` (a pack that cannot be written, so the save is refused) and `=blank` (a pack of zeros) each fail it.
 
 ## Disassemblers
 

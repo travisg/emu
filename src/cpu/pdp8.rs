@@ -7,9 +7,10 @@
  * https://opensource.org/licenses/MIT
  */
 //! The PDP-8/E's processor: the KK8-E with the KM8-E memory extension and
-//! time-share control, without the KE8-E extended arithmetic element. As
-//! [`Model::Pdp8i`] it is the PDP-8/I's instead, with the MC8/I and KT8/I
-//! that are the same two options there, and without the KE8/I.
+//! time-share control, and the KE8-E extended arithmetic element if it is
+//! asked for ([`Cpu8::with_eae`]). As [`Model::Pdp8i`] it is the PDP-8/I's
+//! instead, with the MC8/I, the KT8/I and the KE8/I, that are the same
+//! three options there.
 //!
 //! Not a port. Written from DEC's description of the machine -- the *Small
 //! Computer Handbook*'s instruction set, which the comments quote by
@@ -22,7 +23,10 @@
 //! gates each part of an operate instruction, DEC's *PDP-8/I Instruction
 //! List* (F-816) for the times, and the *KT8/I Functional Description*
 //! (DEC-8I-H8NA-D); what comes from Douglas Jones's survey of the models
-//! instead says so.
+//! instead says so. The arithmetic element is from chapter 5 of the 1973
+//! *Small Computer Handbook*, whose Table 5-4 has the times, volume 2 of the
+//! *PDP-8/E Maintenance Manual* (DEC-8E-HMM2A-D-D) for what the logic does,
+//! and the *KE8/I* manual (DEC-8I-HOCA-D).
 //!
 //! Twelve-bit words. Bit 0 is the most significant in every DEC
 //! description and every comment that quotes one; the octal constants here
@@ -43,7 +47,7 @@ use super::{Addressing, Cpu, Radix, Register, StepResult};
 use crate::bus::{Bus, Endian};
 use crate::console::{
     PanelCommand, Pdp8Panel, PDP8E_MA, PDP8E_STATE, PDP8E_STATUS, PDP8_FIELDS, PDP8_INST, PDP8_LAC, PDP8_MA, PDP8_MB,
-    PDP8_MQ, PDP8_PC, PDP8_ROWS, PDP8_STATE,
+    PDP8_MQ, PDP8_PC, PDP8_ROWS, PDP8_SC, PDP8_STATE,
 };
 use std::io::Write;
 
@@ -73,18 +77,49 @@ struct Timing {
     /// extension's, and one that goes to a device.
     iot_processor: u32,
     iot_device: u32,
+    eae: &'static EaeTiming,
+}
+
+/// What the arithmetic element's instructions add to their memory cycles.
+struct EaeTiming {
+    multiply: u32,
+    divide: u32,
+    /// Before the first shift: of a normalize, and of a shift in mode B.
+    normalize: u32,
+    shift_b: u32,
+    /// Four shifts, a quarter of a cycle here being possible.
+    four_shifts: u32,
+    /// The second step of a 24-bit increment or complement.
+    second_step: u32,
 }
 
 impl Model {
     fn timing(self) -> &'static Timing {
         match self {
             Model::Pdp8e => {
-                &Timing { fetch: 12, defer: 12, defer_autoindex: 14, execute: 14, iot_processor: 14, iot_device: 14 }
+                &Timing {
+                    fetch: 12,
+                    defer: 12,
+                    defer_autoindex: 14,
+                    execute: 14,
+                    iot_processor: 14,
+                    iot_device: 14,
+                    eae: &EaeTiming { multiply: 48, divide: 48, normalize: 3, shift_b: 3, four_shifts: 12, second_step: 4 },
+                }
             }
             // the processor's own IOTs take no slow cycle; a device's is
-            // 4.25 us in all, which tenths make 4.3
+            // 4.25 us in all, which tenths make 4.3. A multiply is 6.0 us
+            // and a divide 6.5, give or take the fifth its clock may be out
             Model::Pdp8i => {
-                &Timing { fetch: 15, defer: 15, defer_autoindex: 15, execute: 15, iot_processor: 0, iot_device: 28 }
+                &Timing {
+                    fetch: 15,
+                    defer: 15,
+                    defer_autoindex: 15,
+                    execute: 15,
+                    iot_processor: 0,
+                    iot_device: 28,
+                    eae: &EaeTiming { multiply: 30, divide: 35, normalize: 0, shift_b: 0, four_shifts: 10, second_step: 0 },
+                }
             }
         }
     }
@@ -141,6 +176,8 @@ impl PanelTap {
 #[derive(Default)]
 pub struct Cpu8 {
     model: Model,
+    /// The extended arithmetic element is fitted.
+    eae: bool,
     ac: u16,
     link: bool,
     mq: u16,
@@ -172,6 +209,10 @@ pub struct Cpu8 {
     /// The greater-than flag, which only the extended arithmetic element
     /// sets; `GTF` and `RTF` carry it all the same.
     gtf: bool,
+    /// The arithmetic element's step counter, five bits, and that it is in
+    /// mode B, the 8/E's own set; mode A is the 8/I's.
+    sc: u8,
+    mode_b: bool,
     /// The switch register, which `OSR` reads: the panel's toggles where
     /// there is a panel.
     sr: u16,
@@ -198,6 +239,12 @@ impl Cpu8 {
 
     pub fn with_model(model: Model) -> Self {
         Cpu8 { model, ..Self::default() }
+    }
+
+    /// Fit the extended arithmetic element: a KE8-E, or an 8/I's KE8/I.
+    pub fn with_eae(mut self) -> Self {
+        self.eae = true;
+        self
     }
 
     /// Set the switch register, as the operator's twelve toggles do.
@@ -283,6 +330,7 @@ impl Cpu8 {
         rows[PDP8_MB] = self.mb;
         rows[PDP8_LAC] = ((self.link as u16) << 12) | self.ac;
         rows[PDP8_MQ] = self.mq;
+        rows[PDP8_SC] = self.sc as u16;
         rows[PDP8_FIELDS] = ((self.dfld as u16) << 3) | self.ifld as u16;
         rows[PDP8_INST] = 0o200 >> (self.ir >> 9);
         rows[PDP8_STATE] = self.state | if self.ion { state::ION } else { 0 };
@@ -433,18 +481,18 @@ impl Cpu8 {
         ir & 0o002 != 0
     }
 
-    /// Operate group 3 without the extended arithmetic element: the MQ
-    /// register's two transfers, which together exchange it with the
-    /// accumulator. The element's own codes do nothing. On the 8/I the
-    /// register is the element's, and what is left is the clear: the
+    /// Operate group 3: the MQ register's two transfers, which together
+    /// exchange it with the accumulator, and then the arithmetic element's
+    /// own codes, which do nothing without it. On the 8/I the register is
+    /// the element's too, and what is left without it is the clear: the
     /// accumulator is loaded by any operate instruction and gated back into
     /// itself unless bit 4 is set, whichever the group.
-    fn operate_3(&mut self, ir: u16) {
+    fn operate_3(&mut self, bus: &mut dyn Bus, ir: u16) {
         let mq = self.mq;
         if ir & 0o200 != 0 {
             self.ac = 0; // CLA
         }
-        if self.model == Model::Pdp8i {
+        if self.model == Model::Pdp8i && !self.eae {
             return;
         }
         if ir & 0o020 != 0 {
@@ -453,6 +501,253 @@ impl Cpu8 {
         }
         if ir & 0o100 != 0 {
             self.ac |= mq; // MQA
+        }
+        if self.eae {
+            self.arithmetic(bus, ir);
+        }
+    }
+
+    /// The word after an arithmetic instruction, which it steps over: a
+    /// number, or in mode B the address of one.
+    fn eae_operand(&mut self, bus: &mut dyn Bus) -> u16 {
+        let at = self.pc;
+        self.skip();
+        let word = self.read(bus, self.ifld, at);
+        self.tap(state::EXECUTE | state::READ, self.ifld, at, word);
+        self.cycles += self.model.timing().execute;
+        word
+    }
+
+    /// The address in the word after a mode B instruction, in the data
+    /// field; in an autoindex register it is stepped first, as any
+    /// indirect reference's is.
+    fn eae_address(&mut self, bus: &mut dyn Bus) -> u16 {
+        let time = self.model.timing();
+        let at = self.pc;
+        self.skip();
+        let mut addr = self.read(bus, self.ifld, at);
+        if at & 0o7770 == 0o0010 {
+            addr = (addr + 1) & WORD;
+            self.write(bus, self.ifld, at, addr);
+            self.cycles += time.defer_autoindex;
+        } else {
+            self.cycles += time.defer;
+        }
+        self.tap(state::DEFER | state::READ, self.ifld, at, addr);
+        addr
+    }
+
+    /// The word a mode B instruction works on, `offset` past `addr`.
+    fn eae_fetch(&mut self, bus: &mut dyn Bus, addr: u16, offset: u16) -> u16 {
+        let addr = (addr + offset) & WORD;
+        let word = self.read(bus, self.dfld, addr);
+        self.tap(state::EXECUTE | state::READ, self.dfld, addr, word);
+        self.cycles += self.model.timing().execute;
+        word
+    }
+
+    fn eae_store(&mut self, bus: &mut dyn Bus, addr: u16, offset: u16, word: u16) {
+        let addr = (addr + offset) & WORD;
+        self.write(bus, self.dfld, addr, word);
+        self.tap(state::EXECUTE, self.dfld, addr, word);
+        self.cycles += self.model.timing().execute;
+    }
+
+    /// The accumulator and the MQ register as one number, and back.
+    fn double(&self) -> u32 {
+        ((self.ac as u32) << 12) | self.mq as u32
+    }
+
+    fn set_double(&mut self, v: u32) {
+        self.ac = (v >> 12) as u16 & WORD;
+        self.mq = v as u16 & WORD;
+    }
+
+    /// The extended arithmetic element, once the clear and the MQ
+    /// register's transfers in the same instruction have been done. In mode
+    /// A bit 6 is `SCA`, done before whatever else is asked; in mode B it
+    /// selects a second set. The mode changes are whole instructions, and
+    /// the 8/I, which has mode A alone, reads their codes as it would any
+    /// others.
+    fn arithmetic(&mut self, bus: &mut dyn Bus, ir: u16) {
+        if self.model == Model::Pdp8e {
+            match ir {
+                // SWAB; its MQL has been done
+                0o7431 => {
+                    self.mode_b = true;
+                    return;
+                }
+                // SWBA
+                0o7447 => {
+                    self.mode_b = false;
+                    self.gtf = false;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let second_set = ir & 0o040 != 0;
+        if !self.mode_b {
+            // mode A holds the flag clear
+            self.gtf = false;
+        }
+        if second_set && self.mode_b {
+            self.arithmetic_b(bus, (ir >> 1) & 7);
+            return;
+        }
+        if second_set {
+            self.ac |= self.sc as u16; // SCA
+        }
+        let time = self.model.timing().eae;
+        match (ir >> 1) & 7 {
+            0 => {}
+            // ACS: the accumulator to the step counter
+            1 if self.mode_b => {
+                self.sc = (self.ac & 0o37) as u8;
+                self.ac = 0;
+            }
+            // SCL: the step counter from the next word, complemented
+            1 => self.sc = (!self.eae_operand(bus) & 0o37) as u8,
+            // MUY: the MQ register times the operand, plus the accumulator
+            2 => {
+                let by = self.eae_factor(bus);
+                self.set_double(self.mq as u32 * by as u32 + self.ac as u32);
+                self.link = false;
+                self.sc = 12;
+                self.cycles += time.multiply;
+            }
+            // DVI: the quotient to the MQ register and the remainder to the
+            // accumulator, or the link set if the quotient will not fit,
+            // the first step having shifted a one into the MQ register
+            3 => {
+                let by = self.eae_factor(bus);
+                if self.ac >= by {
+                    self.link = true;
+                    self.mq = ((self.mq << 1) | 1) & WORD;
+                    self.sc = 0;
+                } else {
+                    let dividend = self.double();
+                    self.mq = (dividend / by as u32) as u16;
+                    self.ac = (dividend % by as u32) as u16;
+                    self.link = false;
+                    self.sc = 13;
+                    self.cycles += time.divide;
+                }
+            }
+            4 => self.normalize(time),
+            which => {
+                // one more than the count in mode A, whose counter runs out
+                // a shift after mode B's
+                let shifts = (self.eae_operand(bus) & 0o37) as u32 + !self.mode_b as u32;
+                self.shift(which, shifts);
+                self.sc = if self.mode_b { 0o37 } else { 0 };
+                self.cycles += shifts * time.four_shifts / 4;
+                if self.mode_b {
+                    self.cycles += time.shift_b;
+                }
+            }
+        }
+    }
+
+    /// What `MUY` and `DVI` work by: the next word, or in mode B what it
+    /// addresses.
+    fn eae_factor(&mut self, bus: &mut dyn Bus) -> u16 {
+        if self.mode_b {
+            let addr = self.eae_address(bus);
+            self.eae_fetch(bus, addr, 0)
+        } else {
+            self.eae_operand(bus)
+        }
+    }
+
+    /// NMI: shift left until the accumulator's first two bits differ, the
+    /// step counter counting, unless nothing is left below them. Mode B
+    /// makes 4000 0000 zero.
+    fn normalize(&mut self, time: &EaeTiming) {
+        let mut v = ((self.link as u32) << 24) | self.double();
+        self.sc = 0;
+        while v & 0o17777777 != 0 && (v >> 23) & 1 == (v >> 22) & 1 {
+            v = (v << 1) & 0o177777777;
+            self.sc += 1;
+        }
+        self.link = v >> 24 != 0;
+        self.set_double(v);
+        if self.mode_b && self.double() == 0o40000000 {
+            self.ac = 0;
+        }
+        self.cycles += time.normalize + self.sc as u32 * time.four_shifts / 4;
+    }
+
+    /// SHL (5), ASR (6) and LSR (7). A left shift takes the link with it; a
+    /// right one sets it to the bit that comes in and, in mode B, leaves
+    /// the last bit out in the greater-than flag.
+    fn shift(&mut self, which: u16, shifts: u32) {
+        if which == 5 {
+            let v = ((((self.link as u64) << 24) | self.double() as u64) << shifts) as u32;
+            self.link = v & 0o100000000 != 0;
+            self.set_double(v);
+            return;
+        }
+        let mut v = self.double() as i64;
+        self.link = which == 6 && self.ac & 0o4000 != 0;
+        if self.link {
+            v -= 1 << 24;
+        }
+        if self.mode_b && shifts != 0 {
+            self.gtf = (v >> (shifts - 1)) & 1 != 0;
+        }
+        self.set_double((v >> shifts) as u32);
+    }
+
+    /// Mode B's second set, by its last digit. A 24-bit number in memory is
+    /// its low half and then its high.
+    fn arithmetic_b(&mut self, bus: &mut dyn Bus, which: u16) {
+        match which {
+            0 => self.ac |= self.sc as u16, // SCA
+            // DAD: a 24-bit number added
+            1 => {
+                let addr = self.eae_address(bus);
+                let low = self.eae_fetch(bus, addr, 0) as u32;
+                let sum = self.double() + low + ((self.eae_fetch(bus, addr, 1) as u32) << 12);
+                self.link = sum >> 24 != 0;
+                self.set_double(sum);
+            }
+            // DST: the two registers stored as one
+            2 => {
+                let addr = self.eae_address(bus);
+                self.eae_store(bus, addr, 0, self.mq);
+                self.eae_store(bus, addr, 1, self.ac);
+            }
+            // DPSZ
+            4 => {
+                if self.double() == 0 {
+                    self.skip();
+                }
+            }
+            // DPIC and DCM: add one to the pair, or negate it. They are
+            // codes to be given with SWP, whose exchange has left the low
+            // half in the accumulator
+            5 | 6 => {
+                let (low, high) = if which == 5 { (self.ac, self.mq) } else { (!self.ac & WORD, !self.mq & WORD) };
+                let low = low + 1;
+                let high = high + (low >> 12);
+                self.mq = low & WORD;
+                self.ac = high & WORD;
+                self.link = high > WORD;
+                self.cycles += self.model.timing().eae.second_step;
+            }
+            // SAM: the accumulator from the MQ register, the link set for
+            // no borrow and the flag if the MQ register was not the lesser,
+            // both taken as signed
+            7 => {
+                let signed = |v: u16| (v ^ 0o4000) as i32 - 0o4000;
+                self.gtf = signed(self.mq) >= signed(self.ac);
+                let difference = self.mq + (!self.ac & WORD) + 1;
+                self.link = difference > WORD;
+                self.ac = difference & WORD;
+            }
+            // 3 is SWBA's, which is only itself whole
+            _ => {}
         }
     }
 
@@ -524,6 +819,7 @@ impl Cpu8 {
                 self.ac = 0;
                 self.link = false;
                 self.gtf = false;
+                self.mode_b = false;
                 self.ion = false;
                 self.ion_delay = false;
                 self.user_trap = false;
@@ -705,7 +1001,8 @@ impl Cpu8 {
             return StepResult::Ok;
         }
 
-        // operate: the fetch alone, whichever group
+        // operate: the fetch alone, whichever group, but for the arithmetic
+        // element's
         if ir & 0o400 == 0 {
             self.operate_1(ir, at);
         } else if ir & 0o001 == 0 {
@@ -713,7 +1010,7 @@ impl Cpu8 {
                 return StepResult::Halted;
             }
         } else {
-            self.operate_3(ir);
+            self.operate_3(bus, ir);
         }
         StepResult::Ok
     }
@@ -728,6 +1025,7 @@ impl Cpu for Cpu8 {
         self.ac = 0;
         self.link = false;
         self.gtf = false;
+        self.mode_b = false;
         self.ion = false;
         self.ion_delay = false;
         self.inhibit = false;
@@ -760,9 +1058,10 @@ impl Cpu for Cpu8 {
     /// instruction field its top digit; IB is the field a `CIF` has asked
     /// for, INH that interrupts wait on the jump that takes it, SF the save
     /// field, UF user mode, UT the time-share control's interrupt and SR
-    /// the switch register.
+    /// the switch register. With the arithmetic element, SC is its step
+    /// counter and MB that it is in mode B.
     fn registers(&self) -> Vec<Register> {
-        vec![
+        let mut all = vec![
             Register::new("PC", self.pc(), 15),
             Register::new("L", self.link as u8, 1),
             Register::new("AC", self.ac, 12),
@@ -776,7 +1075,12 @@ impl Cpu for Cpu8 {
             Register::new("UT", self.user_trap as u8, 1),
             Register::new("GT", self.gtf as u8, 1),
             Register::new("SR", self.switches(), 12),
-        ]
+        ];
+        if self.eae {
+            all.push(Register::new("SC", self.sc, 5));
+            all.push(Register::new("MB", self.mode_b as u8, 1));
+        }
+        all
     }
 
     /// Setting PC is LOAD ADD: the field goes
@@ -800,6 +1104,8 @@ impl Cpu for Cpu8 {
             "UT" => self.user_trap = bit,
             "GT" => self.gtf = bit,
             "SR" => self.set_switches(value as u16),
+            "SC" if self.eae => self.sc = (value & 0o37) as u8,
+            "MB" if self.eae => self.mode_b = bit,
             _ => return false,
         }
         // a halted machine's lamps show what was set
@@ -867,6 +1173,7 @@ impl Cpu for Cpu8 {
         let Cpu8 {
             // a setting of the machine's, whose token is in the snapshot's name
             model: _configured,
+            eae,
             ac,
             link,
             mq,
@@ -882,6 +1189,8 @@ impl Cpu for Cpu8 {
             inhibit,
             user_trap,
             gtf,
+            sc,
+            mode_b,
             sr,
             cycles,
             panel: _session,
@@ -903,6 +1212,12 @@ impl Cpu for Cpu8 {
             w.bool(*v);
         }
         w.u32(*cycles);
+        // the element's, on a machine that has it: `eae` is in the
+        // snapshot's name too
+        if *eae {
+            w.u8(*sc);
+            w.bool(*mode_b);
+        }
         Ok(())
     }
 
@@ -926,6 +1241,10 @@ impl Cpu for Cpu8 {
             *v = r.bool()?;
         }
         self.cycles = r.u32()?;
+        if self.eae {
+            self.sc = r.u8()? & 0o37;
+            self.mode_b = r.bool()?;
+        }
         self.state = 0;
         self.shown = false;
         self.publish_panel();
@@ -1561,9 +1880,200 @@ mod tests {
         assert_eq!((cpu.ac, cpu.link), (0, false));
     }
 
+    /// A machine with the arithmetic element, in mode B if asked.
+    fn boot_eae(prog: &[u16], mode_b: bool) -> (Cpu8, Core8) {
+        let (mut cpu, bus) = boot(prog);
+        cpu.eae = true;
+        cpu.mode_b = mode_b;
+        (cpu, bus)
+    }
+
+    /// (L, AC, MQ) in, one instruction, (L, AC, MQ, SC, GT) out, and how far
+    /// the program counter went.
+    fn eae(prog: &[u16], mode_b: bool, lac: (bool, u16, u16)) -> ((bool, u16, u16, u8, bool), u16) {
+        let (mut cpu, mut bus) = boot_eae(prog, mode_b);
+        bus.words[0o300] = 0o0003;
+        bus.words[0o301] = 0o4000;
+        (cpu.link, cpu.ac, cpu.mq) = lac;
+        cpu.step(&mut bus);
+        ((cpu.link, cpu.ac, cpu.mq, cpu.sc, cpu.gtf), cpu.pc - 0o200)
+    }
+
+    #[test]
+    fn without_the_arithmetic_element_its_codes_do_nothing() {
+        for ir in [0o7405, 0o7413, 0o7431 & !0o020, 0o7451] {
+            let (mut cpu, mut bus) = boot(&[ir]);
+            (cpu.ac, cpu.mq, cpu.link) = (5, 6, true);
+            cpu.step(&mut bus);
+            assert_eq!((cpu.ac, cpu.mq, cpu.link, cpu.pc, cpu.cycles), (5, 6, true, 0o201, 12), "{ir:04o}");
+        }
+    }
+
+    #[test]
+    fn multiply_and_divide() {
+        // the accumulator is added in; the link goes
+        assert_eq!(eae(&[0o7405, 0o7777], false, (true, 0o7777, 0o7777)), ((false, 0o7777, 0, 12, false), 2));
+        // MQL MUY takes the multiplier from the accumulator
+        assert_eq!(eae(&[0o7425, 0o0005], false, (false, 0o0007, 0o1234)), ((false, 0, 0o0043, 12, false), 2));
+        // mode B's operand is the address of the number
+        assert_eq!(eae(&[0o7405, 0o0300], true, (false, 0, 0o0005)), ((false, 0, 0o0017, 12, false), 2));
+        assert_eq!(eae(&[0o7407, 0o0010], false, (true, 0o0001, 0o0003)), ((false, 3, 0o1000, 13, false), 2));
+        // a quotient that will not fit: the link, one shift, and out
+        assert_eq!(eae(&[0o7407, 0o0003], false, (false, 0o0003, 0o4001)), ((true, 3, 0o0003, 0, false), 2));
+        assert_eq!(eae(&[0o7407, 0o0000], false, (false, 0, 0)), ((true, 0, 1, 0, false), 2));
+    }
+
+    #[test]
+    fn shifts_are_one_more_than_the_count_in_mode_a_only() {
+        assert_eq!(eae(&[0o7413, 0], false, (false, 0o4000, 0o4001)), ((true, 1, 2, 0, false), 2));
+        assert_eq!(eae(&[0o7413, 0], true, (false, 0o4000, 0o4001)), ((false, 0o4000, 0o4001, 0o37, false), 2));
+        // the longest leaves nothing, or all sign
+        assert_eq!(eae(&[0o7413, 0o37], false, (true, 0o7777, 0o7777)), ((false, 0, 0, 0, false), 2));
+        assert_eq!(eae(&[0o7415, 0o37], false, (false, 0o4000, 0)), ((true, 0o7777, 0o7777, 0, false), 2));
+        // a right shift sets the link to what comes in
+        assert_eq!(eae(&[0o7415, 2], true, (false, 0o4000, 0o0002)), ((true, 0o7000, 0, 0o37, true), 2));
+        assert_eq!(eae(&[0o7417, 2], true, (true, 0o4000, 0o0002)), ((false, 0o1000, 0, 0o37, true), 2));
+        // and mode A keeps no bit
+        assert_eq!(eae(&[0o7417, 1], false, (true, 0o4000, 0o0002)), ((false, 0o1000, 0, 0, false), 2));
+    }
+
+    #[test]
+    fn normalize_counts_its_shifts() {
+        assert_eq!(eae(&[0o7411], false, (false, 0, 0o0001)), ((false, 0o2000, 0, 0o26, false), 1));
+        // which ends with nothing below the first two bits, too
+        assert_eq!(eae(&[0o7411], false, (true, 0o7777, 0o7777)), ((true, 0o6000, 0, 0o26, false), 1));
+        // mode B makes the one number with no negative zero
+        assert_eq!(eae(&[0o7411], false, (true, 0o4000, 0)), ((true, 0o4000, 0, 0, false), 1));
+        assert_eq!(eae(&[0o7411], true, (true, 0o4000, 0)), ((true, 0, 0, 0, false), 1));
+        // already so, or nothing to shift
+        assert_eq!(eae(&[0o7411], false, (false, 0o2000, 0)), ((false, 0o2000, 0, 0, false), 1));
+        assert_eq!(eae(&[0o7411], false, (false, 0o6000, 0)), ((false, 0o6000, 0, 0, false), 1));
+        assert_eq!(eae(&[0o7411], false, (false, 0, 0)), ((false, 0, 0, 0, false), 1));
+    }
+
+    #[test]
+    fn the_step_counter_loads_and_reads() {
+        // SCL complements the word after; ACS takes the accumulator
+        assert_eq!(eae(&[0o7403, 0o0005], false, (false, 7, 0)), ((false, 7, 0, 0o32, false), 2));
+        assert_eq!(eae(&[0o7403, 0o0005], true, (false, 0o1234, 0)), ((false, 0, 0, 0o34, false), 1));
+        for mode_b in [false, true] {
+            let (mut cpu, mut bus) = boot_eae(&[0o7641], mode_b);
+            (cpu.sc, cpu.ac) = (0o25, 0o7700);
+            cpu.step(&mut bus);
+            assert_eq!(cpu.ac, 0o25, "CLA SCA");
+        }
+        // mode A's SCA goes with another code, and is done first
+        let (mut cpu, mut bus) = boot_eae(&[0o7443, 0o0000], false);
+        (cpu.sc, cpu.ac) = (0o25, 0o0100);
+        cpu.step(&mut bus);
+        assert_eq!((cpu.ac, cpu.sc, cpu.pc), (0o125, 0o37, 0o202));
+    }
+
+    #[test]
+    fn mode_b_works_on_pairs() {
+        // DAD, the low half at the lower address: 0300 has 4000 0003
+        assert_eq!(eae(&[0o7443, 0o0300], true, (false, 0o4000, 0o7776)), ((true, 1, 1, 0, false), 2));
+        // CAM DAD is a load
+        assert_eq!(eae(&[0o7663, 0o0300], true, (true, 5, 5)), ((false, 0o4000, 3, 0, false), 2));
+        // DPSZ
+        assert_eq!(eae(&[0o7451], true, (true, 0, 0)).1, 2);
+        assert_eq!(eae(&[0o7451], true, (true, 0, 1)).1, 1);
+        // DPIC and DCM, which are given with SWP
+        assert_eq!(eae(&[0o7573], true, (false, 0o7777, 0o7777)).0, (true, 0, 0, 0, false));
+        assert_eq!(eae(&[0o7573], true, (true, 0, 0o7777)).0, (false, 1, 0, 0, false));
+        assert_eq!(eae(&[0o7575], true, (false, 0, 1)).0, (false, 0o7777, 0o7777, 0, false));
+        assert_eq!(eae(&[0o7575], true, (false, 0, 0)).0, (true, 0, 0, 0, false));
+        // SAM: the link is an unsigned compare and GT a signed one
+        assert_eq!(eae(&[0o7457], true, (false, 1, 0o4000)).0, (true, 0o3777, 0o4000, 0, false));
+        assert_eq!(eae(&[0o7457], true, (false, 0o7777, 1)).0, (false, 2, 1, 0, true));
+        assert_eq!(eae(&[0o7457], true, (false, 5, 5)).0, (true, 0, 5, 0, true));
+    }
+
+    /// The pointer after a mode B instruction is in the instruction field
+    /// and steps if it is an autoindex register; the pair is in the data
+    /// field, and its address does not carry out of it.
+    #[test]
+    fn mode_bs_operands_are_in_the_data_field() {
+        let (mut cpu, mut bus) = boot_eae(&[], true);
+        cpu.set_start(1, 0o7);
+        cpu.dfld = 2;
+        cpu.mode_b = true;
+        (cpu.ac, cpu.mq) = (0o1111, 0o2222);
+        bus.words[0o10007] = 0o7445; // DST
+        bus.words[0o10010] = 0o7776;
+        cpu.step(&mut bus);
+        assert_eq!((bus.words[0o10010], cpu.pc), (0o7777, 0o11));
+        assert_eq!((bus.words[0o27777], bus.words[0o20000]), (0o2222, 0o1111));
+        assert_eq!((cpu.ac, cpu.mq, cpu.cycles), (0o1111, 0o2222, 12 + 14 + 14 + 14));
+    }
+
+    #[test]
+    fn the_mode_changes_and_what_clears_it() {
+        // SWAB is an MQL as well
+        let (mut cpu, mut bus) = boot_eae(&[0o7431, 0o7447], false);
+        cpu.ac = 0o1234;
+        cpu.step(&mut bus);
+        assert_eq!((cpu.mode_b, cpu.ac, cpu.mq), (true, 0, 0o1234));
+        cpu.gtf = true;
+        cpu.step(&mut bus);
+        assert_eq!((cpu.mode_b, cpu.gtf), (false, false));
+        // CAF and CLEAR
+        let (mut cpu, mut bus) = boot_eae(&[0o6007], true);
+        cpu.step(&mut bus);
+        assert!(!cpu.mode_b);
+        cpu.mode_b = true;
+        cpu.reset(&mut bus);
+        assert!(!cpu.mode_b);
+        // the 8/I has no mode B: 7431 is MQL NMI, and 7447 SCA DVI
+        let (mut cpu, mut bus) = boot_eae(&[0o7431, 0o7447, 0o0010], false);
+        cpu.model = Model::Pdp8i;
+        cpu.ac = 1;
+        cpu.step(&mut bus);
+        assert_eq!((cpu.mode_b, cpu.ac, cpu.mq, cpu.sc), (false, 0o2000, 0, 0o26));
+        cpu.step(&mut bus);
+        assert_eq!((cpu.link, cpu.pc), (true, 0o203));
+    }
+
+    /// The 1973 handbook's Table 5-4 and, for the 8/I, F-816.
+    #[test]
+    fn the_arithmetic_elements_times() {
+        for (model, mode_b, ir, time) in [
+            (Model::Pdp8e, false, 0o7441, 12),
+            (Model::Pdp8e, false, 0o7403, 26),
+            (Model::Pdp8e, true, 0o7403, 12),
+            (Model::Pdp8e, false, 0o7405, 74),
+            (Model::Pdp8e, true, 0o7405, 86),
+            (Model::Pdp8e, false, 0o7407, 74),
+            (Model::Pdp8e, true, 0o7407, 86),
+            (Model::Pdp8e, false, 0o7411, 15 + 3 * 5),
+            // a count of four: five shifts in mode A
+            (Model::Pdp8e, false, 0o7417, 26 + 3 * 5),
+            (Model::Pdp8e, true, 0o7417, 29 + 3 * 4),
+            (Model::Pdp8e, true, 0o7443, 52),
+            (Model::Pdp8e, true, 0o7445, 52),
+            (Model::Pdp8e, true, 0o7451, 12),
+            (Model::Pdp8e, true, 0o7573, 16),
+            (Model::Pdp8e, true, 0o7457, 12),
+            (Model::Pdp8i, false, 0o7441, 15),
+            (Model::Pdp8i, false, 0o7403, 30),
+            (Model::Pdp8i, false, 0o7405, 60),
+            (Model::Pdp8i, false, 0o7407, 65),
+            (Model::Pdp8i, false, 0o7411, 15 + 12),
+            (Model::Pdp8i, false, 0o7417, 30 + 12),
+        ] {
+            let (mut cpu, mut bus) = boot_eae(&[ir, 0o0304], mode_b);
+            cpu.model = model;
+            bus.words[0o304] = 0o7777;
+            (cpu.ac, cpu.mq) = (0o0040, 0);
+            cpu.step(&mut bus);
+            assert_eq!(cpu.last_step_cycles(), time, "{model:?} B={mode_b} {ir:04o}");
+        }
+    }
+
     #[test]
     fn the_state_round_trips_a_snapshot() {
         let (mut cpu, _) = boot(&[]);
+        cpu.eae = true;
         for r in cpu.registers() {
             cpu.set_register(r.name, 0o5252_5252 & ((1 << r.bits) - 1));
         }
@@ -1572,7 +2082,7 @@ mod tests {
         let mut w = crate::snapshot::Writer::new();
         cpu.save_state(&mut w).unwrap();
         let bytes = w.into_bytes();
-        let mut back = Cpu8::new();
+        let mut back = Cpu8::new().with_eae();
         back.load_state(&mut crate::snapshot::Reader::new(&bytes)).unwrap();
         assert_eq!(back.registers(), cpu.registers());
         assert_eq!((back.ion_delay, back.cycles, back.ub), (true, 26, cpu.ub));

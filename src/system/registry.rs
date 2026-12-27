@@ -477,6 +477,9 @@ fn build_pdp8(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machi
         "8i" => crate::cpu::pdp8::Model::Pdp8i,
         _ => crate::cpu::pdp8::Model::Pdp8e,
     });
+    if config.flag("eae") {
+        cpu = cpu.with_eae();
+    }
     // The front panels, each in a window, on one set of lamps and switches:
     // fed by the core, their keys on the run loop's channel. A live panel
     // wants real time, as the others do.
@@ -1003,9 +1006,10 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 "whose processor it has; the devices are the 8/E's either way",
                 &[
                     Pick { name: "8e", help: "the PDP-8/E's", rom: None },
-                    Pick { name: "8i", help: "the PDP-8/I's: no BSW, no MQ, a 1.5 us cycle", rom: None },
+                    Pick { name: "8i", help: "the PDP-8/I's: no BSW, no MQ without eae, a 1.5 us cycle", rom: None },
                 ],
             ),
+            OptionSpec::flag("eae", "the extended arithmetic element, KE8-E or KE8/I: multiply, divide and shift"),
             OptionSpec::choice(
                 "memory",
                 "how much core is installed",
@@ -1473,7 +1477,13 @@ mod tests {
         // the processor is the 8/E's unless it is named: the MQ register
         // takes the accumulator on the one and is not there on the other
         std::fs::write(&tape, crate::dev::pdp8::punch_bin(0o200, &[0o7240, 0o7421, 0o7402])).unwrap();
-        for (sets, mq) in [(&[][..], 0o7777), (&[("cpu", "8e")][..], 0o7777), (&[("cpu", "8i")][..], 0)] {
+        // unless its arithmetic element is
+        for (sets, mq) in [
+            (&[][..], 0o7777),
+            (&[("cpu", "8e")][..], 0o7777),
+            (&[("cpu", "8i")][..], 0),
+            (&[("cpu", "8i"), ("eae", "on")][..], 0o7777),
+        ] {
             let mut m = build(sets).unwrap();
             while m.cpu.step(&mut *m.bus) != StepResult::Halted {}
             assert_eq!(m.cpu.registers().iter().find(|r| r.name == "MQ").unwrap().value, mq, "{sets:?}");

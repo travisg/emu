@@ -20,9 +20,9 @@
 //! share of the last frame's memory cycles, with a bulb's thermal lag.
 //! Halted, the memory address and buffer are the last cycle's, or what EXAM
 //! or DEP showed, and the program counter is where the machine goes on.
-//! Four never light: the step counter, which belongs to the extended
-//! arithmetic element, and WORD COUNT, CURRENT ADDRESS and BREAK, a disk
-//! transfer's words moving all at once here.
+//! Three never light: WORD COUNT, CURRENT ADDRESS and BREAK, a disk
+//! transfer's words moving all at once here. The step counter is the
+//! extended arithmetic element's, and dark on a machine without one.
 //!
 //! The switches: three for each field and the twelve of the switch
 //! register, down for a one, then the keys. START clears the accumulator,
@@ -43,7 +43,7 @@ use super::lamps::{self, duties, perceived, LampFilter};
 use super::surface::{Color, Surface};
 use super::{
     LampSnapshot, PanelCommand, PanelControl, Pdp8Panel, Pdp8PanelDisplay, PDP8_FIELDS, PDP8_INST, PDP8_LAC, PDP8_MA,
-    PDP8_MB, PDP8_MQ, PDP8_PC, PDP8_ROWS, PDP8_STATE,
+    PDP8_MB, PDP8_MQ, PDP8_PC, PDP8_ROWS, PDP8_SC, PDP8_STATE,
 };
 
 const WINDOW_W: u32 = 1340;
@@ -93,7 +93,7 @@ const IVORY: Color = Color::RGB(0xd8, 0xd4, 0xc4);
 const METAL: Color = Color::RGB(0xb8, 0xb8, 0xb4);
 
 /// A register's row: its line down the panel, its legend, its first
-/// column, its lamps, and where they come from, if anything lights them.
+/// column, its lamps, and where they come from but for the two fields.
 const ROWS: [(i32, &str, i32, i32, Option<usize>); 8] = [
     (0, "Program Counter", WORD_COL, 12, Some(PDP8_PC)),
     (1, "Memory Address", WORD_COL, 12, Some(PDP8_MA)),
@@ -102,7 +102,7 @@ const ROWS: [(i32, &str, i32, i32, Option<usize>); 8] = [
     (4, "Multiplier Quotient", WORD_COL, 12, Some(PDP8_MQ)),
     (0, "Data Field", 0, 3, None),
     (0, "Inst Field", 3, 3, None),
-    (4, "Step Counter", 0, 5, None),
+    (4, "Step Counter", 0, 5, Some(PDP8_SC)),
 ];
 
 const INST_NAMES: [&str; 8] = ["And", "Tad", "Isz", "Dca", "Jms", "Jmp", "Iot", "Opr"];
@@ -340,11 +340,11 @@ impl PanelView8i {
                 Self::bar(s, first + group, 3, y - 18, 3, INK);
             }
             for k in 0..n {
-                // the fields share a source, six lamps from column 0
-                let bulb = match (source, line) {
-                    (Some(row), _) => self.bulbs[row][(4 + k) as usize],
-                    (None, 0) => self.bulbs[PDP8_FIELDS][(10 + first + k) as usize],
-                    (None, _) => LampFilter::default(),
+                // a register is its row's last lamps; the fields share a
+                // source, six lamps from column 0
+                let bulb = match source {
+                    Some(row) => self.bulbs[row][(16 - n + k) as usize],
+                    None => self.bulbs[PDP8_FIELDS][(10 + first + k) as usize],
                 };
                 Self::lamp(s, col_x(first + k), y, bulb);
             }
@@ -609,6 +609,7 @@ mod tests {
         for (line, row) in [PDP8_PC, PDP8_MA, PDP8_MB, PDP8_LAC, PDP8_MQ].into_iter().enumerate() {
             places.extend((0..12).map(|k| (row, 0o4000 >> k, col_x(WORD_COL + k), row_y(line as i32))));
         }
+        places.extend((0..5).map(|k| (PDP8_SC, 0o20 >> k, col_x(k), row_y(4))));
         places.extend((0..6).map(|k| (PDP8_FIELDS, 0o40 >> k, col_x(k), row_y(0))));
         places.extend((0..8).map(|k| (PDP8_INST, 0o200 >> k, BOX_X + 68, box_y(k))));
         for (weight, x, line) in [
