@@ -68,9 +68,9 @@ IL and CL directives:
     reload703.py main.obj part.obj --punch program.tape
 
 To the 1968 loader an END of zero means the module has no execution address.
-SYM I sets the top bit of one that names an address, so that a program can
-start at its own first word; asm703.py does not, and one of its for that
-loader cannot. `entry` here is the first word's address when there is none.
+SYM I and asm703.py set the top bit of one that names an address, so that a
+program can start at its own first word. `entry` here is the first word's
+address when there is none.
 
 The records: a zero marker, ninety-two bytes of text and a checksum which is
 the byte sum folded, (sum >> 8) + sum. The marker and the checksum are the

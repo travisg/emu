@@ -2,11 +2,15 @@
 ;
 ; ASM file ... -- an assembler that runs under REX.
 ;
-;       ASM API MAC LIB DEL
+;       ASM API MAC LIB DEL/L/H
 ;
 ; reads the files named, API.AS to DEL.AS, as one deck and writes the
 ; module DEL.RX, called after the last of them.  A file with no unit in
 ; front of its name is on the data unit, or if not there on the system's.
+; /H, behind any of them, marks the module as one that may load above word
+; X'4000': it compares no two byte addresses.  /L behind a file lists it, in
+; DEL.LS: the address and the words of each card, up to four, and the card,
+; as asm703.py's -l has them, comments too; a + in front of one a macro made.
 ; The language is
 ; ../../tools/asm703.py's, whose docstring describes it, less what is
 ; listed below, and the module is the one its --object writes, to the
@@ -21,15 +25,15 @@
 ; until something asks for one of its names, and the first pass is made
 ; again until nothing more is asked for.
 ;
-; Not here: listings, absolute decks, entry decks (NTRY), warnings,
-; a shift written with a gap (SRC D 8), and a TRUE or FALS that names
+; Not here: a listing's symbol table, absolute decks, entry decks (NTRY),
+; warnings, a shift written with a gap (SRC D 8), and a TRUE or FALS that names
 ; something defined below it.  A name is nine characters at most.
 ; Numbers are sixteen bits, so X'FFFF' and -1 are the same.
 ;
-; The first segment has the files, the macros, the object text and the
-; messages; the second the card, the expression, the symbols and the
-; literals.  Each has the cells it uses most, and the other reaches them
-; with GET and PUT.
+; The first segment has the files, the listing, the object text and the
+; messages; the second the cards and the literals; the third the macros, the
+; expressions, the symbols and the mnemonics.  Each has the cells it uses
+; most, and the others reach them with GET and PUT.
 ;
 ; The deck is unpacked: a character to a word, bit 7 set, a zero after
 ; the last.  Everything that grows -- symbols, macro bodies, literals,
@@ -139,21 +143,29 @@ PUT             MACRO   CELL
 ASM             JSX     L.ARGS
                 LDW     ='AS'
                 STW     L.DTY
-.FILE           LDW     NFILE
+.FILE           JSX     OPTS
+                LDW     NFILE
                 MPY     =5
                 ADD     =FILES
                 JSX     L.NAME
+                STW     ERCOD
+                LDX     OPTQ            ; the slash behind it, put back
+                LDW     ='/'
+                STB     *0
+                LDW     ERCOD
                 JZ      .FEND
                 LDW     NFILE
                 CMW     =NFMAX
                 JGE     .USE
                 INC     NFILE
                 JMP     .FILE
-.USE            LDW     =MUSE
-                JSX     L.MSG
-                JMP     L.EXIT
+.USE            JMP     USAGE
 .FEND           LDW     NFILE
                 JZ      .USE
+                LDW     =LSTNM          ; the listing: the last file's name, and
+                JSX     LASTN           ; its unit as it was given
+                ORI     =1
+                STW     LSTNM+4
 .PASS1          CLR
                 PUT     PASS
                 JSX     RESET
@@ -162,19 +174,9 @@ ASM             JSX     L.ARGS
                 CALL    LIBCHK
                 JNZ     .PASS1          ; a library part more?
 
-                LDW     NFILE           ; the module: the last file's name
-                SUB     =1
-                MPY     =5
-                ADD     =FILES
-                CAX
-                LDW     *0
-                STW     OUTN
-                LDW     *1
-                STW     OUTN+1
-                LDW     *2
-                STW     OUTN+2
-                LDW     *4
-                ORI     =1
+                LDW     =OUTN           ; the module
+                JSX     LASTN
+                ORI     OMODE
                 STW     OUTN+4
                 LDW     =OUTN
                 STW     ERRNM
@@ -182,14 +184,30 @@ ASM             JSX     L.ARGS
                 JMI     FERR
                 SLL     8
                 STW     OCH
-                LDW     =1
+                LDW     LSTQ
+                JZ      .P2             ; a listing?
+                LDW     =LSTNM
+                STW     ERRNM
+                CALL    K.OPEN
+                JMI     FERR
+                SLL     8
+                STW     LCH
+.P2             LDW     =1
                 PUT     PASS
                 JSX     OBEG
                 CALL    DECK
                 GET     ENDF
                 SAZ
                 JSX     OEND
-                LDW     NERR
+                LDW     LCH             ; the listing is kept, whatever is wrong
+                JZ      .L0
+                LDW     =LSTNM
+                STW     ERRNM
+                LDW     LCH
+                SRL     8
+                CALL    K.CLOSE
+                JNZ     FERR
+.L0             LDW     NERR
                 JNZ     .BAD
                 LDW     =OUTN
                 STW     ERRNM
@@ -208,6 +226,90 @@ ASM             JSX     L.ARGS
                 LDW     =MERRS
                 JSX     L.MSG
                 JMP     L.EXIT
+
+USAGE           LDW     =MUSE
+                JSX     L.MSG
+                JMP     L.EXIT
+
+; What is behind the last name: /L to list that file and /H for a module
+; that may load high.  Then the slash behind the next name, if there is one,
+; is made a zero, which ends a name, and OPTQ is where; or else a byte
+; nobody reads.
+OPTS            SUBR
+.L              LDX     L.AP
+                CLR
+                LDB     *0
+                CMW     =' '
+                JNE     .C
+                JSX     L.NADV
+                JMP     .L
+.C              CMW     ='/'
+                JNE     .E
+                LDW     NFILE
+                JZ      USAGE
+                JSX     L.NADV
+                CAX
+                CLR
+                LDB     *0
+                AND     =X'00DF'        ; lower case will do
+                CMW     ='H'
+                JNE     .C1
+                LDW     =3
+                STW     OMODE
+                JMP     .C2
+.C1             CMW     ='L'
+                JNE     USAGE
+                LDW     =LSTF-1
+                ADD     NFILE
+                CAX
+                LDW     =1
+                STW     *0
+                STW     LSTQ
+.C2             JSX     L.NADV
+                JMP     .L
+.E              LDW     L.AP
+                STW     OPTQ
+.N              LDX     OPTQ
+                CLR
+                LDB     *0
+                CMW     =X'00A1'
+                JLT     .NO
+                CMW     ='/'
+                JEQ     .S
+                INC     OPTQ
+                JMP     .N
+.S              CLR
+                STB     *0
+                EXIT    OPTS
+.NO             LDW     =OPTW*2
+                STW     OPTQ
+                EXIT    OPTS
+
+; The last file's name into the three words from ACR on, and its unit.
+LASTN           SUBR
+                STW     .Q
+                LDW     NFILE
+                SUB     =1
+                MPY     =5
+                ADD     =FILES
+                STW     .F
+                CAX
+                LDW     *0
+                LDX     .Q
+                STW     *0
+                LDX     .F
+                LDW     *1
+                LDX     .Q
+                STW     *1
+                LDX     .F
+                LDW     *2
+                LDX     .Q
+                STW     *2
+                LDX     .F
+                LDW     *4
+                EXIT    LASTN
+.Q              WORD    0
+.F              WORD    0
 
 ; A file call's answer, about the file ERRNM addresses, and the end.
 FERR            STW     .E
@@ -241,6 +343,9 @@ RESET           SUBR
                 CALL    ALOC
                 PUT     LINE
                 STW     LINBEG
+                LDW     =LMAX
+                CALL    ALOC
+                STW     RAW
                 LDW     =AMAX+8
                 CALL    ALOC
                 PUT     ABUF
@@ -312,6 +417,7 @@ RESET           SUBR
 ; that: zero at the end of the deck.  Cards with nothing on them are
 ; passed over.  A host's file has no bit 7 and no carriage returns.
 GETLN           SUBR
+                JSX     LSTC
 .OPEN           LDW     FCH
                 JPL     .NEXT           ; a file open?
                 LDW     FILEI
@@ -335,6 +441,13 @@ GETLN           SUBR
                 CALL    K.OPEN
                 JMI     FERR
 .O2             STW     FCH
+                LDW     =LSTF           ; is it to be listed?
+                ADD     FILEI
+                CAX
+                LDW     *0
+                SMB     PASS
+                AND     PASS
+                STW     LSTON
                 INC     FILEI
                 CLR
                 STW     LINNO
@@ -350,6 +463,7 @@ GETLN           SUBR
                 STW     .INQ
                 STW     .INC
                 STW     .LNG
+                STW     RAWN
 .CH             LDW     FCH
                 CALL    K.GETC
                 JMI     .EOF
@@ -357,7 +471,11 @@ GETLN           SUBR
                 CMW     =L.KLF
                 JEQ     .EOL
                 STW     .C
-                LDW     .INC
+                LDW     LSTON
+                JZ      .C0
+                LDW     .C
+                JSX     RAWC
+.C0             LDW     .INC
                 JNZ     .CH             ; in the comment?
                 LDW     .C
                 CMW     =L.KCR
@@ -413,13 +531,15 @@ GETLN           SUBR
                 CLR
                 STW     *0
                 STW     *1
+                LDW     LSTON
+                STW     LPND
                 LDX     LINBEG
                 LDW     *0
-                JZ      .OPEN
+                JZ      .NONE
                 CMW     =X'00A7'        ; the period's comment cards
-                JEQ     .OPEN
+                JEQ     .NONE
                 CMW     ='*'
-                JEQ     .OPEN
+                JEQ     .NONE
                 LDW     .LNG
                 JNZ     .E3
                 JMP     .E4
@@ -429,6 +549,8 @@ GETLN           SUBR
                 JSX     ERR
 .E4             LDW     =1
                 EXIT    GETLN
+.NONE           JSX     LSTC            ; nothing to assemble
+                JMP     .OPEN
 .Q              WORD    0
 .E              WORD    0
 .C              WORD    0
@@ -442,9 +564,13 @@ RDLN            SUBR
                 JNZ     .M
                 JSX     GETLN
                 EXIT    RDLN
-.M              CALL    MLINE
-                JNZ     .X              ; the macro over?
-                JMP     .L
+.M              JSX     LSTC
+                CALL    MLINE
+                JZ      .L              ; the macro over?
+                LDW     LSTON
+                SLL     1
+                STW     LPND
+                LDW     =1
 .X              EXIT    RDLN
 
 ; The deck from its first file, and the file open let go.
@@ -458,12 +584,212 @@ RDBEG           SUBR
                 EXIT    RDBEG
 
 RDEND           SUBR
+                JSX     LSTC
                 LDW     FCH
                 JMI     .X
                 CALL    K.CLOSE
                 LDW     =X'FFFF'
                 STW     FCH
 .X              EXIT    RDEND
+
+; ---------------------------------------------------------------- the listing
+; A character of the card as it was punched, ACR, for a file that is
+; listed: a tab is blanks to the next eighth column.
+RAWC            SUBR
+                CMW     =L.KCR
+                JEQ     .X
+.L              STW     .C
+                CMW     =X'0089'
+                SNE
+                LDW     =' '
+                STW     .P
+                LDW     RAWN
+                CMW     =LMAX
+                JGE     .X
+                ADD     RAW
+                CAX
+                LDW     .P
+                STW     *0
+                INC     RAWN
+                LDW     .C
+                CMW     =X'0089'
+                JNE     .X
+                LDW     RAWN
+                AND     =7
+                JZ      .X
+                LDW     .C
+                JMP     .L
+.X              EXIT    RAWC
+.C              WORD    0
+.P              WORD    0
+
+; The card in hand, once all its words are known: LPND is 1 for one of the
+; file's and 2 for a macro's, and zero for none to list.
+LSTC            SUBR
+                LDW     LPND
+                JNZ     .GO
+                EXIT    LSTC
+.GO             JSX     LWDS
+                LDW     LPND
+                CMW     =2
+                JEQ     .MAC
+                LDW     RAW
+                STW     .Q
+.F              LDW     RAWN
+                JZ      .X
+                SUB     =1
+                STW     RAWN
+                LDX     .Q
+                LDW     *0
+                JSX     LPUT
+                INC     .Q
+                JMP     .F
+.MAC            LDW     ='+'
+                JSX     LPUT
+                LDW     LINBEG
+                STW     .Q
+                LDW     =1
+                STW     .C
+                LDW     =16             ; its fields set out again: the operation
+                STW     .T              ; in column 16, and the operand in 24
+.M              LDX     .Q
+                LDW     *0
+                JZ      .X
+                CMW     =MARK
+                JEQ     .DOT
+                CMW     =' '
+                JNE     .M1
+                LDW     .T
+                JZ      .MB
+.PAD            LDW     =' '
+                JSX     LPUT
+                INC     .C
+                CMW     .T
+                JLT     .PAD
+                LDW     =24
+                SUB     .T
+                JZ      .PD
+                LDW     =24
+.PD             STW     .T              ; 16, 24, and then none
+.PS             INC     .Q              ; past all the blanks there
+                CAX
+                LDW     *0
+                CMW     =' '
+                JEQ     .PS
+                JMP     .M
+.DOT            INC     .Q              ; a bound name's: its scope is not shown
+                LDW     ='.'
+                JMP     .M1
+.MB             LDW     =' '
+.M1             JSX     LPUT
+                INC     .C
+                INC     .Q
+                JMP     .M
+.X              JSX     LEND
+                CLR
+                STW     LPND
+                EXIT    LSTC
+.Q              WORD    0
+.C              WORD    0               ; the column
+.T              WORD    0               ; and the next field's
+
+; A literal's cell, on a line of its own.
+LSTL            SUBR
+                LDW     LWN
+                JZ      .X
+                JSX     LWDS
+                JSX     LEND
+.X              EXIT    LSTL
+
+; The address and the words, or as many blanks.
+LWDS            SUBR
+                LDW     LWA
+                JSX     LHEX
+                LDW     =' '
+                JSX     LPUT
+                LDW     =LW
+                STW     .Q
+.L              LDW     =' '
+                JSX     LPUT
+                LDX     .Q
+                LDW     *0
+                JSX     LHEX
+                LDW     LWN
+                SAZ
+                SUB     =1
+                STW     LWN
+                INC     .Q
+                CMW     =LW+4
+                JNE     .L
+                LDW     =' '
+                JSX     LPUT
+                CLR
+                STW     LWN
+                EXIT    LWDS
+.Q              WORD    0
+
+; ACR in hexadecimal, or if there is no word left four blanks.
+LHEX            SUBR
+                STW     .V
+                LDW     =4
+                STW     .K
+.L              LDW     LWN
+                JNZ     .D
+                LDW     =' '
+                JMP     .P
+.D              LDW     .V
+                SRL     12
+                CMW     =10
+                SLS                     ; a letter?
+                ADD     =7
+                ADD     ='0'
+.P              JSX     LPUT
+                LDW     .V
+                SLL     4
+                STW     .V
+                LDW     .K
+                SUB     =1
+                STW     .K
+                JNZ     .L
+                EXIT    LHEX
+.V              WORD    0
+.K              WORD    0
+
+LEND            SUBR
+                LDW     =L.KCR
+                JSX     LPUT
+                LDW     =L.KLF
+                JSX     LPUT
+                EXIT    LEND
+
+LPUT            SUBR
+                ORI     LCH
+                CALL    K.PUTC
+                JNZ     .E
+                EXIT    LPUT
+.E              STW     ERCOD
+                LDW     =LSTNM
+                STW     ERRNM
+                LDW     ERCOD
+                JMP     FERR
+
+; A word of the card's, EW: the first four are kept.
+LSTW            SUBR
+                LDW     LWN
+                JNZ     .G
+                GET     HERE
+                STW     LWA
+                CLR
+.G              CMW     =4
+                JGE     .X
+                ADD     =LW
+                STW     .Q
+                GET     EW
+                LDX     .Q
+                STW     *0
+                INC     LWN
+.X              EXIT    LSTW
+.Q              WORD    0
 
 ; ---------------------------------------------------------------- the object text
 ; A byte into the record: a zero, ninety-two of text, and the sum of them
@@ -561,6 +887,9 @@ OBEG            SUBR
 ; reserved, the segment EG whose address it has.  A run of one kind goes
 ; out together, sixteen words to a code.
 OBJW            SUBR
+                LDW     LSTON
+                SAZ
+                JSX     LSTW
                 GET     EK
                 STW     .K
                 GET     EG
@@ -669,14 +998,17 @@ OSEG            SUBR
                 JSX     OCODE
                 EXIT    OSEG
 
-; The entry, and the record filled out.
+; The entry, its top bit set, or zero for none; and the record filled out.
 OEND            SUBR
                 JSX     OFLUSH
+                GET     ENTV
+                STW     OWRD
+                JZ      .N              ; none?
                 GET     ENTS
                 JSX     OBASE
                 GET     ENTV
-                STW     OWRD
-                LDW     =X'0600'
+                STW     OWRD            ; which OBASE used
+.N              LDW     =X'0600'
                 JSX     OCODE
 .L              LDW     ORN
                 JZ      .X
@@ -773,6 +1105,20 @@ LINNO           WORD    0
 ERCOD           WORD    0
 ERRNM           WORD    0               ; whose name a file call's error is about
 OUTN            WORD    0,0,0,'RX',0
+OMODE           WORD    1               ; how to open it: 3 if it may load high
+OPTQ            WORD    0               ; where OPTS put a zero
+OPTW            WORD    0
+LSTF            RES     NFMAX+1         ; which files are listed,
+LSTQ            WORD    0               ; and whether any is
+LSTNM           WORD    0,0,0,'LS',0
+LCH             WORD    0               ; the listing's channel, times 256
+LSTON           WORD    0               ; the file being read is listed
+LPND            WORD    0               ; a card waits to be (LSTC)
+LWN             WORD    0               ; how many words it has so far,
+LWA             WORD    0               ; the first one's address,
+LW              RES     4               ; and they
+RAW             WORD    0               ; the card with its comment,
+RAWN            WORD    0               ; and its length
 LINBEG          WORD    0               ; the card
 OCH             WORD    0               ; the module's channel, times 256
 ORN             WORD    0               ; bytes of text in the record
@@ -786,31 +1132,6 @@ TOTAL           WORD    0
 NERR            WORD    0
 NSEG            WORD    0               ; segments, from the first pass
                 LPOOL
-
-; The mnemonics, in groups whose values go up by steps.
-OPS             MACRO   CLASS,FIRST,STEP,NAMES
-                WORD    CLASS,FIRST,STEP
-                STR     NAMES
-                ENDM
-OPTAB           OPS     C.MEM,X'1000',X'1000',"JMP JSX STB CMB LDB STX STW LDW LDX ADD SUB ORI ORE AND CMW\0"
-                OPS     C.SKP,0,1,"HLT\0"
-                OPS     C.NIB,X'0010',X'0010',"INR ENB DSB\0"
-                OPS     C.NON,X'0040',X'0010',"SLM SGM CEX CXE\0"
-                OPS     C.NIB,X'0080',X'0010',"SML SMU\0"
-                OPS     C.NON,X'00A0',X'0010',"MSK UNM\0"
-                OPS     C.NON,X'0100',X'0010',"CLR CMP INV CAX CXA\0"
-                OPS     C.DIO,X'0200',X'0100',"DIN DOT\0"
-                OPS     C.LIT,X'0400',X'0100',"IXS DXS LLB CLB\0"
-                OPS     C.SKP,X'0400',X'0100',"SXP SXM\0"
-                OPS     C.SKP,X'0800',X'0010',"SAZ SAP SAM SAO SLS SXE SEQ SNE SGR SLE SNO SSE SS0 SS1 SS2 SS3\0"
-                OPS     C.NON,X'0900',0,"NOP\0"
-                OPS     C.NIB,X'0900',X'0010',"SRA SLA SRAD SLAD\0"
-                OPS     C.NIB,X'0A00',X'0010',"SRL SLL SRLD SLLD SRC SLC SRCD SLCD SRLL SLLL SRLR SLLR SRCL SLCL SRCR SLCR\0"
-                OPS     C.TWO,X'0B0F',X'0100',"MPY DIV\0"
-                OPS     C.DIR,0,1,"TRUE FALS ENDC MACRO LIBR EQU SUBR EXIT EXCH SMB\0"
-                OPS     C.DIR,10,1,"WORD BYTE TEXT STR RES LPOOL SEG END ENDM ORG\0"
-                OPS     C.DIR,10,0,"DATA D\0"
-                WORD    0
 
 ETAB            WORD    EM0*2,EM1*2,EM1*2,EM2*2,EM2*2,EM3*2,EM3*2,EM4*2
                 WORD    EM4*2,EM5*2,EM5*2,EM6*2,EM6*2,EM7*2,EM7*2,EM8*2
@@ -831,7 +1152,7 @@ EM11            TEXT    "NO END"
 EM12            TEXT    "TOO BIG FOR A PAGE"
 EM13            TEXT    "TABLES FULL "
 EM14            EQU     $
-MUSE            MSG     "ASM FILE ... (.AS), THE MODULE CALLED AFTER THE LAST\r\n"
+MUSE            MSG     "ASM FILE ... (.AS), THE MODULE CALLED AFTER THE LAST\r\n/L LISTS A FILE, /H: MAY LOAD HIGH\r\n"
 MWORDS          MSG     " WORDS\r\n"
 MERRS           MSG     " ERRORS\r\n"
 
@@ -1574,7 +1895,8 @@ DRES            JSX     KNOWN
                 JSX     EMIT
                 JMP     .L
 
-DLPOOL          JSX     LAY
+DLPOOL          CALL    LSTC            ; the card in front of its literals
+                JSX     LAY
                 JMP     CDONE
 
 ; A module goes where the loader puts it, so an ORG can only say where it
@@ -1611,14 +1933,21 @@ DSEG            JSX     LAY
 DEND            JSX     LAY
                 INC     ENDF
                 CALL    EXPR
-                LDW     EV
-                STW     ENTV
                 LDW     ES
                 STW     ENTS
                 LDW     EN
-                CMW     =1
-                JEQ     CDONE
-                LDW     =X.REL
+                JNZ     .L
+                LDW     EV              ; a zero says that it has none
+                STW     ENTV
+                JZ      CDONE
+                JMP     .E
+.L              CMW     =1
+                JNE     .E
+                LDW     EV
+                ORI     =X'8000'
+                STW     ENTV
+                JMP     CDONE
+.E              LDW     =X.REL
                 CALL    ERR
                 JMP     CDONE
 
@@ -1947,6 +2276,7 @@ LAY             SUBR
                 AND     =F.SEG
                 STW     ES
 .M3             JSX     EMITV
+                CALL    LSTL
                 LDX     .N
                 LDW     *0
                 JMP     .M
@@ -3273,6 +3603,31 @@ ESC             SUBR
                 LDW     .T
                 EXIT    ESC
 .T              WORD    0
+
+; The mnemonics, in groups whose values go up by steps.
+OPS             MACRO   CLASS,FIRST,STEP,NAMES
+                WORD    CLASS,FIRST,STEP
+                STR     NAMES
+                ENDM
+OPTAB           OPS     C.MEM,X'1000',X'1000',"JMP JSX STB CMB LDB STX STW LDW LDX ADD SUB ORI ORE AND CMW\0"
+                OPS     C.SKP,0,1,"HLT\0"
+                OPS     C.NIB,X'0010',X'0010',"INR ENB DSB\0"
+                OPS     C.NON,X'0040',X'0010',"SLM SGM CEX CXE\0"
+                OPS     C.NIB,X'0080',X'0010',"SML SMU\0"
+                OPS     C.NON,X'00A0',X'0010',"MSK UNM\0"
+                OPS     C.NON,X'0100',X'0010',"CLR CMP INV CAX CXA\0"
+                OPS     C.DIO,X'0200',X'0100',"DIN DOT\0"
+                OPS     C.LIT,X'0400',X'0100',"IXS DXS LLB CLB\0"
+                OPS     C.SKP,X'0400',X'0100',"SXP SXM\0"
+                OPS     C.SKP,X'0800',X'0010',"SAZ SAP SAM SAO SLS SXE SEQ SNE SGR SLE SNO SSE SS0 SS1 SS2 SS3\0"
+                OPS     C.NON,X'0900',0,"NOP\0"
+                OPS     C.NIB,X'0900',X'0010',"SRA SLA SRAD SLAD\0"
+                OPS     C.NIB,X'0A00',X'0010',"SRL SLL SRLD SLLD SRC SLC SRCD SLCD SRLL SLLL SRLR SLLR SRCL SLCL SRCR SLCR\0"
+                OPS     C.TWO,X'0B0F',X'0100',"MPY DIV\0"
+                OPS     C.DIR,0,1,"TRUE FALS ENDC MACRO LIBR EQU SUBR EXIT EXCH SMB\0"
+                OPS     C.DIR,10,1,"WORD BYTE TEXT STR RES LPOOL SEG END ENDM ORG\0"
+                OPS     C.DIR,10,0,"DATA D\0"
+                WORD    0
 
 ; ---------------------------------------------------------------- the cells
 ABUF            WORD    0               ; the arguments being passed,

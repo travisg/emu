@@ -22,8 +22,15 @@ to the byte. The sessions run side by side:
   * a deck of mistakes: every card asm703.py refuses has to be complained
     of, with the message expected of it, and no module written;
   * use: a program assembled and run, its source on the data platter and
-    the API on the system's; one assembled behind the prompt; a Ctrl-C;
+    the API on the system's; the same marked to load high; COPY keeping the
+    mark and DIR showing it; one assembled behind the prompt; a Ctrl-C;
     and the pool's free words the same afterwards.
+
+The utilities, the test modules, the shell and EDIT are listed as well (/L),
+and the listing has to be the one asm703.py's -l prints for the same file, but
+for the text of the literals, which it leaves out, and the cards that are only a
+comment, which it has: with them its cards are the source, line for line. And every
+other one is marked as one that may load high (/H), which only those may be.
 
 A deck is never given the name of a program already on its platter, so a
 module that is there was written by the session, and the paper has to say
@@ -35,7 +42,8 @@ asm703.py is given the originals, so the squeezing is tested too.
 Negative controls, each of which must FAIL: ASM_CONTROL=bytes (a location in
 a byte reference not doubled), =part (a library part never asked for a
 second time), =again (a block of the heap begun without a macro being told
-where it goes on), =quiet (mistakes complained of and the module written all
+where it goes on), =list (literals not listed on lines of their own), =high (a
+module marked with no /H), =quiet (mistakes complained of and the module written all
 the same).
 """
 
@@ -71,6 +79,8 @@ CONTROLS = {
     'bytes': ('.N2             LDW     BYT ', '.N2             CLR             '),
     'part': ('                CMW     =F.REF\n                JNE     .NX\n', '                JMP     .NX\n'),
     'again': ("                LDW     =X'FFFE'\n                STW     *0\n", "                LDW     =X'FFFF'\n                STW     *0\n"),
+    'list': ('                CALL    LSTL\n', ''),
+    'high': ('OMODE           WORD    1 ', 'OMODE           WORD    3 '),
     'quiet': ('                INC     NERR\n', ''),
 }
 
@@ -108,13 +118,15 @@ DECKS = {
                   for u in ('type', 'copy', 'del', 'ren', 'squish', 'dump', 'put', 'dir')],
     'modules': [behind('ASMT', 'asmt.asm')] + [behind(m.upper(), m + '.asm')
                                                for m in ('hello', 'nap', 'blip', 'hog', 'far', 'dskt', 'fst', 'plat')]
-               + [{'LONG': LONG}],
+               + [{'LONG': LONG}, {'NOADDR': 'X       WORD    1\n        END     0\n'}],
     'shell': [behind('SHELL2', 'shell.asm')],
     'basic': [BASIC],
     'fbasic': [FBASIC],
     'edit': [behind('EDIT', 'util/edit.asm')],
     'itself': [behind('ASM2', 'util/asm.asm')],
 }
+
+LISTED = ('utilities', 'modules', 'shell', 'edit')
 
 # Cards ASM has to complain of, and what of. The ones marked are mistakes to
 # it and not to asm703.py, as util/asm.asm's header says.
@@ -176,13 +188,33 @@ def tool(*argv):
 
 
 def host(files, workdir):
-    """asm703.py's module for a deck, or None, and what it said."""
+    """asm703.py's module for a deck, or None, and what it said; its listing
+    is left in host.lst."""
     out = os.path.join(workdir, 'host.obj')
-    r = subprocess.run([sys.executable, ASM703, *files, '--object', out], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, ASM703, *files, '--object', out, '-l', os.path.join(workdir, 'host.lst')],
+                       capture_output=True, text=True)
     if r.returncode:
         return None, r.stderr
     with open(out, 'rb') as f:
         return f.read(), r.stderr
+
+
+def listed(text):
+    """A listing's lines, as far as the two assemblers are to agree."""
+    lines = []
+    for line in text.split('\n'):
+        words, card = line[:26], line[26:].expandtabs(8)
+        if re.match(r' {32}; =', card):
+            card = ''
+        lines.append((words + card).rstrip())
+    return lines
+
+
+def host_listing(workdir):
+    """The last file's part of host.lst."""
+    with open(os.path.join(workdir, 'host.lst'), encoding='latin-1') as f:
+        text = f.read().partition('\nsymbols:\n')[0]
+    return listed(re.split(r'(?m)^ {26}; ==== .*\n', text)[-1].removesuffix('\n'))
 
 
 class Session:
@@ -254,6 +286,27 @@ class Session:
             n = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
             raise Failed('%s: byte %d of %d is not asm703.py\'s' % (name, n, len(want)))
 
+    def check_listing(self, name, source):
+        got, want = self.file(name + '.LS'), host_listing(self.workdir)
+        if got is None:
+            raise Failed('%s: no listing' % name)
+        if re.search(rb'[\x00-\x7f]|[^\r\x8d]\x8a', got):
+            raise Failed('%s: a listing not as REX keeps its text' % name)
+        got = listed(bytes(c & 0x7f for c in got).decode('latin-1').replace('\r\n', '\n').removesuffix('\n'))
+        with open(source, encoding='latin-1') as f:
+            cards = [line.rstrip().expandtabs(8) for line in f.read().removesuffix('\n').split('\n')]
+        if [line[26:] for line in got if line[26:27] != '+' and (line[26:] or not line)] != cards:
+            raise Failed('%s: the cards of its listing are not the source' % name)
+        got = [line for line in got if line and not re.match(r" {26}( *;|[*'])", line)]
+        if got != want:
+            n = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+            raise Failed('%s: line %d of the listing is %r, not %r' % (name, n + 1, got[n:n + 1], want[n:n + 1]))
+
+    def high(self):
+        """The programs on the platter that are marked as ones that may load high."""
+        r = subprocess.run([sys.executable, FS703, self.image], capture_output=True, text=True, check=True)
+        return set(re.findall(r'(\w+)\.RX\b.*\bH\b', r.stdout))
+
     def close(self):
         emu = self.emu
         if emu.child.poll() is None:
@@ -277,8 +330,8 @@ def session(workdir, asm, sources, papers, data=None):
         s.close()
 
 
-def assemble(workdir, asm, decks, papers):
-    sources = {}
+def assemble(workdir, asm, decks, papers, lists):
+    sources, marked = {}, set()
     for deck in decks:
         for name, source in deck.items():
             if '\n' in source:
@@ -287,12 +340,18 @@ def assemble(workdir, asm, decks, papers):
                     f.write(source)
         sources.update(squeezed(deck))
     with session(workdir, asm, sources, papers) as s:
-        for deck in decks:
+        for n, deck in enumerate(decks):
             name = list(deck)[-1]
             want, said = host(list(deck.values()), workdir)
             if want is None:
                 raise Failed('asm703.py refuses %s: %s' % (name, said))
-            s.check(name, s.say('ASM ' + ' '.join(deck)), want)
+            options = ('/L' if lists else '') + ('' if n % 2 else ' /h')
+            s.check(name, s.say('ASM ' + ' '.join(deck) + options), want)
+            marked |= {name} if '/h' in options else set()
+            if lists:
+                s.check_listing(name, deck[name])
+            if s.high() - {'ASM', 'SHELL'} != marked:
+                raise Failed('%s: marked as going high are %s' % (name, ' '.join(sorted(s.high()))))
     return len(decks)
 
 
@@ -345,6 +404,13 @@ def mistakes(workdir, asm, papers):
                 raise Failed('%s: %s' % (name, said))
         if 'NO SUCH FILE' not in s.say('ASM API NOPE') or 'ASM FILE' not in s.say('ASM'):
             raise Failed('ASM without its files')
+        for wrong in ('ASM /L API', 'ASM API/X', 'ASM API /'):
+            if 'ASM FILE' not in s.say(wrong):
+                raise Failed('%s was taken' % wrong)
+        s.say('ASM API/l MAC LIB BAD/L')        # the listing is there, whatever is wrong
+        paper = (s.file('BAD.LS') or b'').translate(bytes(n & 0x7f for n in range(256))).decode('latin-1')
+        if not re.search(r'K\.OPEN +EQU', paper) or 'BAD     LDW     NOPE' not in paper or 'SUBR' in paper:
+            raise Failed('the listing of two files, one of them mistakes: %r' % paper[-300:])
         for name in ['BAD', 'NOPE'] + [name for name, _, _ in WRONG]:
             if s.file(name + '.RX') is not None:
                 raise Failed('a module was written for ' + name)
@@ -359,11 +425,26 @@ def use(workdir, asm, papers):
     with open(path, 'wb') as f:         # as PUT leaves a file: bit 7, and carriage returns
         f.write(crlf.encode('latin-1'))
     want, _ = host([API, hello], workdir)
-    with session(workdir, asm, squeezed(BASE), papers, data={'HELLO': hello, 'TYPED': path}) as s:
+    with session(workdir, asm, {**squeezed(BASE), 'COPY': here('util/copy.asm'), 'DIR': here('util/dir.asm')},
+                 papers, data={'HELLO': hello, 'TYPED': path}) as s:
         free = s.say('MEM')
-        s.check('HELLO', s.say('ASM API HELLO'), want)
-        if not re.search(r'HELLO FROM WORD \d+', s.say('HELLO')):
-            raise Failed('the HELLO assembled here did not run')
+        for high in (False, True):
+            s.check('HELLO', s.say('ASM API HELLO' + ' /H' * high), want)
+            m = re.search(r'HELLO FROM WORD (\d+)', s.say('HELLO'))
+            if not m or (int(m[1]) >= 0x4000) != high:
+                raise Failed('the HELLO assembled here%s: %s' % (' to load high' * high, m and m[0]))
+        # COPY keeps the mark, and DIR says which have it
+        s.say('ASM API MAC LIB COPY')
+        s.say('ASM API MAC LIB DIR/L')          # off unit 0, and listed on the data unit
+        s.say('COPY HELLO.RX HI.RX')
+        s.say('COPY DIR.RX DIR2.RX')
+        if s.high() != {'ASM', 'SHELL', 'HELLO', 'HI'}:
+            raise Failed('after COPY those marked are %s' % ' '.join(sorted(s.high())))
+        said = s.say('DIR 0:')
+        if not re.search(r'\nHI\.RX \d+ HIGH\r', said) or not re.search(r'\nDIR2\.RX \d+\r', said) or 'DIR.LS' in said:
+            raise Failed('DIR of the marks: %r' % said)
+        if not re.search(r'\nDIR\.LS \d+\r', s.say('DIR')):
+            raise Failed('the listing is not on the data unit')
         s.say('START ASM API TYPED')
         s.wait(re.compile(rb'TYPED\.RX \d+ WORDS\r'))
         if s.file('TYPED.RX') != want:
@@ -375,7 +456,7 @@ def use(workdir, asm, papers):
         s.wait(PROMPT)
         if s.say('MEM').split('MEM')[1] != free.split('MEM')[1]:
             raise Failed('the pool did not get its words back: %s' % s.say('MEM'))
-    return 4
+    return 9
 
 
 def run(name, asm):
@@ -385,7 +466,7 @@ def run(name, asm):
     with tempfile.TemporaryDirectory(prefix='rex-asm-') as workdir:
         try:
             if name in DECKS:
-                return name, assemble(workdir, asm, DECKS[name], papers), None, papers
+                return name, assemble(workdir, asm, DECKS[name], papers, name in LISTED), None, papers
             return name, {'together': together, 'mistakes': mistakes, 'use': use}[name](workdir, asm, papers), None, papers
         except Exception as e:
             said = str(e) if isinstance(e, Failed) else traceback.format_exc()

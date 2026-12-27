@@ -261,7 +261,8 @@ LDSEGB          SUBR
                 CAX
                 LDW     *0
                 EXIT    LDSEGB
-LDEND           JSX     LDGETW          ; END: the entry, relocated
+LDEND           JSX     LDGETW          ; END: the entry, relocated; its top bit
+                AND     =X'7FFF'        ; only says that it is an address
                 ADD     LDBASE
                 STW     LDEXEC
                 LDW     LDNSG

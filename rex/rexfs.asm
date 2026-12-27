@@ -696,6 +696,11 @@ FBOC2           JSX     FDNORM
                 LDW     FDN0
                 STW     *DE.CNT
 .H3             LDX     FNPTR
+                LDW     *4              ; a module that may load high?
+                AND     =2
+                SLL     7
+                ORI     =DK.TENT
+                STW     FOBN
                 LDW     *0
                 STW     FDN0
                 LDW     *1
@@ -715,7 +720,7 @@ FBOC2           JSX     FDNORM
                 STW     *3
                 CLR
                 STW     *DE.LST
-                LDW     =DK.TENT
+                LDW     FOBN
                 STW     *DE.FLG
                 LDW     *DE.SEC
                 STW     FDN0
@@ -905,7 +910,9 @@ FBCLOS          SUBR
                 STW     *DE.CNT
                 LDW     FCL
                 STW     *DE.LST
-                LDW     =DK.FILE
+                LDW     *DE.FLG         ; what it may do stays with it
+                AND     =DF.HIGH
+                ORI     =DK.FILE
                 STW     *DE.FLG
                 LDW     FCR
                 JNZ     .CR1

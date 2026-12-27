@@ -122,18 +122,8 @@ COUNT = 9000
 LINE = 'ADDING UP WHILE THIS PRINTS '
 
 MAIN = '''\
-FIOT    RES     8
-SIZE    DATA    %(size)d
-TWO     DATA    2
-COUN    DATA    %(count)d
-SUM     DATA    0
-OUT     RES     2
-LINE    DATA    %(line)s
-DIGIT   DATA    X'B0'
-NINE    DATA    X'B9'
-SEVEN   DATA    7
-XF      DATA    X'F'
-; OPEN, DOIO, STAT are X-RAY's, at 42, 44 and 46
+; The entry is the module's first word. OPEN, DOIO, STAT are X-RAY's, at 42,
+; 44 and 46.
 START   SML     0
         JSX     X'42',FIOT,LINE,SIZE,3,X'E',0
         SML     0
@@ -157,6 +147,17 @@ CALL2   JSX     CALL1
         JSX     X'46',FIOT
         SML     0
         JMP     X'40'
+FIOT    RES     8
+SIZE    DATA    %(size)d
+TWO     DATA    2
+COUN    DATA    %(count)d
+SUM     DATA    0
+OUT     RES     2
+LINE    DATA    %(line)s
+DIGIT   DATA    X'B0'
+NINE    DATA    X'B9'
+SEVEN   DATA    7
+XF      DATA    X'F'
 ; the next two digits of SUM, low half first as they come
 HEX     SUBR
         JSX     NIBBLE
@@ -179,8 +180,8 @@ NIBBLE  SUBR
         END     START
 '''
 PART = '''\
-; ACR plus the numbers from COUN down to 1. END names word 0, which is how
-; a module says it has no address to start at.
+; ACR plus the numbers from COUN down to 1. END 0 is how a module says it has
+; no address to start at.
 ONE     DATA    1
 TOTL    SUBR
         STW     SUM
@@ -198,7 +199,7 @@ LOOP    LDW     SUM
         EXIT    TOTL
 SUM     DATA    0
 LEFT    DATA    0
-        END     ONE
+        END     0
 '''
 
 # M.OPENR's value in an end action, the way back into the interrupt service

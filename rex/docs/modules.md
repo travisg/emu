@@ -11,7 +11,9 @@ module must fit one 2048-word page (one 1024-word byte page if it
 byte-addresses directly); a data word holding an address is relocated as a
 whole; and an absolute address -- a kernel entry, an exported cell -- is
 reached only through a page selection in front of it, since the module's
-own page is not known until it is placed.
+own page is not known until it is placed. The word behind the end code is the
+entry with its top bit set, so that the first word can be one; a module that is
+only for others to call says `END 0`, and that word is zero.
 
 A module of more than a page is several segments, a `SEG` card in the
 source between one and the next -- up to four. Each is a page's worth at
@@ -126,9 +128,10 @@ not 1,024, so that two of these tasks fit below word X'4000'.
 
 `util/asm.asm` is `ASM`, which assembles a module under REX and writes what
 `asm703.py --object` writes, byte for byte; its header is the reference for
-how it works and what it leaves out. It is three segments, each with some
-400 words of its page to spare: the files, the object text and the
-messages; the cards; the macros, the expressions and the symbols.
+how it works and what it leaves out. It is three segments: the files, the
+listing, the object text and the messages; the cards; the macros, the
+expressions, the symbols and the table of mnemonics. They have some 280, 360
+and 150 words of their pages to spare.
 
 What it knows of a deck is on a heap of its own, blocks of 2,000 words
 asked of the pool as they are wanted, above word X'4000' while there is
@@ -140,6 +143,11 @@ opcode or to the object format in `asm703.py` is made here as well. The
 source keeps to what it can read itself -- names of nine characters, no
 name below a `TRUE` that tests it -- since assembling itself is one of its
 tests, and so do `rexmac.asm`, `rexlib.asm` and `rexapi.asm`.
+
+A listing (`/L`) is `asm703.py -l`'s for that file, and the test holds it to
+that. A card is printed when the next is asked for (`LSTC`), which is when all
+its words are known, `OBJW` having kept the first four; a pool's literals are
+printed as they are laid down.
 
 ## The editor
 

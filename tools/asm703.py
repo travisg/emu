@@ -28,7 +28,8 @@ not use. It produces two things, and a third for the decks that come after:
         03  a page selection of a location: one word, the address, and
             the loader builds the SML/SMU from where the module lands
         04  a reserved run: one word, the count
-        06  the end, with one word naming the entry
+        06  the end, with one word naming the entry, its top bit set -- or
+            zero, from END 0, for a module that has none
         0A  the module's size in words, first of all; 0B the same for a
             module that byte-addresses directly and so must sit inside
             one 1024-word byte page rather than one 2048-word page
@@ -1999,14 +2000,16 @@ def _assemble_deck(statements, origin, relocatable, errors):
             elif op == 'END':
                 if relocatable:
                     # The entry is the one address the loader hands the
-                    # executive, so a module's END must name it.
+                    # executive, so a module's END must name it, or say
+                    # with a zero that there is none.
                     if not arg:
-                        raise AsmError(lineno, 'a module\'s END must name its entry')
+                        raise AsmError(lineno, 'a module\'s END must name its entry, or be END 0 for none')
                     entry, cnt = Expr(arg, symbols, addr, lineno, counts).reloc()
                     n, entry_seg = locate(lineno, cnt, arg.strip())
-                    if n != 1:
+                    if n == 1:
+                        entry = ENTRY | entry & ((1 << SEG_SHIFT) - 1)
+                    elif n or entry:
                         raise AsmError(lineno, f'entry {arg.strip()!r} is not a location in the module')
-                    entry &= (1 << SEG_SHIFT) - 1
                 elif arg:
                     # where an absolute tape says to start (see absolute_tape)
                     start = Expr(arg, symbols, addr, lineno, counts).value()
@@ -2161,6 +2164,10 @@ def _assemble_deck(statements, origin, relocatable, errors):
 # a checksum, which is one 47-word disc sector.
 RECORD_DATA = 92
 
+# The top bit of an END's word: it is an address. SYM I sets it, and the 1968
+# loader takes a word of zero to say that there is none.
+ENTRY = 0x8000
+
 
 def object_stream(r):
     """The loader text for a module at base 0, framed into records, from
@@ -2214,7 +2221,8 @@ def object_stream(r):
                 for a in range(addr, run):
                     out += core[a].to_bytes(2, 'big')
             addr = run
-    relocate(r['entry_seg'])
+    if r['entry']:
+        relocate(r['entry_seg'])
     out += bytes([0x06]) + r['entry'].to_bytes(2, 'big')
 
     records = bytearray()

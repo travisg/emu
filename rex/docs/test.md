@@ -143,7 +143,9 @@ a platter of its own, assembling with `ASM` every module there is a source of
 `ASM`'s heap. Each module has to be `../tools/asm703.py`'s to the byte. Three
 are made at once, in more core than there is, and have to come out the same;
 a deck of mistakes has to have each complained of and leave no module; and a
-program assembled there is run. Its module doc lists the negative controls,
+program assembled there is run. The listings of the utilities, the test modules,
+the shell and the editor are held to `asm703.py -l`'s and to the source, and the
+marks of `/H` to the directory. Its module doc lists the negative controls,
 run as `ASM_CONTROL=bytes make -C rex asm-test`.
 
 ## The editor's

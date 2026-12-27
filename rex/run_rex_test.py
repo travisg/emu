@@ -1509,8 +1509,8 @@ def verdict(paper):
         ('help: where the programs are', line(rb'^ANY OTHER WORD RUNS THE PROGRAM OF THAT NAME\. DIR 0: LISTS THEM\.$')),
         ('echo', line(rb'^SHELL OUTPUT OK')),
         ('unknown command', line(rb'^WHAT')),
-        ('directory: hello', line(rb'^HELLO\.RX \d+$')),
-        ('directory: basic', line(rb'^BASIC\.RX \d+$')),
+        ('directory: hello, which may load high', line(rb'^HELLO\.RX \d+ HIGH$')),
+        ('directory: basic, which may not', line(rb'^BASIC\.RX \d+$')),
         ('directory: the free sectors', line(rb'^\d+ SECTORS FREE')),
         # RUN's hello has the printer to itself. START's prints behind the
         # prompt, a character at a time into whatever else is printing, so

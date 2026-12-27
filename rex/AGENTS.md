@@ -38,7 +38,7 @@ This file is what a change here needs. The rest of the reference is in
   page 1 from X'800', the pool from X'1000' to X'6FFF' with its fence at
   X'4000', the filesystem from X'7000', the swapper and `K.NAME` from
   X'7800', and the node arena from X'7E00'.
-- **Room.** Page 0 has 149 words left, page 1 1,255 before X'1000',
+- **Room.** Page 0 has 149 words left, page 1 1,253 before X'1000',
   where the pool begins, and the top of core 190 in front of the node
   arena; `build/rex.lst` shows where each ends. Running over one fails the
   build -- "assembled twice" at `rexload.asm`'s `ORG` for page 0, a `RES`
@@ -171,8 +171,8 @@ Tasks and the pool:
   and what a task asks for comes from below it unless the task asks
   otherwise (`K.ALLHI`, `K.ALHIW`), which is a promise to compare no byte
   addresses in what it gets. A module is loaded above the fence only if
-  its directory entry says it may be (`fs703.py --add-high`): everything
-  here but BASIC, whose interpreter walks its own tables and its workspace
+  its directory entry says it may be (`fs703.py --add-high`, `ASM`'s `/H`):
+  everything here but BASIC, whose interpreter walks its own tables and its workspace
   by byte address, so BASIC has the core below the fence to itself and two
   sessions fit there beside each other.
 

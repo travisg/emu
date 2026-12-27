@@ -19,7 +19,10 @@ A new file replaces an older one of its name when it is closed, not
 before, and only if all of it went in: a channel that has refused a
 character -- the file filled its half of the hole -- refuses the rest,
 and closing it gives the sectors back and answers with the refusal, the
-older file still there. A system file -- the kernel's, the swap file --
+older file still there. A name opened with a 3 and not a 1 is written as a
+module that may load above word X'4000', the mark `fs703.py --add-high` makes
+(`DF.HIGH`): `ASM` does it for `/H`, and `COPY` for a file that has it. A system
+file -- the kernel's, the swap file --
 is not deleted, renamed or written over, by the kernel's calls or by the
 host's tools short of `fs703.py --sys`. Names are upper case: the shell
 folds what it is typed, and BASIC folds the name it is given.

@@ -1,7 +1,8 @@
 ; vim: ts=8:sw=8:expandtab:
 ;
 ; DIR [unit:] -- a platter's directory, a line to a file -- its name, its
-; type and how many sectors it has -- and then the sectors that are free.
+; type, how many sectors it has, and HIGH if it is a program that may load above
+; word X'4000' -- and then the sectors that are free.
 ; The platter is the data unit unless one is named: DIR 0: is the one REX
 ; runs from, whose programs are what a bare word at the prompt runs.  The
 ; entries come a call at a time (K.DIRNT), each with the disc claimed only
@@ -41,7 +42,12 @@ DIR             JSX     L.ARGS
                 JSX     L.PUTC
                 LDW     DENT+2+DE.CNT   ; ...and sectors
                 JSX     L.DEC
-                JSX     L.NL
+                LDW     DENT+2+DE.FLG
+                AND     =DF.HIGH
+                JZ      .NL
+                LDW     =DHIGH
+                JSX     L.MSG
+.NL             JSX     L.NL
 .N              LDW     DENT+1
                 ADD     =1
                 STW     DENT+1
@@ -85,5 +91,6 @@ DFREE           WORD    0               ; sectors in holes
 DP              WORD    0               ; DPRN's cursor, count and word
 DN              WORD    0
 DW              WORD    0
+DHIGH           MSG     " HIGH"
 DSFR            MSG     " SECTORS FREE\r\n"
                 END     DIR

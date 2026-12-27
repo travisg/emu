@@ -1031,6 +1031,14 @@ def segments():
         check(name + ' (no warnings)', not warnings_of(obj), warnings_of(obj))
         return obj, entry, sizes, byte_pages
 
+    # The END's word: an address has its top bit set, so that the first word
+    # can be the entry, and zero is a module that has none.
+    for end, word in (('GO', 0x8000), ('GO+1', 0x8001), ('0', 0)):
+        r = build('GO      HLT\n        HLT\n        END     %s\n' % end, relocatable=True)
+        check('END %s in a module' % end, not isinstance(r, asm703.AsmErrorList) and r['entry'] == word
+              and b'\x06' + word.to_bytes(2, 'big') + b'\0' in asm703.object_stream(r),
+              errors_of(r) if isinstance(r, asm703.AsmErrorList) else hex(r['entry']))
+
     for bases in ([0x1100, 0x4200], [0x4780, 0x1040], [0x1000, 0x1010]):
         got = placed('a module of two segments, placed at %s' % ', '.join('%#x' % b for b in bases),
                      SEGMENTS, bases)
@@ -1120,6 +1128,9 @@ BYTES   TEXT    "ABCD"
         r = build(deck, relocatable=True)
         got = warnings_of(r)
         check(name, not errors_of(r) and len(got) == 1 and want in got[0], (errors_of(r), got))
+
+    for end, why in (('1', 'not a location'), ('', 'or be END 0')):
+        refused('a module\'s END %s' % (end or 'by itself'), 'GO      HLT\n        END     %s\n' % end, why)
 
     two = 'ONE     HLT\nCELL    WORD    1\n        SEG\nTWO     %s\n        HLT\nMINE    WORD    CELL\n        END     ONE\n'
     refused('a reference into another segment with no page selected', two % 'LDW     CELL',

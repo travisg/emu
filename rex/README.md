@@ -158,7 +158,7 @@ The utilities are programs on the disc:
 
 | program | what it does |
 |---|---|
-| `DIR [unit:]` | a platter's directory: name, type, sectors, then what is free |
+| `DIR [unit:]` | a platter's directory: name, type, sectors, `HIGH` for a program that may load above word X'4000', then what is free |
 | `TYPE name` | print a file |
 | `PUT name` | the keyboard into a file, until ESC (the Model 33's ALT MODE) |
 | `COPY from to` | copy a file |
@@ -334,13 +334,14 @@ DEL.RX 223 WORDS
 `API.AS` is the kernel's interface, `MAC.AS` the macros and `LIB.AS` the
 library, which are on the platter with `HELLO.AS` to try it on; the sources
 of the utilities are in `util/`, and `fs703.py --add DEL.AS util/del.asm` puts
-one on a platter. A source is written there or with `EDIT`. A file with no unit in front is looked for on the data unit and then
-on unit 0, so the three are found from either.
+one on a platter. A source is written there or with `EDIT`. A file with no unit
+in front is looked for on the data unit and then on unit 0, so the three are
+found from either.
 
 It is the language of `../tools/asm703.py`, macros, literals, local labels,
 library parts, segments and all, and makes the same program from the same
-source, to the byte. What it leaves out -- listings, warnings, names of more
-than nine characters -- is at the top of `util/asm.asm`, which it
+source, to the byte. What it leaves out -- warnings, names of more than nine
+characters -- is at the top of `util/asm.asm`, which it
 can assemble too. A mistake is printed with its file, its line and the card,
 and then no program is written:
 
@@ -350,6 +351,24 @@ DEL.AS 10 UNDEFINED
 1 ERRORS
 ```
 
+`/L` behind a file's name lists that file, in one called after the program:
+`ASM API MAC LIB DEL/L` makes `DEL.LS`, for `TYPE DEL.LS` or the editor. It has
+the address and the words of each card, a `+` in front of the cards a macro
+made, and it is there when there were mistakes too:
+
+```
+00C1  80DD                .GO             LDW     =DNAM
+                                          CALL    K.DELET
+00C2  0080                +               SMB     K.DELET
+00C3  202D                +               JSX     K.DELET
+```
+
+`/H` behind any of the names marks the program as one that may be loaded above
+word X'4000', which leaves the core below it to BASIC. It is a promise: a byte
+address up there is negative to this machine, so the program must compare no two
+of them ([AGENTS.md](AGENTS.md), "The rules"). `COPY` keeps the mark and `DIR`
+shows it, as `HIGH`. Without it a program is loaded below.
+
 At the machine's own speed `HELLO` takes about fifteen seconds and `DEL` half
 a minute. A file is read a character at a time and at least twice over, so
 its comments cost time: `squeeze.py` takes them out, and has out of the
@@ -357,9 +376,7 @@ platter's three.
 
 The program goes on unit 0, where `RUN` looks for one, unless the last file's
 name has a unit in front, and unit 0 is `rex.img`, which `make bootdisc` makes
-afresh: keep the source on the data platter. It loads below word X'4000', in
-the core that BASIC needs, since only `fs703.py --add-high` can mark a program
-as one that need not.
+afresh: keep the source on the data platter.
 
 ## More terminals
 

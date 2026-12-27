@@ -517,7 +517,9 @@ K.OPEN          JMP     KOPEN           ; ACR = a name: four words of it, then t
                                         ; unit in the high byte -- 0 to 3, or
                                         ; X'80' for a program's on unit 0 and any
                                         ; other file's on the data unit -- and
-                                        ; zero to read or one to write in the low
+                                        ; zero to read or one to write in the low,
+                                        ; or three to write a module that may load
+                                        ; above X'4000' (DF.HIGH)
                                         ; -> a channel, or E.  E.PROT to write
                                         ; under a system file's name
 K.GETC          JMP     KGETC           ; ACR = a channel -> the next character,

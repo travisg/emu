@@ -1,6 +1,7 @@
 ; vim: ts=8:sw=8:expandtab:
 ;
-; COPY from to -- a file, again, under another name.
+; COPY from to -- a file, again, under another name.  A program that may load
+; above word X'4000' may still.
 
 COPY            JSX     L.ARGS
                 LDW     =CFROM
@@ -17,7 +18,13 @@ COPY            JSX     L.ARGS
                 CALL    K.OPEN
                 JMI     .ERR
                 STW     CIN
-                LDW     =1              ; ...and one to write
+                LDW     =CFROM
+                CALL    K.LOOK
+                JMI     .ERR
+                LDW     CFROM+DE.FLG
+                AND     =DF.HIGH
+                SRL     7
+                ORI     =1              ; ...and one to write
                 ORI     CTO+4
                 STW     CTO+4
                 LDW     =CTO
@@ -40,7 +47,7 @@ COPY            JSX     L.ARGS
 .ERR            JSX     L.ERR
                 JMP     L.EXIT
 
-CFROM           WORD    0,0,0,0,0
+CFROM           WORD    0,0,0,0,0,0,0,0 ; and what K.LOOK says of it
 CTO             WORD    0,0,0,0,0
 CIN             WORD    0               ; the channel read from
 COUT            WORD    0               ; and the one written to, times 256
