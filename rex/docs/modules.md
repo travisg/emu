@@ -112,8 +112,10 @@ BASIC with floating point is `fbasic.obj`, and `RUN FBASIC` loads it: the
 same glue and interpreter, assembled with `FLOAT` set, behind the arithmetic,
 which is a segment of its own. `fbrex.asm` is its wrapper. The arithmetic is
 `../test/703/mlib.asm`, Raytheon's, and `fpbas.asm`, what BASIC needs around
-it, 2,046 words together, so there are two to spare in that page and
-anything more has to go in the other, which has 97, or in a third segment. A
+it, 1,934 words together, so there are 114 to spare in that page and 97 in
+the other; anything more needs a third segment. It multiplies and divides
+with the machine's multiply/divide option, `M.HARD` 1; the shifts that do it
+without are 112 words more. A
 module of more than 1,024 words cannot refer to its own bytes directly, and
 one has no page to name in local mode, so `mlib.asm` is assembled with
 `M.MOD` 1: Raytheon's code but for how a shift is planted and two tables are

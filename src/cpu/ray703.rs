@@ -788,8 +788,10 @@ impl Cpu703 {
     /// implemented here as a magnitude test on the dividend's high half.
     /// Read literally, signed |IXR| would flag every small negative dividend
     /// (-5 has IXR = FFFF), which no divider that divides magnitudes does.
-    /// One real edge stays: a quotient of exactly -2^15 is representable but
-    /// still trips the pretest, on this reading and on the 706's alike.
+    /// The 704's divider does the same: it complements a negative dividend,
+    /// both halves of it, ahead of the trial subtraction that is its test
+    /// (704 technical manual 4-342 to 4-350). So a quotient of exactly -2^15,
+    /// though it would fit, overflows.
     /// A divide that goes through leaves the flag reset (704 technical
     /// manual 4-299; 6-3 says only when it is turned on).
     fn div(&mut self, bus: &mut dyn Bus) -> StepResult {

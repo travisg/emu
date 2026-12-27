@@ -27,6 +27,7 @@ B.ENTRY         EQU     START           ; where the program starts
 M.PAGE          EQU     X'800'          ; where mlib.asm goes,
 M.BASE          EQU     X'800'          ; and the page that is in
 M.MOD           EQU     0               ; which is not a module
+M.HARD          EQU     1               ; the machine can multiply and divide
 
 ; ------------------------------------------------------------- workspace
 W.LBUF          EQU     X'2000'         ; input line buffer, 40 words

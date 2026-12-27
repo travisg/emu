@@ -44,7 +44,7 @@ This file is what a change here needs. The rest of the reference is in
   build -- "assembled twice" at `rexload.asm`'s `ORG` for page 0, a `RES`
   below zero at the end of `rexrec.asm` for page 1 or of `rexname.asm`
   for the top of core. `SHELL.RX` has 223 words of its one page left and
-  BASIC's module 87; `FBASIC.RX`'s page of arithmetic has 2 and its
+  BASIC's module 87; `FBASIC.RX`'s page of arithmetic has 114 and its
   interpreter's 97.
 - **`shell.asm` is every terminal's shell,** the module `SHELL.RX`: the
   kernel loads the console's into `SHTCB` as it comes up (`SHBOOT` in

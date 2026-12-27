@@ -19,6 +19,7 @@ B.ENTRY         EQU     BASENT          ; the module's entry, for END
 M.PAGE          EQU     $               ; the arithmetic is first,
 M.BASE          EQU     0
 M.MOD           EQU     1               ; and in a module
+M.HARD          EQU     1               ; the machine can multiply and divide
 
 W.LBUF          EQU     0               ; input line buffer, 41 words
 W.LBUFSZ        EQU     79              ; typed bytes; byte 80 holds the CR

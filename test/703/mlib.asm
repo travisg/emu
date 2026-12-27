@@ -20,7 +20,15 @@
 ; It defines M.MOD too: 1 in a relocatable module, where there is no local
 ; mode to count from a page the loader has yet to choose, and the counts are
 ; planted a word at a time so that the module may be longer than those 1,024
-; words; 0 anywhere else. Raytheon's own instructions are the ones with 0.
+; words; 0 anywhere else.
+;
+; And M.HARD: 1 for the multiply/divide option, which MPYS, ACMY and DIVS then
+; use, the only places that multiply or divide; 0 to do it with shifts, for a
+; machine without. They give the same answers. Raytheon had a library of each
+; kind (Programming Note 19, August 1970), and its Math Library manual has the
+; hardware's three routines at 8, 12 and 16 words, which these are near; the
+; tape read here is the software one. With M.MOD and M.HARD 0 the instructions
+; are Raytheon's own.
 ;
 ; A number is three words: the exponent, excess X'80'; then a two's
 ; complement fraction of sixteen bits and fifteen more, the last word's top
@@ -1156,18 +1164,22 @@ EXIT.C          STW     MNT1
 LOWZ            LDW     MNT1
                 CMP
                 JMP     EXIT.C
+                TRUE    M.HARD=0
 ACMY            STX     RET1            ; MPYS, with MNT1 added in
                 CAX
                 LDW     MNT1
                 SXE
                 ADD     MNT2
                 JMP     MPYA
+                ENDC
 
 ; Constants and cells that the arithmetic shares.
 B0              DATA    X'8000'         ; bit 0
 M15R            DATA    X'7FFF'
 D1              DATA    X'0001'
+                TRUE    M.HARD=0
 D2              DATA    X'0002'
+                ENDC
 D255            DATA    X'00FF'
 F.1             DATA    X'0081'         ; 1.0: with the next two words, or 129 by itself
 B1              DATA    X'4000'
@@ -1197,6 +1209,7 @@ TMP9            DATA    X'0000'
 TM10            DATA    X'0000'
                 DATA    X'0000'
                 DATA    X'0000'
+                TRUE    M.HARD=0
 MPYS            STX     RET1            ; an integer product: A by MNT2, into MNT1 and MNT2, 15 bits in the low word
                 SAP
                 JMP     NEG.X
@@ -1338,6 +1351,42 @@ NEG.V           CXA
                 JMP     DIV1
 DIVO            LDW     TMP3            ; the quotient would not fit
                 JMP     DIVX
+                ENDC
+                FALS    M.HARD=0
+MPYS            STX     RET1            ; the same three by the multiply/divide option
+                MPY     MNT2
+                AND     M15R
+                STX     MNT1
+                JMP     DIVS2
+ACMY            STX     RET1
+                MPY     MNT2
+                AND     M15R
+                STX     MNT2
+                ADD     MNT1            ; into the low word, 15 bits and 15
+                LDX     MNT2
+                SNO
+                IXS     1               ; and a carry into the high word
+                NOP
+                STX     MNT1
+                AND     M15R
+DIVS2           STW     MNT2
+                JMP     RETE1
+DIVS            STX     RET1
+                STW     TMP3
+                LDX     MNT1
+                LDW     MNT2
+                SNO                     ; the 703 manual does not say that a
+                NOP                     ; divide clears the overflow
+                DIV     TMP3
+                SNO
+                JMP     DIVO
+                STX     MNT1
+                JMP     DIVS2
+DIVO            LDW     B0              ; the quotient would not fit: overflow,
+                CMP                     ; with A as it was
+                LDW     TMP3
+                JMP     RETE1
+                ENDC
 FLT             STX     RET1            ; an integer to a real, in the accumulator
                 LDX     *0
                 LDW     *0

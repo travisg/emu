@@ -8,12 +8,15 @@
 # https://opensource.org/licenses/MIT
 """Run the 703's floating point BASIC and hold it to the host's arithmetic.
 
-Two checks. The first needs no emulator: test/703/mlib.asm, assembled at
+Three checks. The first needs no emulator: test/703/mlib.asm, assembled at
 X'107', must be words 0107-05D8 of Raytheon's FORTRAN library, as
 test/703/disasm/fortlib.asm assembles -- the arithmetic BASIC calculates
-with is Raytheon's to the word.
+with is Raytheon's to the word. That is its software multiply and divide;
+the second check calls the three routines that BASIC has in their place, for
+the multiply/divide option, and the software ones with the same numbers, and
+everything they leave must be the same.
 
-The second types at the interpreter, over the debug port:
+The third types at the interpreter, over the debug port:
 
   * numbers read and printed, and errors, against the exact text;
   * the four operations, powers and functions over fixed and random
@@ -29,7 +32,8 @@ The teletype runs flat out, --fast-io; run_ray703_basic_test.sh is the test of
 the driver at the machine's own speed.
 
 Negative controls, each of which must FAIL: FBASIC_CONTROL=library (one word
-of mlib.asm's changed), =tens (a power of ten in the image a little off) and
+of mlib.asm's changed), =carry (the option's multiply and add without its
+carry), =tens (a power of ten in the image a little off) and
 =half (V.CINT and V.PRT round by a quarter instead of a half).
 """
 
@@ -57,9 +61,11 @@ LISTING = os.path.join(HERE, '703', 'fbasic.lst')
 ASM703 = os.path.join(ROOT, 'tools', 'asm703.py')
 LOG_FILE = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(HERE, 'ray703_fbasic_test.log')
 CONTROL = os.environ.get('FBASIC_CONTROL', '')
-CONTROLS = ('library', 'tens', 'half')
+CONTROLS = ('library', 'carry', 'tens', 'half')
 LIBRARY = (0x107, 0x5d8)            # the arithmetic in the FORTRAN library, first word and last
 TOLERANCE = 5e-9                    # past the rounding to eight digits: some five units of the fraction's last bit
+ROUTINES = ('MPYS', 'ACMY', 'DIVS')  # multiply; multiply and add; divide
+CALLS = 400                         # of each, in each build
 POWERS = 1e-7                       # e to a logarithm times y: the error of the product, times its size
 
 # What is typed behind PRINT, and exactly what comes back.
@@ -161,22 +167,31 @@ def assembled(argv, tmp, name):
         return {int(a, 16): int(w, 16) for a, w in (line.split()[:2] for line in f if line.strip())}
 
 
-def check_library(tmp):
-    """mlib.asm against the FORTRAN library's words."""
-    wrapper = os.path.join(tmp, 'mlib_wrap.asm')
+def library_deck(tmp, page, hard, change=None):
+    """The files that assemble mlib.asm alone at `page`; `change` is a pair, text and what to put for it."""
+    wrapper = os.path.join(tmp, 'mlib_wrap%d.asm' % hard)
     end = os.path.join(tmp, 'mlib_end.asm')
     mlib = os.path.join(HERE, '703', 'mlib.asm')
     with open(wrapper, 'w') as f:
-        f.write("M.PAGE          EQU     X'%X'\nM.BASE          EQU     0\nM.MOD           EQU     0\n" % LIBRARY[0])
+        for name, value in (('M.PAGE', page), ('M.BASE', page & ~0x7ff), ('M.MOD', 0), ('M.HARD', hard)):
+            f.write("%-16sEQU     X'%X'\n" % (name, value))
     with open(end, 'w') as f:
         f.write('                END\n')
-    if CONTROL == 'library':
+    if change:
         with open(mlib) as f:
             text = f.read()
+        if change[0] not in text:
+            raise Failed('mlib.asm has no %r to change' % change[0])
         mlib = os.path.join(tmp, 'mlib.asm')
         with open(mlib, 'w') as f:
-            f.write(text.replace("X'5A5D'", "X'5A5C'", 1))
-    mine = assembled([wrapper, mlib, end], tmp, 'mlib.map')
+            f.write(text.replace(*change, 1))
+    return [wrapper, mlib, end]
+
+
+def check_library(tmp):
+    """mlib.asm against the FORTRAN library's words."""
+    deck = library_deck(tmp, LIBRARY[0], 0, ("X'5A5D'", "X'5A5C'") if CONTROL == 'library' else None)
+    mine = assembled(deck, tmp, 'mlib.map')
     tape = assembled([os.path.join(HERE, '703', 'disasm', 'fortlib.asm')], tmp, 'fortlib.map')
     span = range(LIBRARY[0], LIBRARY[1] + 1)
     if sorted(mine) != list(span):
@@ -186,6 +201,69 @@ def check_library(tmp):
     if wrong:
         raise Failed('%d words of mlib.asm are not the library\'s, the first at %04X: %04X' % (len(wrong), wrong[0], mine[wrong[0]]))
     return len(span)
+
+
+def arguments(rng, name):
+    """A, MNT1 and MNT2 for one call: the ends of the range as often as the middle."""
+    def word(signed):
+        v = rng.choice([0, 1, 2, 0x3fff, 0x4000, 0x7fff] + [rng.randrange(0x8000) for _ in range(6)])
+        return -v & 0xffff if signed and rng.random() < .5 else v
+
+    if name == 'ACMY':                  # of low words, which have no sign
+        return word(False), word(False), word(False)
+    if name == 'MPYS':
+        return word(True), word(True), word(True)
+    a, high = word(True), word(True)
+    if a and rng.random() < .7:         # a quotient that fits
+        high = rng.randrange(min(a, 0x10000 - a)) * rng.choice((1, -1)) & 0xffff
+    return a, high, word(False)
+
+
+def check_routines(tmp):
+    """The multiply/divide option's MPYS, ACMY and DIVS against the shifting ones."""
+    left = []
+    for hard in (0, 1):
+        change = ('IXS     1               ; and a carry', 'IXS     0               ; and a carry') if hard and CONTROL == 'carry' else None
+        image = os.path.join(tmp, 'mlib%d.bin' % hard)
+        assembled(library_deck(tmp, 0x800, hard, change) + ['-o', image, '-l', image + '.lst'], tmp, 'mlib%d.map' % hard)
+        rng = random.Random(703)
+        emu = Emu.spawn([EMU_BIN, '-s', 'ray703', '-r', image, '--no-throttle', '--halt'])
+        try:
+            emu.load_symbols(image + '.lst')
+            value = emu.symbols.value
+            results = []
+            for name in ROUTINES:
+                at = value(name)
+                emu.writew(0x100, [0x0080 | at >> 10, 0x2000 | at & 0x7ff, 0])     # SMB, JSX and a halt
+                for _ in range(CALLS):
+                    a, high, low = arguments(rng, name)
+                    emu.writew(value('MNT1'), [high, low])
+                    for register, v in (('PC', 0x100), ('AC', a), ('OVF', 0), ('GLB', 1)):
+                        emu.set_reg(register, v)
+                    emu.run()
+                    emu.wait_stopped()
+                    results.append((name, (a, high, low), (emu.reg('AC'), *emu.memw(value('MNT1'), 2), emu.reg('OVF'))))
+            left.append(results)
+        finally:
+            end_emulator(emu)
+    wrong = [(s, h) for s, h in zip(*left) if s != h]
+    if wrong:
+        (name, given, soft), (_, _, hard) = wrong[0]
+        raise Failed('%d of %d calls differ with the multiply/divide option, the first %s of %s: %s, not %s'
+                     % (len(wrong), len(left[0]), name, *(' '.join('%04X' % v for v in t) for t in (given, hard, soft))))
+    if len({s[2][3] for s in left[0] if s[0] == 'DIVS'}) != 2:
+        raise Failed('the divides did not both fit and overflow')
+    return len(left[0])
+
+
+def end_emulator(emu):
+    if emu.child.poll() is None:
+        emu.child.kill()
+    emu.child.wait()
+    emu.child.stdin.close()
+    emu.close()
+    if emu.socket_dir:
+        shutil.rmtree(emu.socket_dir, ignore_errors=True)
 
 
 class Basic:
@@ -324,13 +402,7 @@ def run(tmp, log):
         emu.run()
         return session(emu, log)
     finally:
-        if emu.child.poll() is None:
-            emu.child.kill()
-        emu.child.wait()
-        emu.child.stdin.close()
-        emu.close()
-        if emu.socket_dir:
-            shutil.rmtree(emu.socket_dir, ignore_errors=True)
+        end_emulator(emu)
 
 
 def main():
@@ -354,6 +426,7 @@ def main():
         with open(LOG_FILE, 'wb') as log:
             try:
                 words = check_library(workdir)
+                calls = check_routines(workdir)
                 checked = run(workdir, log)
             except Exception as e:
                 log.write(('\n--- failure ---\n' + traceback.format_exc()).encode())
@@ -363,7 +436,7 @@ def main():
     finally:
         os.chdir(HERE)
         shutil.rmtree(workdir, ignore_errors=True)
-    print('PASS: ray703 fbasic test, %d of the library\'s words, %d checks (%s)' % (words, checked, EMU_BIN))
+    print('PASS: ray703 fbasic test, %d of the library\'s words, %d calls, %d checks (%s)' % (words, calls, checked, EMU_BIN))
     return 0
 
 
