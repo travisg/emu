@@ -33,7 +33,9 @@
 //! Most of the 8/E's tests reach for what an 8/I does not have: `BSW`,
 //! `CAF`, the MQ register their arithmetic is done in. The ones that do not
 //! are run on that model as well, and the multiply and divide test in mode
-//! A, which is what the 8/I's KE8/I is.
+//! A, which is what the 8/I's KE8/I is. The 6120 runs all of the 8/E's but
+//! the arithmetic element's, which it has not, and the memory extension's,
+//! which wants user mode and an `RDF` that ORs.
 //!
 //! The tapes are fetched, not kept here (`tools/fetch-pdp8-maindec.py`),
 //! so the test is `#[ignore]`d and run on purpose, in release:
@@ -89,7 +91,9 @@ const TAPE: Tape = Tape {
     steps: 3_000_000_000,
 };
 
-const BOTH: &[Model] = &[Model::Pdp8e, Model::Pdp8i];
+const ALL: &[Model] = &[Model::Pdp8e, Model::Pdp8i, Model::Hd6120];
+/// What has `BSW`, `CAF` and an MQ register of its own.
+const LATER: &[Model] = &[Model::Pdp8e, Model::Hd6120];
 
 const HLT: u16 = 0o7402;
 
@@ -97,6 +101,7 @@ const TAPES: &[Tape] = &[
     Tape {
         name: "maindec-8e-d0ab-pb",
         what: "instruction test 1: AND, TAD, the operates, the MQ register",
+        on: LATER,
         patches: &[(0o5276, HLT)],
         switches: 0o7777,
         // it halts once at the start, for the operator to see HLT work
@@ -111,8 +116,19 @@ const TAPES: &[Tape] = &[
         ..TAPE
     },
     Tape {
+        name: "maindec-8e-d0bb-pb",
+        what: "instruction test 2, but for the 8/E's GTF and RTF",
+        on: &[Model::Hd6120],
+        // from 4306 to 4410 it holds those two to an 8/E's bit 4: a jump to
+        // the end of it, whose own jump leads on
+        patches: &[(0o3740, HLT), (0o4306, 0o5373), (0o4374, 0o4411)],
+        halts: &[0o3741],
+        ..TAPE
+    },
+    Tape {
         name: "maindec-8e-d0cc-pb",
         what: "the adder tests, in every field",
+        on: LATER,
         patches: &[(0o4561, HLT)],
         switches: 0o0200,
         halts: &[0o4622],
@@ -121,6 +137,7 @@ const TAPES: &[Tape] = &[
     Tape {
         name: "maindec-8e-d0db-pb",
         what: "random AND",
+        on: LATER,
         switches: 0o2400,
         halts: &[0o0355],
         ..TAPE
@@ -128,6 +145,7 @@ const TAPES: &[Tape] = &[
     Tape {
         name: "maindec-8e-d0eb-pb",
         what: "random TAD",
+        on: LATER,
         patches: &[(0o6743, HLT)],
         switches: 0o0400,
         halts: &[0o6744],
@@ -136,14 +154,14 @@ const TAPES: &[Tape] = &[
     Tape {
         name: "maindec-8e-d0fc-pb",
         what: "random ISZ",
-        on: BOTH,
+        on: ALL,
         prints: Some(("FC", 25)),
         ..TAPE
     },
     Tape {
         name: "maindec-8e-d0gc-pb",
         what: "random DCA",
-        on: BOTH,
+        on: ALL,
         patches: &[(0o0404, HLT)],
         halts: &[0o0405],
         ..TAPE
@@ -151,21 +169,21 @@ const TAPES: &[Tape] = &[
     Tape {
         name: "maindec-8e-d0hc-pb",
         what: "random JMP",
-        on: BOTH,
+        on: ALL,
         prints: Some(("HC", 25)),
         ..TAPE
     },
     Tape {
         name: "maindec-8e-d0ib-pb",
         what: "JMP and JMS",
-        on: BOTH,
+        on: ALL,
         prints: Some(("\x07", 25)),
         ..TAPE
     },
     Tape {
         name: "maindec-8e-d0jc-pb",
         what: "random JMP and JMS",
-        on: BOTH,
+        on: ALL,
         prints: Some(("JC", 25)),
         ..TAPE
     },

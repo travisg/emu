@@ -21,6 +21,8 @@ pub mod pdp8;
 mod pdp8_dis;
 #[cfg(test)]
 mod pdp8_maindec;
+#[cfg(test)]
+mod pdp8_sbc6120;
 pub mod ray703;
 mod ray703_dis;
 pub mod z80;

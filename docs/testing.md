@@ -122,9 +122,17 @@ A test that finds an error halts where it found it or prints it; one that passes
 
 **On `cpu = 8i`** its own two run, and those of the 8/E's that keep to instructions it has: ISZ, DCA, JMP and JMS, and D0MB in mode A with its one `SWBA` made a `NOP`, which is all there is for the KE8/I. The model's other differences are held by unit tests in `cpu/pdp8.rs`.
 
+**On `cpu = 6120`** the 8/E's instruction, adder, random and jump tests run, D0BB with a jump patched in over the part that holds `GTF` and `RTF` to the 8/E's interrupt enable bit. D1HA does not, wanting user mode and field reads that OR.
+
 Its controls, each a change to the core that must fail it and does: TAD setting the link where it should complement it (D0AB and the random AND test halt on it), ISZ never skipping, an autoindex register not incrementing, and ION taking effect at once (D0BB alone, 1,280 steps in). For the arithmetic element: the greater-than flag not set by a right shift or set in mode A, 4000 0000 not normalized to zero, a wrong count after a shift, `SAM` comparing unsigned, `DAD` or `DCM` losing its carry, a shift one short in mode A (D0LB); a divide overflow leaving the MQ register alone (D0MB); an operand from the instruction field or an autoindex register not stepped (DHKEA).
 
 Two things the tapes do not hold: the random ISZ test still passes with an ISZ that never skips, its verdict being a printed line and not a halt, and nothing looks at the step counter after a divide, 13 by the KE8/I's manual.
+
+### The 6120's panel mode
+
+**The 6120 has a panel program written for the real chip as its reference**: BTS6120, the rom monitor of Spare Time Gizmos' SBC6120, version 320, GPL and fetched with the tapes. `cargo test --release -- --ignored pdp8_sbc6120` (`src/cpu/pdp8_sbc6120.rs`) builds that board's memory map on a test bus, powers it on, and types at the monitor's prompt. Its self test copies the rom to panel memory while running from it, checksums that and tests every field of both memories; then the session writes and reads each memory, runs a program that uses both stacks, stops it at a breakpoint, steps it, has it make a panel request and `HLT` across a field change, and lets an interrupt through. It takes about a second.
+
+Of 22 faults put in the chip's part one at a time, it fails on 17, among them `R3L` a place out, `PPC` saving the wrong address, a pop before the pointer moves, `PEX` leaving at once, the forced field never ending, `PGO` or `SPD` doing nothing, and interrupts taken in panel mode. The other five are the unit tests' to hold, in `hd6120.rs`, which fail on all 22: `GTF`'s fixed bit, the stacks in panel memory, panel data left set on entry, a `JMS`'s return address in the field it left, and `CAF` leaving panel mode.
 
 ## PDP-8/E: OS/8
 
@@ -134,7 +142,7 @@ The first lists the system device, writes a BASIC program, runs it and saves it;
 
 Each boot is a config file the script writes — the machine's settings and then the session as commands, every `wait out` a failure if its text does not come — run with stdin closed, and the emulator's exit status is the verdict; the script is shell, with no client to drive the port.
 
-`PDP8_OS8_PANEL=1` runs the same four boots on the machine with both panels, the windows on SDL's dummy driver, which is every memory cycle through the lamps' tap (four times as long in a debug build), and `PDP8_OS8_VT100=1` with the console on the VT100's screen, read off the port's tap; the two compose. `PDP8_OS8_CPU=8i` runs them on the PDP-8/I's processor, and `PDP8_OS8_EAE=on` with the arithmetic element. `PDP8_OS8_CONTROL=answer` (6*7 expected to be 43), `=readonly` (a pack that cannot be written, so the save is refused) and `=blank` (a pack of zeros) each fail it.
+`PDP8_OS8_PANEL=1` runs the same four boots on the machine with both panels, the windows on SDL's dummy driver, which is every memory cycle through the lamps' tap (four times as long in a debug build), and `PDP8_OS8_VT100=1` with the console on the VT100's screen, read off the port's tap; the two compose. `PDP8_OS8_CPU=8i` runs them on the PDP-8/I's processor and `=6120` on that, and `PDP8_OS8_EAE=on` with the arithmetic element. `PDP8_OS8_CONTROL=answer` (6*7 expected to be 43), `=readonly` (a pack that cannot be written, so the save is refused) and `=blank` (a pack of zeros) each fail it.
 
 ## Disassemblers
 

@@ -23,6 +23,10 @@
 //! is mode B's `ACS`), and with bit 6 mode B's. The operand of one that
 //! has one is the next line, as it is in a listing, since on a machine
 //! without the element it is an instruction.
+//!
+//! On a 6120 the names are its own where a code is: no arithmetic element,
+//! `R3L`, the stacks and panel requests, and at an address in panel memory
+//! the three IOTs that mean something else in panel mode.
 
 use super::Disassembly;
 
@@ -70,12 +74,53 @@ const IOTS: &[(u16, &str)] = &[
     (0o6274, "SUF"),
 ];
 
+/// A 6120's own, before the rest: what the 8/E has at these codes is not
+/// there.
+const IOTS_6120: &[(u16, &str)] = &[
+    (0o6205, "PPC1"),
+    (0o6245, "PPC2"),
+    (0o6215, "PAC1"),
+    (0o6255, "PAC2"),
+    (0o6225, "RTN1"),
+    (0o6265, "RTN2"),
+    (0o6235, "POP1"),
+    (0o6275, "POP2"),
+    (0o6206, "PR0"),
+    (0o6216, "PR1"),
+    (0o6226, "PR2"),
+    (0o6236, "PR3"),
+    (0o6246, "WSR"),
+    (0o6256, "GCF"),
+    (0o6266, "CPD"),
+    (0o6276, "SPD"),
+    (0o6207, "RSP1"),
+    (0o6227, "RSP2"),
+    (0o6217, "LSP1"),
+    (0o6237, "LSP2"),
+    (0o6204, "6204"),
+    (0o6254, "6254"),
+    (0o6264, "6264"),
+    (0o6274, "6274"),
+];
+
+/// And in panel mode.
+const IOTS_PANEL: &[(u16, &str)] = &[(0o6000, "PRS"), (0o6003, "PGO"), (0o6004, "PEX")];
+
+fn iot(ir: u16, cmos: bool, panel: bool) -> Option<&'static str> {
+    let tables = [if panel { IOTS_PANEL } else { &[] }, if cmos { IOTS_6120 } else { &[] }, IOTS];
+    tables.into_iter().flatten().find(|(code, _)| *code == ir).map(|(_, name)| *name)
+}
+
 fn word(peek: &dyn Fn(u32) -> Option<u8>, addr: u32) -> Option<u16> {
-    let at = (addr & 0o77777) * 2;
+    let at = (addr & 0o177777) * 2;
     Some(u16::from_be_bytes([peek(at)?, peek(at + 1)?]) & 0o7777)
 }
 
-fn operate(ir: u16) -> Option<String> {
+fn operate(ir: u16, cmos: bool) -> Option<String> {
+    // group 3 with an arithmetic code in it, and a code DEC says not to use
+    if cmos && (ir & 0o401 == 0o401 && ir & 0o056 != 0 || ir & 0o416 == 0o016) {
+        return None;
+    }
     let mut names: Vec<&str> = Vec::new();
     fn bit(names: &mut Vec<&str>, ir: u16, mask: u16, name: &'static str) {
         if ir & mask != 0 {
@@ -98,6 +143,7 @@ fn operate(ir: u16) -> Option<String> {
             3 => "RTL",
             4 => "RAR",
             5 => "RTR",
+            6 if cmos => "R3L",
             6 => "RAR RAL",
             7 => "RTR RTL",
             _ => "",
@@ -153,8 +199,10 @@ fn operate(ir: u16) -> Option<String> {
     (!names.is_empty()).then(|| names.join(" "))
 }
 
-/// The instruction at word `addr`, its field the address's top three bits.
-pub fn disassemble(peek: &dyn Fn(u32) -> Option<u8>, addr: u32) -> Option<Disassembly> {
+/// The instruction at word `addr`, its field the address's top three bits,
+/// as the 8/E and 8/I or, if `cmos`, a 6120 has it; the bit above them is
+/// a 6120's panel memory.
+pub fn disassemble(peek: &dyn Fn(u32) -> Option<u8>, addr: u32, cmos: bool) -> Option<Disassembly> {
     let ir = word(peek, addr)?;
     let text = match ir >> 9 {
         op @ 0..=5 => {
@@ -162,8 +210,8 @@ pub fn disassemble(peek: &dyn Fn(u32) -> Option<u8>, addr: u32) -> Option<Disass
             let indirect = if ir & 0o400 != 0 { " I" } else { "" };
             format!("{}{indirect} {:04o}", MEMREF[op as usize], page | (ir & 0o177))
         }
-        6 => match IOTS.iter().find(|(code, _)| *code == ir) {
-            Some((_, name)) => name.to_string(),
+        6 => match iot(ir, cmos, cmos && addr & 0o100000 != 0) {
+            Some(name) => name.to_string(),
             // the memory extension's field changes name their field as PAL
             // writes it, in the instruction's own digit
             None if (0o6201..=0o6273).contains(&ir) && matches!(ir & 7, 1..=3) => {
@@ -172,7 +220,7 @@ pub fn disassemble(peek: &dyn Fn(u32) -> Option<u8>, addr: u32) -> Option<Disass
             }
             None => format!("{ir:04o}"),
         },
-        _ => operate(ir).unwrap_or_else(|| format!("{ir:04o}")),
+        _ => operate(ir, cmos).unwrap_or_else(|| format!("{ir:04o}")),
     };
     Some(Disassembly { text, len: 1 })
 }
@@ -181,10 +229,14 @@ pub fn disassemble(peek: &dyn Fn(u32) -> Option<u8>, addr: u32) -> Option<Disass
 mod tests {
     use super::*;
 
-    fn at(addr: u32, ir: u16) -> String {
+    fn at_on(addr: u32, ir: u16, cmos: bool) -> String {
         let bytes = ir.to_be_bytes();
         let peek = move |a: u32| Some(bytes[(a & 1) as usize]);
-        disassemble(&peek, addr).unwrap().text
+        disassemble(&peek, addr, cmos).unwrap().text
+    }
+
+    fn at(addr: u32, ir: u16) -> String {
+        at_on(addr, ir, false)
     }
 
     #[test]
@@ -253,5 +305,36 @@ mod tests {
         assert_eq!(at(0, 0o6273), "CDF CIF 70");
         assert_eq!(at(0, 0o6224), "RIF");
         assert_eq!(at(0, 0o6743), "6743");
+    }
+
+    /// The same word on the 8/E, in a 6120's main memory and in its panel
+    /// memory.
+    #[test]
+    fn a_6120_has_names_of_its_own() {
+        for (ir, omnibus, main, panel) in [
+            (0o6000u16, "SKON", "SKON", "PRS"),
+            (0o6003, "SRQ", "SRQ", "PGO"),
+            (0o6004, "GTF", "GTF", "PEX"),
+            (0o6005, "RTF", "RTF", "RTF"),
+            (0o6205, "6205", "PPC1", "PPC1"),
+            (0o6236, "6236", "PR3", "PR3"),
+            (0o6276, "6276", "SPD", "SPD"),
+            (0o6237, "6237", "LSP2", "LSP2"),
+            (0o6264, "CUF", "6264", "6264"),
+            (0o6211, "CDF 10", "CDF 10", "CDF 10"),
+            (0o6046, "TLS", "TLS", "TLS"),
+            (0o7014, "RAR RAL", "R3L", "R3L"),
+            (0o7215, "CLA IAC RAR RAL", "CLA IAC R3L", "CLA IAC R3L"),
+            (0o7016, "RTR RTL", "7016", "7016"),
+            (0o7012, "RTR", "RTR", "RTR"),
+            (0o7405, "MUY", "7405", "7405"),
+            (0o7521, "SWP", "SWP", "SWP"),
+            (0o7416, "SKP OSR HLT", "SKP OSR HLT", "SKP OSR HLT"),
+        ] {
+            assert_eq!(at(0o200, ir), omnibus, "{ir:o}");
+            assert_eq!(at_on(0o200, ir, true), main, "{ir:o}");
+            assert_eq!(at_on(0o100200, ir, true), panel, "{ir:o}");
+        }
+        assert_eq!(at_on(0o101400, 0o5777, true), "JMP I 1577");
     }
 }

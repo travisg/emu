@@ -19,7 +19,9 @@
 //!
 //! Memory is up to eight fields of 4,096 twelve-bit words. A word is two
 //! bus bytes, high first, at twice its fifteen-bit address (`cpu::pdp8`);
-//! a field that is not installed reads zero and takes no write.
+//! a field that is not installed reads zero and takes no write. A machine
+//! with a 6120 may have that chip's control panel memory as well
+//! ([`Pdp8::fit_panel_memory`]), another eight fields from 100000 up.
 //!
 //! There is no rom. The operator toggled in the RIM loader and read the
 //! binary loader off paper tape with it, and that loader read everything
@@ -35,6 +37,8 @@ use std::path::Path;
 pub const FIELD_WORDS: usize = 0o10000;
 /// The most fields the memory extension addresses.
 pub const MAX_FIELDS: usize = 8;
+/// Where a 6120's panel memory is on the bus, in words.
+const PANEL_MEMORY: usize = FIELD_WORDS * MAX_FIELDS;
 /// Where DEC's programs start unless they say otherwise.
 pub const START: u16 = 0o200;
 /// The pack in RK05 drive 0 when none is named: OS/8 V3D.
@@ -50,6 +54,7 @@ const NONE: u8 = 0xff;
 pub struct Pdp8 {
     /// All eight fields' worth, whatever is installed, so an address is an
     /// index; `fields` says how much of it answers.
+    /// A 6120's panel memory, if there is one, is the eight fields after.
     core: Vec<u16>,
     fields: usize,
     devices: Vec<Box<dyn Device8>>,
@@ -95,6 +100,29 @@ impl Pdp8 {
         self.devices.iter().map(|d| d.as_ref())
     }
 
+    /// Give the machine a 6120's panel memory with a BIN tape's words in it,
+    /// which on a board of its own would be a rom. The tape's fields are
+    /// panel memory's.
+    pub fn fit_panel_memory(&mut self, tape: &[u8]) -> Result<usize, String> {
+        let words = pdp8::load_bin(tape)?;
+        self.core.resize(2 * FIELD_WORDS * MAX_FIELDS, 0);
+        for (addr, word) in &words {
+            self.core[PANEL_MEMORY + *addr as usize] = *word;
+        }
+        Ok(words.len())
+    }
+
+    fn has_panel_memory(&self) -> bool {
+        self.core.len() > PANEL_MEMORY
+    }
+
+    /// The index of the word at `addr`, if there is memory there.
+    fn index(&self, addr: u32) -> Option<usize> {
+        let at = addr as usize;
+        let there = at < self.fields * FIELD_WORDS || (PANEL_MEMORY..self.core.len()).contains(&at);
+        there.then_some(at)
+    }
+
     /// Put a BIN tape's words in core, as the binary loader does. Words for
     /// a field that is not installed are an error: the loader would have
     /// read them into nothing.
@@ -119,20 +147,15 @@ impl Pdp8 {
         }
     }
 
-    /// The word at a fifteen-bit address, as memory answers.
+    /// The word at a fifteen-bit address, or panel memory's at sixteen, as
+    /// memory answers.
     pub fn word(&self, addr: u32) -> u16 {
-        let addr = addr as usize & 0o77777;
-        if addr < self.fields * FIELD_WORDS {
-            self.core[addr]
-        } else {
-            0
-        }
+        self.index(addr).map_or(0, |at| self.core[at])
     }
 
     pub fn set_word(&mut self, addr: u32, word: u16) {
-        let addr = addr as usize & 0o77777;
-        if addr < self.fields * FIELD_WORDS {
-            self.core[addr] = word & 0o7777;
+        if let Some(at) = self.index(addr) {
+            self.core[at] = word & 0o7777;
         }
     }
 }
@@ -165,16 +188,12 @@ impl Bus for Pdp8 {
     /// All of it is memory, and none of it a device: a field that is not
     /// there is nothing to look at.
     fn peek8(&self, addr: u32) -> Option<u8> {
-        let at = (addr >> 1) as usize;
-        if at >= self.fields * FIELD_WORDS {
-            return None;
-        }
-        let word = self.core[at];
+        let word = self.core[self.index(addr >> 1)?];
         Some(if addr & 1 == 0 { (word >> 8) as u8 } else { word as u8 })
     }
 
     fn poke8(&mut self, addr: u32, val: u8) -> Result<(), String> {
-        if (addr >> 1) as usize >= self.fields * FIELD_WORDS {
+        if self.index(addr >> 1).is_none() {
             return Err(format!("no memory at {addr:x}"));
         }
         self.write8(addr, val);
@@ -269,6 +288,9 @@ impl Bus for Pdp8 {
                 w.u16(*word);
             }
         });
+        if self.has_panel_memory() {
+            w.section(b"PNLM", |w| core[PANEL_MEMORY..].iter().for_each(|word| w.u16(*word)));
+        }
         for d in devices {
             w.section(&d.tag(), |w| d.save(w));
         }
@@ -288,6 +310,15 @@ impl Bus for Pdp8 {
             }
             Ok(())
         })?;
+        if self.has_panel_memory() {
+            let panel = &mut self.core[PANEL_MEMORY..];
+            r.section(b"PNLM", |r| {
+                for word in panel {
+                    *word = r.u16()? & 0o7777;
+                }
+                Ok(())
+            })?;
+        }
         for d in &mut self.devices {
             r.section(&d.tag(), |r| d.load(r))?;
         }
@@ -343,6 +374,13 @@ mod tests {
         assert_eq!(m.peek8(0o20000 * 2), None);
         assert!(m.poke8(0o20000 * 2, 1).is_err());
         assert!(m.poke8(0o10000 * 2, 1).is_ok());
+        // nor is panel memory, until it is fitted, and then all of it is
+        m.set_word(0o100200, 1);
+        assert_eq!((m.word(0o100200), m.peek8(0o100200 * 2)), (0, None));
+        assert_eq!(m.fit_panel_memory(&punch_bin(0o200, &[0o1234])), Ok(1));
+        m.set_word(0o170000, 0o4321);
+        assert_eq!((m.word(0o100200), m.word(0o170000), m.word(0o70000)), (0o1234, 0o4321, 0));
+        assert_eq!((m.word(0o200), m.peek8(0o200000 * 2)), (0o7403, None));
     }
 
     #[test]
@@ -439,6 +477,16 @@ mod tests {
         back.load_state(&mut crate::snapshot::Reader::new(&bytes)).unwrap();
         assert_eq!(back.word(0o10777), 0o4321);
         assert!(back.poll_interrupts(1).irq, "the printer flag came back");
+        // panel memory goes with the rest, and does not go astray
+        m.fit_panel_memory(&punch_bin(0o7777, &[0o5200])).unwrap();
+        m.set_word(0o100200, 0o7402);
+        let mut w = crate::snapshot::Writer::new();
+        m.save_state(&mut w).unwrap();
+        let with_panel = w.into_bytes();
+        assert!(back.load_state(&mut crate::snapshot::Reader::new(&with_panel)).is_err());
+        back.fit_panel_memory(&punch_bin(0, &[0])).unwrap();
+        back.load_state(&mut crate::snapshot::Reader::new(&with_panel)).unwrap();
+        assert_eq!((back.word(0o107777), back.word(0o100200)), (0o5200, 0o7402));
         // a machine with other memory is another machine
         let (mut other, _, _) = machine(1);
         let err = other.load_state(&mut crate::snapshot::Reader::new(&bytes)).unwrap_err();

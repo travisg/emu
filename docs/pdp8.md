@@ -6,7 +6,7 @@ The **PDP-8/E is not a port**: the core is written from DEC's description of the
 
 ## The machine
 
-**`pdp8` is a DEC PDP-8/E, put together from its settings** (`src/system/pdp8.rs`, `src/dev/pdp8.rs`, `src/cpu/pdp8.rs`): the KK8-E processor with the KM8-E memory extension and time-share control (or an 8/I's, [below](#the-8is-processor)), core in 4K fields (`memory = 4k` to `32k`, all eight by default), the KL8-E console teletype at device codes 03 and 04, and the PC8-E high-speed reader and punch at 01 and 02 unless a config file leaves them out (`pc8e = off`).
+**`pdp8` is a DEC PDP-8/E, put together from its settings** (`src/system/pdp8.rs`, `src/dev/pdp8.rs`, `src/cpu/pdp8.rs`): the KK8-E processor with the KM8-E memory extension and time-share control (or [an 8/I's](#the-8is-processor), or [a 6120](#the-6120)), core in 4K fields (`memory = 4k` to `32k`, all eight by default), the KL8-E console teletype at device codes 03 and 04, and the PC8-E high-speed reader and punch at 01 and 02 unless a config file leaves them out (`pc8e = off`).
 
 A device is a `Device8` — the device codes it answers to, the IOTs addressed to them, time passing, and whether it wants an interrupt — and the machine keeps the ones it was built with in a table by device code and knows nothing else about them; two devices wanting one code is refused when the second is attached, by name (`device code 03 is the console teletype (KL8-E), and ... wants it too`), which on the backplane was two boards driving one line.
 
@@ -54,6 +54,32 @@ What the 8/I does otherwise:
 - Every memory cycle is 1.5 us, an operate or a processor or memory extension IOT is one cycle, and a device's IOT is 4.25 us (4.3 here, time being counted in tenths).
 
 The sources are DEC's *PDP-8/I Maintenance Manual* (Table 5-14 for what gates each part of an operate), *Instruction List* (F-816, the times) and *KT8/I Functional Description*, and Table 2-1 of the 1973 *Small Computer Handbook*, which lists what the 8/E's new instructions did on earlier machines. What the two rotates make together is not from DEC, which calls it "predictable but undocumented", but from Douglas Jones's survey of the models.
+
+## The 6120
+
+**`cpu = 6120`** (`pdp8-6120`) puts the CMOS PDP-8 of the DECmates in the machine, at 8 MHz (`Model::Hd6120`, its own part in `src/cpu/pdp8/hd6120.rs`). Again only the processor changes, so this is not a DECmate: that machine's console, screen and disks are other devices. OS/8 and what is on its pack run on it.
+
+What it does otherwise than the 8/E:
+
+- `R3L` (7014) turns the accumulator three places left, the link left alone.
+- There are two stacks, `SP1` and `SP2` in the debugger, each pointer the address the next push goes to: `PPC1` (6205) and `PAC1` (6215) push the address of the second word on and the accumulator, `RTN1` (6225) and `POP1` (6235) take them back, `LSP1` (6217) and `RSP1` (6207) load and read the pointer, with 6245, 6255, 6265, 6275, 6237 and 6227 for the second. They are in field 0. A `RTN` takes a waiting `CIF`'s field, as a jump does.
+- `GTF` always has the interrupt enable's bit set, and `RTF` takes the enable from that bit and leaves the accumulator clear. `RDF`, `RIF` and `RIB` replace the accumulator's field bits where the 8/E ORs into them.
+- `WSR` (6246) loads the switch register.
+- There is no user mode and no arithmetic element (`eae = on` is refused).
+- Times are counted in minor cycles of 250 ns, most instructions taking six to nine.
+
+**Its second memory is control panel memory**, 32K that only a panel program sees, and `panelmem = FILE`, a BIN tape, fits it and loads it. It is words 100000 to 177777 on the bus, to the debugger too, where the DECmate II has it. The chip leaves main memory's program for the one there, at 7777, with the program counter saved in panel location 0, for any of:
+
+- power-on and the restart, which is so where a machine with `panelmem` starts, whatever `boot` keyed in; the panel program is to start that;
+- `HLT`, which does not halt the emulator then;
+- `PR0` to `PR3` (6206, 6216, 6226, 6236), a program's calls on it;
+- the chip's request line, which nothing in the machine drives.
+
+There, `PRS` (6000) reads which it was, `PGO` (6003) clears the halt flag, `PEX` (6004) has the next jump go back, and `SPD` and `CPD` (6276, 6266) say whether indirect operands are panel memory's or main memory's. Interrupts wait. A panel program that leaves with the halt flag set gets one instruction of main memory's and then control again, which is how it single-steps. The debugger has the state as `CP` (in panel mode), `PD` (panel data), `FZ` (field forced to zero until a jump), `PEX` and `PF` (the request flags), and the program counter shows a sixth digit.
+
+**Without `panelmem`** there is nothing to trap to: `HLT` halts as on the other models and a panel request does nothing.
+
+The sources are DEC's *6120 Purchase Specification* and Harris's *HD-6120* data sheet. Harris's cycle counts are used where the two differ, the *DECmate II Specification* having the same. Two times are this model's own: entering panel mode takes an interrupt's four minor cycles, neither saying, and a device's IOT is nine whether or not it is read from, which makes it ten on the chip.
 
 ## The PDP-8/I's panel
 

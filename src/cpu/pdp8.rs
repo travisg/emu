@@ -10,7 +10,8 @@
 //! time-share control, and the KE8-E extended arithmetic element if it is
 //! asked for ([`Cpu8::with_eae`]). As [`Model::Pdp8i`] it is the PDP-8/I's
 //! instead, with the MC8/I, the KT8/I and the KE8/I, that are the same
-//! three options there.
+//! three options there, and as [`Model::Hd6120`] the DECmate II's chip, whose
+//! own part is in `pdp8/hd6120.rs`.
 //!
 //! Not a port. Written from DEC's description of the machine -- the *Small
 //! Computer Handbook*'s instruction set, which the comments quote by
@@ -41,7 +42,9 @@
 //! Cycles are tenths of a microsecond, the unit DEC's timing tables are in:
 //! a fetch is 1.2 us, a defer 1.2 us (1.4 through an autoindex register)
 //! and an execute 1.4 us, so `TAD` is 2.6 us and `JMP I` 2.4. An 8/I's
-//! cycles are all 1.5 us.
+//! cycles are all 1.5 us, and a 6120's are its own.
+
+mod hd6120;
 
 use super::{Addressing, Cpu, Radix, Register, StepResult};
 use crate::bus::{Bus, Endian};
@@ -65,14 +68,23 @@ pub enum Model {
     /// element, of the processor's IOTs only `ION` and `IOF`, and a 1.5 us
     /// memory cycle.
     Pdp8i,
+    /// The CMOS 6120 at 8 MHz: `R3L`, two stacks, and control panel memory
+    /// if the machine has it ([`Cpu8::with_panel_memory`]). No time-share
+    /// control and no arithmetic element.
+    Hd6120,
 }
 
-/// What a model's cycles take, in tenths of a microsecond.
+/// What a model's cycles take, in tenths of a microsecond; or a 6120's in its
+/// minor cycles, each what the thing adds to the instruction's own.
 struct Timing {
     fetch: u32,
+    /// The interrupt's `JMS`.
+    interrupt: u32,
     defer: u32,
     defer_autoindex: u32,
     execute: u32,
+    /// An `ISZ` that skips, over one that does not.
+    isz_skip: u32,
     /// What an IOT adds to its fetch: one of the processor's or the memory
     /// extension's, and one that goes to a device.
     iot_processor: u32,
@@ -99,9 +111,11 @@ impl Model {
             Model::Pdp8e => {
                 &Timing {
                     fetch: 12,
+                    interrupt: 14,
                     defer: 12,
                     defer_autoindex: 14,
                     execute: 14,
+                    isz_skip: 0,
                     iot_processor: 14,
                     iot_device: 14,
                     eae: &EaeTiming { multiply: 48, divide: 48, normalize: 3, shift_b: 3, four_shifts: 12, second_step: 4 },
@@ -113,12 +127,27 @@ impl Model {
             Model::Pdp8i => {
                 &Timing {
                     fetch: 15,
+                    interrupt: 15,
                     defer: 15,
                     defer_autoindex: 15,
                     execute: 15,
+                    isz_skip: 0,
                     iot_processor: 0,
                     iot_device: 28,
                     eae: &EaeTiming { multiply: 30, divide: 35, normalize: 0, shift_b: 0, four_shifts: 10, second_step: 0 },
+                }
+            }
+            Model::Hd6120 => {
+                &Timing {
+                    fetch: 0,
+                    interrupt: 4,
+                    defer: 3,
+                    defer_autoindex: 5,
+                    execute: 0,
+                    isz_skip: 2,
+                    iot_processor: 0,
+                    iot_device: 0,
+                    eae: &EaeTiming { multiply: 0, divide: 0, normalize: 0, shift_b: 0, four_shifts: 0, second_step: 0 },
                 }
             }
         }
@@ -198,7 +227,8 @@ pub struct Cpu8 {
     sf: u8,
     /// Interrupts enabled.
     ion: bool,
-    /// `ION` was the last instruction: the enable waits one more.
+    /// The last instruction lets no interrupt in before the next: `ION`, and
+    /// on a 6120 the codes it has no use for.
     ion_delay: bool,
     /// `CIF` and its kin hold interrupts off until the `JMP` or `JMS` that
     /// takes the new field, so a return is not interrupted half made.
@@ -213,6 +243,7 @@ pub struct Cpu8 {
     /// mode B, the 8/E's own set; mode A is the 8/I's.
     sc: u8,
     mode_b: bool,
+    chip: hd6120::Chip,
     /// The switch register, which `OSR` reads: the panel's toggles where
     /// there is a panel.
     sr: u16,
@@ -282,7 +313,8 @@ impl Cpu8 {
     #[cold]
     #[inline(never)]
     fn tap_panel(&mut self, state: u16, field: u8, addr: u16, data: u16) {
-        self.mf = field;
+        // the lamps have no place for which memory it is
+        self.mf = field & 7;
         self.ma = addr;
         self.shown = false;
         self.mb = data;
@@ -352,7 +384,7 @@ impl Cpu8 {
         rows[PDP8_STATE] &= !state::PAUSE;
         rows[PDP8E_STATE] = (self.ir >> 9) << 6;
         if !self.shown {
-            rows[PDP8E_MA] = self.pc() as u16;
+            rows[PDP8E_MA] = self.pc() as u16 & 0o77777;
         }
         for (row, value) in rows.into_iter().enumerate() {
             tap.panel.set_stopped(row, value);
@@ -363,6 +395,7 @@ impl Cpu8 {
     pub fn set_start(&mut self, field: u8, pc: u16) {
         self.ifld = field & 7;
         self.ib = self.ifld;
+        (self.chip.panel, self.chip.exiting) = (false, false);
         self.pc = pc & WORD;
         self.state = 0;
         self.shown = false;
@@ -386,6 +419,13 @@ impl Cpu8 {
     fn take_fields(&mut self) {
         self.ifld = self.ib;
         self.uf = self.ub;
+        if self.chip.panel {
+            if std::mem::take(&mut self.chip.exiting) {
+                self.chip.panel = false;
+                self.chip.stepping = true;
+            }
+            self.chip.force_zero &= !self.inhibit;
+        }
         self.inhibit = false;
     }
 
@@ -428,6 +468,7 @@ impl Cpu8 {
         let rtl = ((lac << 2) | (lac >> 11)) & 0o17777;
         let rar = ((lac >> 1) | (lac << 12)) & 0o17777;
         let rtr = ((lac >> 2) | (lac << 11)) & 0o17777;
+        let bsw = (lac & 0o10000) | ((lac >> 6) & 0o77) | ((lac & 0o77) << 6);
         lac = match (ir >> 1) & 7 {
             0 => lac,
             // the 8/I shifts only for a rotate bit, so "twice" with neither
@@ -436,8 +477,12 @@ impl Cpu8 {
             1 if self.model == Model::Pdp8i => lac,
             6 if self.model == Model::Pdp8i => rar & ral,
             7 if self.model == Model::Pdp8i => rtr & rtl,
+            // the 6120's R3L: the accumulator alone, three places left; and
+            // a code DEC says not to use, which is BSW
+            6 if self.model == Model::Hd6120 => (lac & 0o10000) | ((lac << 3) & 0o7770) | ((lac >> 9) & 7),
+            7 if self.model == Model::Hd6120 => bsw,
             // BSW: the two halves of the accumulator change places
-            1 => (lac & 0o10000) | ((lac >> 6) & 0o77) | ((lac & 0o77) << 6),
+            1 => bsw,
             2 => ral,
             3 => rtl,
             4 => rar,
@@ -504,6 +549,9 @@ impl Cpu8 {
         }
         if self.eae {
             self.arithmetic(bus, ir);
+        }
+        if self.model == Model::Hd6120 && ir & 0o056 != 0 {
+            self.ion_delay = true;
         }
     }
 
@@ -876,25 +924,37 @@ impl Cpu8 {
     fn execute(&mut self, bus: &mut dyn Bus) -> StepResult {
         // The request line is a level every device ORs onto; the time-share
         // control's is the processor's own.
-        let irq = bus.poll_interrupts(self.cycles).irq || self.user_trap;
+        let lines = bus.poll_interrupts(self.cycles);
+        let irq = lines.irq || self.user_trap;
         self.irq = irq;
         let time = self.model.timing();
-        let enabled = self.ion && !self.ion_delay && !self.inhibit;
+        let held = self.ion_delay || self.inhibit;
         self.ion_delay = false;
-        if enabled && irq {
+        if self.chip.panel_memory {
+            // the panel's requests come before the devices'
+            self.sample_panel_request(lines.nmi);
+            if !held && self.chip.wants_panel() {
+                self.enter_panel(bus);
+                // no source gives its time: taken as the interrupt's
+                self.cycles = time.interrupt;
+                return StepResult::Ok;
+            }
+        }
+        if irq && self.ion && !held && !self.chip.panel {
             self.enter_interrupt(bus);
-            self.cycles = time.execute;
+            self.cycles = time.interrupt;
             return StepResult::Ok;
         }
 
         // the address this instruction is at, which a page reference and a
         // jump to itself are both relative to
         let at = self.pc;
-        let ir = self.read(bus, self.ifld, at);
+        let code = self.code_field();
+        let ir = self.read(bus, code, at);
         self.ir = ir;
-        self.tap(state::FETCH | state::READ, self.ifld, at, ir);
+        self.tap(state::FETCH | state::READ, code, at, ir);
         self.pc = (self.pc + 1) & WORD;
-        self.cycles = time.fetch;
+        self.cycles = if self.model == Model::Hd6120 { self.chip.minor_cycles(ir) } else { time.fetch };
 
         let op = ir >> 9;
         if op < 6 {
@@ -905,19 +965,19 @@ impl Cpu8 {
             let mut ea = (if ir & 0o200 != 0 { at & 0o7600 } else { 0 }) | (ir & 0o177);
             // a direct operand is in the instruction field, an indirect
             // one in the data field
-            let mut field = self.ifld;
+            let mut field = code;
             if ir & 0o400 != 0 {
-                let mut pointer = self.read(bus, self.ifld, ea);
+                let mut pointer = self.read(bus, code, ea);
                 if ea & 0o7770 == 0o0010 {
                     pointer = (pointer + 1) & WORD;
-                    self.write(bus, self.ifld, ea, pointer);
+                    self.write(bus, code, ea, pointer);
                     self.cycles += time.defer_autoindex;
                 } else {
                     self.cycles += time.defer;
                 }
-                self.tap(state::DEFER | state::READ, self.ifld, ea, pointer);
+                self.tap(state::DEFER | state::READ, code, ea, pointer);
                 ea = pointer;
-                field = self.dfld;
+                field = self.data_field();
             }
             match op {
                 // AND
@@ -943,6 +1003,7 @@ impl Cpu8 {
                     self.tap(state::EXECUTE, field, ea, v);
                     if v == 0 {
                         self.skip();
+                        self.cycles += time.isz_skip;
                     }
                     self.cycles += time.execute;
                 }
@@ -957,19 +1018,21 @@ impl Cpu8 {
                 // word, in the field the jump goes to
                 4 => {
                     self.take_fields();
-                    self.write(bus, self.ifld, ea, self.pc);
-                    self.tap(state::EXECUTE, self.ifld, ea, self.pc);
+                    let field = self.code_field();
+                    self.write(bus, field, ea, self.pc);
+                    self.tap(state::EXECUTE, field, ea, self.pc);
                     self.pc = (ea + 1) & WORD;
                     self.cycles += time.execute;
                 }
                 // JMP
                 _ => {
-                    let here = ir & 0o400 == 0 && ea == at && self.ib == self.ifld;
                     self.take_fields();
                     self.pc = ea;
-                    // a jump to itself with interrupts off is all the
-                    // machine will ever do again
-                    if here && !self.ion {
+                    let here = ir & 0o400 == 0 && ea == at && self.code_field() == code;
+                    // a jump to itself with nothing to interrupt it is all
+                    // the machine will ever do again: in panel mode nothing
+                    // does, and out of it a device can ask for the panel
+                    if here && (self.chip.panel || !(self.ion || self.chip.panel_memory)) {
                         return StepResult::InfiniteLoop;
                     }
                 }
@@ -978,24 +1041,30 @@ impl Cpu8 {
         }
 
         if op == 6 {
-            self.cycles += time.iot_processor;
             if self.uf {
                 // every IOT is privileged
                 self.user_trap = true;
+                self.cycles += time.iot_processor;
                 return StepResult::Ok;
             }
             match (ir >> 3) & 0o77 {
-                0 => self.iot_processor(bus, ir, irq),
-                0o20..=0o27 => self.iot_extension(ir),
+                code @ (0 | 0o20..=0o27) => {
+                    match code {
+                        _ if self.model == Model::Hd6120 => self.iot_6120(bus, ir, irq),
+                        0 => self.iot_processor(bus, ir, irq),
+                        _ => self.iot_extension(ir),
+                    }
+                    self.cycles += time.iot_processor;
+                }
                 _ => {
-                    self.cycles = time.fetch + time.iot_device;
+                    self.cycles += time.iot_device;
                     let (ac, skip) = bus.pdp8_iot(ir, self.ac);
                     self.ac = ac & WORD;
                     if skip {
                         self.skip();
                     }
                     // the fetch cycle held while the device is pulsed
-                    self.tap(state::FETCH | state::READ | state::PAUSE, self.ifld, at, ir);
+                    self.tap(state::FETCH | state::READ | state::PAUSE, code, at, ir);
                 }
             }
             return StepResult::Ok;
@@ -1007,7 +1076,10 @@ impl Cpu8 {
             self.operate_1(ir, at);
         } else if ir & 0o001 == 0 {
             if self.operate_2(ir) {
-                return StepResult::Halted;
+                if !self.chip.panel_memory {
+                    return StepResult::Halted;
+                }
+                self.chip.requests |= hd6120::request::HLTFLG;
             }
         } else {
             self.operate_3(bus, ir);
@@ -1020,7 +1092,8 @@ impl Cpu for Cpu8 {
     /// What the panel's START key does before it runs: the accumulator, the
     /// link and the flags cleared and the bus initialized, as `CAF` does,
     /// with the fields, the program counter and the MQ register left where
-    /// they were.
+    /// they were. With a 6120's panel memory it is the chip's RESET, which
+    /// clears those too and starts the panel program.
     fn reset(&mut self, bus: &mut dyn Bus) {
         self.ac = 0;
         self.link = false;
@@ -1032,12 +1105,18 @@ impl Cpu for Cpu8 {
         self.user_trap = false;
         self.uf = false;
         self.ub = false;
+        if self.model == Model::Hd6120 {
+            self.reset_chip();
+        }
         bus.pdp8_iot(CAF, 0);
         self.publish_panel();
     }
 
     fn step(&mut self, bus: &mut dyn Bus) -> StepResult {
         let result = self.execute(bus);
+        if self.model == Model::Hd6120 {
+            self.cycles = self.chip.tenths(self.cycles);
+        }
         if self.panel.is_some() {
             self.publish_panel();
         }
@@ -1049,9 +1128,10 @@ impl Cpu for Cpu8 {
     }
 
     /// The fifteen-bit address of the next instruction: the instruction
-    /// field over the program counter.
+    /// field over the program counter. In a 6120's panel mode it is
+    /// sixteen, 100000 being panel memory's first.
     fn pc(&self) -> u32 {
-        ((self.ifld as u32) << 12) | self.pc as u32
+        ((self.code_field() as u32) << 12) | self.pc as u32
     }
 
     /// The trace line's five first. PC is the fifteen-bit address, the
@@ -1059,10 +1139,14 @@ impl Cpu for Cpu8 {
     /// for, INH that interrupts wait on the jump that takes it, SF the save
     /// field, UF user mode, UT the time-share control's interrupt and SR
     /// the switch register. With the arithmetic element, SC is its step
-    /// counter and MB that it is in mode B.
+    /// counter and MB that it is in mode B. A 6120 has its stack pointers,
+    /// SP1 and SP2, and with panel memory CP for panel mode, PD the panel
+    /// data flag, FZ that the instruction field counts as zero, PEX that the
+    /// next jump leaves, and PF what asks for the panel: from the right
+    /// HLTFLG, PWRON, PNLTRP and BTSTRP.
     fn registers(&self) -> Vec<Register> {
         let mut all = vec![
-            Register::new("PC", self.pc(), 15),
+            Register::new("PC", self.pc(), if self.chip.panel_memory { 16 } else { 15 }),
             Register::new("L", self.link as u8, 1),
             Register::new("AC", self.ac, 12),
             Register::new("MQ", self.mq, 12),
@@ -1080,15 +1164,36 @@ impl Cpu for Cpu8 {
             all.push(Register::new("SC", self.sc, 5));
             all.push(Register::new("MB", self.mode_b as u8, 1));
         }
+        if self.model == Model::Hd6120 {
+            all.push(Register::new("SP1", self.chip.sp[0], 12));
+            all.push(Register::new("SP2", self.chip.sp[1], 12));
+        }
+        if self.chip.panel_memory {
+            all.push(Register::new("CP", self.chip.panel as u8, 1));
+            all.push(Register::new("PD", self.chip.panel_data as u8, 1));
+            all.push(Register::new("FZ", self.chip.force_zero as u8, 1));
+            all.push(Register::new("PEX", self.chip.exiting as u8, 1));
+            all.push(Register::new("PF", self.chip.requests, 4));
+        }
         all
     }
 
-    /// Setting PC is LOAD ADD: the field goes
-    /// into the buffer too, so the machine runs where it was put.
+    /// Setting PC is LOAD ADD: the field goes into the buffer too, so the
+    /// machine runs where it was put. In panel mode with the field forced to
+    /// zero, an address in panel field 0 leaves the fields, which are the
+    /// main program's.
     fn set_register(&mut self, name: &str, value: u32) -> bool {
         let bit = value & 1 != 0;
         match name {
-            "PC" => self.set_start(((value >> 12) & 7) as u8, (value & 0o7777) as u16),
+            "PC" => {
+                let panel = self.chip.panel_memory && value & 0o100000 != 0;
+                if panel && self.chip.force_zero && value >> 12 == self.pc() >> 12 {
+                    self.pc = value as u16 & WORD;
+                } else {
+                    self.set_start(((value >> 12) & 7) as u8, (value & 0o7777) as u16);
+                    (self.chip.panel, self.chip.force_zero) = (panel, false);
+                }
+            }
             "L" => self.link = bit,
             "AC" => self.ac = value as u16 & WORD,
             "MQ" => self.mq = value as u16 & WORD,
@@ -1106,6 +1211,13 @@ impl Cpu for Cpu8 {
             "SR" => self.set_switches(value as u16),
             "SC" if self.eae => self.sc = (value & 0o37) as u8,
             "MB" if self.eae => self.mode_b = bit,
+            "SP1" if self.model == Model::Hd6120 => self.chip.sp[0] = value as u16 & WORD,
+            "SP2" if self.model == Model::Hd6120 => self.chip.sp[1] = value as u16 & WORD,
+            "CP" if self.chip.panel_memory => self.chip.panel = bit,
+            "PD" if self.chip.panel_memory => self.chip.panel_data = bit,
+            "FZ" if self.chip.panel_memory => self.chip.force_zero = bit,
+            "PEX" if self.chip.panel_memory => self.chip.exiting = bit,
+            "PF" if self.chip.panel_memory => self.chip.requests = (value & 0o17) as u8,
             _ => return false,
         }
         // a halted machine's lamps show what was set
@@ -1142,11 +1254,11 @@ impl Cpu for Cpu8 {
             }
             PanelCommand::Display => {
                 self.ma = self.pc;
-                self.mb = self.read(bus, self.ifld, self.pc);
+                self.mb = self.read(bus, self.code_field(), self.pc);
                 self.pc = (self.pc + 1) & WORD;
             }
             PanelCommand::Enter => {
-                self.write(bus, self.ifld, self.pc, switches);
+                self.write(bus, self.code_field(), self.pc, switches);
                 self.ma = self.pc;
                 self.mb = switches;
                 self.pc = (self.pc + 1) & WORD;
@@ -1166,7 +1278,7 @@ impl Cpu for Cpu8 {
     }
 
     fn disassemble(&self, peek: &dyn Fn(u32) -> Option<u8>, addr: u32) -> Option<super::Disassembly> {
-        super::pdp8_dis::disassemble(peek, addr)
+        super::pdp8_dis::disassemble(peek, addr, self.model == Model::Hd6120)
     }
 
     fn save_state(&self, w: &mut crate::snapshot::Writer) -> Result<(), String> {
@@ -1191,6 +1303,7 @@ impl Cpu for Cpu8 {
             gtf,
             sc,
             mode_b,
+            chip,
             sr,
             cycles,
             panel: _session,
@@ -1217,6 +1330,9 @@ impl Cpu for Cpu8 {
         if *eae {
             w.u8(*sc);
             w.bool(*mode_b);
+        }
+        if self.model == Model::Hd6120 {
+            chip.save(w);
         }
         Ok(())
     }
@@ -1245,6 +1361,9 @@ impl Cpu for Cpu8 {
             self.sc = r.u8()? & 0o37;
             self.mode_b = r.bool()?;
         }
+        if self.model == Model::Hd6120 {
+            self.chip.load(r)?;
+        }
         self.state = 0;
         self.shown = false;
         self.publish_panel();
@@ -1253,23 +1372,24 @@ impl Cpu for Cpu8 {
 
     fn dump(&self) {
         println!(
-            "PC {:o}{:04o} L {} AC {:04o} MQ {:04o} DF {:o} IB {:o} SF {:03o} ION {}",
-            self.ifld, self.pc, self.link as u8, self.ac, self.mq, self.dfld, self.ib, self.sf, self.ion as u8
+            "PC {:05o} L {} AC {:04o} MQ {:04o} DF {:o} IB {:o} SF {:03o} ION {}",
+            self.pc(), self.link as u8, self.ac, self.mq, self.dfld, self.ib, self.sf, self.ion as u8
         );
     }
 
     /// Octal, as the machine is read; never the instruction, which would be
     /// a memory read an untraced run does not make.
     fn trace_line(&self, out: &mut dyn Write) -> std::io::Result<()> {
+        let digits = if self.chip.panel_memory { 6 } else { 5 };
         writeln!(
             out,
-            "PC={:o}{:04o} L={} AC={:04o} MQ={:04o} DF={:o}",
-            self.ifld, self.pc, self.link as u8, self.ac, self.mq, self.dfld
+            "PC={:0digits$o} L={} AC={:04o} MQ={:04o} DF={:o}",
+            self.pc(), self.link as u8, self.ac, self.mq, self.dfld
         )
     }
 }
 
-/// A PDP-8 with nothing on its bus but 32K of core, for the core's own
+/// A PDP-8 with nothing on its bus but 32K of core and a 6120's panel memory, for the core's own
 /// tests and the MAINDEC harness: an IOT is recorded, a `KSF`-style skip is
 /// whatever `skip_on` says, and the request line is `irq`.
 #[cfg(test)]
@@ -1281,17 +1401,19 @@ pub(crate) mod testbus {
         /// Every IOT that reached the bus, with the accumulator it came with.
         pub iots: Vec<(u16, u16)>,
         pub irq: bool,
+        /// A 6120's panel request line.
+        pub cpreq: bool,
     }
 
     impl Core8 {
         pub fn new() -> Self {
-            Core8 { words: vec![0; 0o100000], iots: Vec::new(), irq: false }
+            Core8 { words: vec![0; 0o200000], iots: Vec::new(), irq: false, cpreq: false }
         }
     }
 
     impl Bus for Core8 {
         fn read8(&mut self, addr: u32) -> u8 {
-            let w = self.words[(addr as usize / 2) & 0o77777];
+            let w = self.words[(addr as usize / 2) & 0o177777];
             if addr & 1 == 0 {
                 (w >> 8) as u8
             } else {
@@ -1299,15 +1421,15 @@ pub(crate) mod testbus {
             }
         }
         fn write8(&mut self, addr: u32, val: u8) {
-            let w = &mut self.words[(addr as usize / 2) & 0o77777];
+            let w = &mut self.words[(addr as usize / 2) & 0o177777];
             *w = if addr & 1 == 0 { (*w & 0xff) | ((val as u16) << 8) } else { (*w & 0xff00) | val as u16 };
         }
         fn peek8(&self, addr: u32) -> Option<u8> {
-            let w = self.words[(addr as usize / 2) & 0o77777];
+            let w = self.words[(addr as usize / 2) & 0o177777];
             Some(if addr & 1 == 0 { (w >> 8) as u8 } else { w as u8 })
         }
         fn poll_interrupts(&mut self, _elapsed: u32) -> IntStatus {
-            IntStatus { irq: self.irq, ..IntStatus::NONE }
+            IntStatus { irq: self.irq, nmi: self.cpreq, ..IntStatus::NONE }
         }
         fn pdp8_iot(&mut self, instruction: u16, ac: u16) -> (u16, bool) {
             self.iots.push((instruction, ac));

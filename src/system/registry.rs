@@ -473,12 +473,32 @@ fn build_pdp8(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machi
     if config.flag("fast-io") {
         bus.set_fast_io();
     }
-    let mut cpu = crate::cpu::pdp8::Cpu8::with_model(match config.choice("cpu") {
+    let model = match config.choice("cpu") {
         "8i" => crate::cpu::pdp8::Model::Pdp8i,
+        "6120" => crate::cpu::pdp8::Model::Hd6120,
         _ => crate::cpu::pdp8::Model::Pdp8e,
-    });
+    };
+    let cmos = model == crate::cpu::pdp8::Model::Hd6120;
+    let mut cpu = crate::cpu::pdp8::Cpu8::with_model(model);
     if config.flag("eae") {
+        if cmos {
+            return Err(invalid("eae is a set of boards for the 8/E and 8/I; the 6120 has none".into()));
+        }
         cpu = cpu.with_eae();
+    }
+    // with panel memory the program there runs first, and starts main memory's
+    let starting = |at: u16| match config.given("panelmem") {
+        Some(_) => "the panel program starts it".to_string(),
+        None => format!("starting at {at:04o}"),
+    };
+    if let Some(tape) = config.given("panelmem") {
+        if !cmos {
+            return Err(invalid("panelmem is the 6120's, and wants cpu = 6120".into()));
+        }
+        let frames = std::fs::read(tape).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", tape.display())))?;
+        let words = bus.fit_panel_memory(&frames).map_err(|e| invalid(format!("{}: {e}", tape.display())))?;
+        println!("pdp8: {words} words of {} are in panel memory.", tape.display());
+        cpu = cpu.with_panel_memory();
     }
     // The front panels, each in a window, on one set of lamps and switches:
     // fed by the core, their keys on the run loop's channel. A live panel
@@ -511,7 +531,7 @@ fn build_pdp8(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machi
             let frames =
                 std::fs::read(tape).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", tape.display())))?;
             let words = bus.load_bin(&frames).map_err(|e| invalid(format!("{}: {e}", tape.display())))?;
-            println!("pdp8: {words} words loaded off {}; starting at {:04o}.", tape.display(), pdp8::START);
+            println!("pdp8: {words} words loaded off {}; {}.", tape.display(), starting(pdp8::START));
             cpu.set_start(0, pdp8::START);
         }
         // The RK8-E's bootstrap, the two words an operator keyed in at 30:
@@ -522,8 +542,9 @@ fn build_pdp8(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machi
             for (at, word) in pdp8::RK_BOOTSTRAP {
                 bus.set_word(at, word);
             }
-            println!("pdp8: the RK8-E bootstrap is keyed in; starting at {:04o}.", pdp8::RK_BOOTSTRAP[0].0);
-            cpu.set_start(0, pdp8::RK_BOOTSTRAP[0].0 as u16);
+            let start = pdp8::RK_BOOTSTRAP[0].0 as u16;
+            println!("pdp8: the RK8-E bootstrap is keyed in; {}.", starting(start));
+            cpu.set_start(0, start);
         }
     }
     Ok(Machine { cpu: Box::new(cpu), bus: Box::new(bus), display, throttle_hz, control, panel: run_lamp })
@@ -1007,8 +1028,10 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 &[
                     Pick { name: "8e", help: "the PDP-8/E's", rom: None },
                     Pick { name: "8i", help: "the PDP-8/I's: no BSW, no MQ without eae, a 1.5 us cycle", rom: None },
+                    Pick { name: "6120", help: "the DECmate II's chip: R3L, two stacks, panel memory", rom: None },
                 ],
             ),
+            OptionSpec::file("panelmem", "a BIN tape for the 6120's panel memory, which HLT and power-on then run", None),
             OptionSpec::flag("eae", "the extended arithmetic element, KE8-E or KE8/I: multiply, divide and shift"),
             OptionSpec::choice(
                 "memory",
@@ -1483,11 +1506,37 @@ mod tests {
             (&[("cpu", "8e")][..], 0o7777),
             (&[("cpu", "8i")][..], 0),
             (&[("cpu", "8i"), ("eae", "on")][..], 0o7777),
+            (&[("cpu", "6120")][..], 0o7777),
         ] {
             let mut m = build(sets).unwrap();
             while m.cpu.step(&mut *m.bus) != StepResult::Halted {}
             assert_eq!(m.cpu.registers().iter().find(|r| r.name == "MQ").unwrap().value, mq, "{sets:?}");
         }
+        // the 6120 has no arithmetic element, and panel memory is its alone
+        let refusal = |sets| build(sets).err().unwrap().to_string();
+        assert!(refusal(&[("cpu", "6120"), ("eae", "on")]).contains("the 6120 has none"));
+        assert!(refusal(&[("panelmem", tape.to_str().unwrap())]).contains("cpu = 6120"));
+        // a panel program: 7777 has JMP I 7776, which is 0400, and there
+        // PRS; DCA I 0405; PEX; JMP I 0406, so that what asked for it is
+        // left at main 0300 and main memory's program goes on at 0200, to
+        // a HLT that brings it back
+        let panel = dir.join("panel.bin");
+        let punched = [
+            crate::dev::pdp8::punch_bin(0o7776, &[0o0400, 0o5776]),
+            crate::dev::pdp8::punch_bin(0o400, &[0o6000, 0o3605, 0o6004, 0o5606, 0, 0o0300, 0o0200]),
+        ];
+        std::fs::write(&panel, punched.concat()).unwrap();
+        let mut m = build(&[("cpu", "6120"), ("panelmem", panel.to_str().unwrap())]).unwrap();
+        m.cpu.reset(&mut *m.bus);
+        let status = |m: &Machine| m.bus.peek8(0o300 * 2).zip(m.bus.peek8(0o300 * 2 + 1)).unwrap();
+        for _ in 0..6 {
+            m.cpu.step(&mut *m.bus);
+        }
+        assert_eq!((m.cpu.pc(), status(&m)), (0o200, (1, 0)), "PWRON, 0400");
+        for _ in 0..3 + 4 {
+            assert_eq!(m.cpu.step(&mut *m.bus), StepResult::Ok);
+        }
+        assert_eq!((m.cpu.pc(), status(&m)), (0o100402, (0, 0o200)), "HLTFLG, 0200");
         // the reader answered its IOT: with the pair left out, nothing does
         assert!(m.bus.load_tape(0, vec![1]).is_ok());
         let mut bare = build(&[("pc8e", "off")]).unwrap();

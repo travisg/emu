@@ -32,7 +32,7 @@ set -euo pipefail
 #
 # PDP8_OS8_PANEL=1 runs it all with both front panels attached, and
 # PDP8_OS8_VT100=1 with the console on the VT100's screen. PDP8_OS8_CPU=8i
-# runs it on the PDP-8/I's processor, and PDP8_OS8_EAE=on with the extended
+# runs it on the PDP-8/I's processor, =6120 on that, and PDP8_OS8_EAE=on with the extended
 # arithmetic element.
 #
 # Controls, each of which must FAIL:
