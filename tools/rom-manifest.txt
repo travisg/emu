@@ -84,6 +84,14 @@ disks/cpm/zexall.com            6e2da55147a04f28d303d5da6a1e6b771557ac244653590a
 # deletes the files it makes before making them, so a played-on pack does).
 disks/pdp8-os8.rk05             df718d488e03815d5d2f6a71a1ee340d6a290b1f7bae542072cbddd00fce9e76  https://tangentsoft.com/pidp8i/uv/v3d.rk05
 
+# DECmate II (PC278): its boot rom in three chips -- the high eight bits of each
+# half, then the low four of both -- and its character generator, as 9track.net
+# has them dumped from the board.
+roms/decmate2/23-399E2.bin     e2ec072a60f7ddb0650f6b5e7da58751639bf5245c9a5410c7bdca331934ec90  https://www.9track.net/roms/files/dec/pc278/23-399E2.bin  computers/PDP8/decmate/rom/dumps/23-399E2.bin
+roms/decmate2/23-400E2.bin     16f9af01ef43aa73718cd5530ddd92c0a91cc156b307c9ab2a5682448f67a684  https://www.9track.net/roms/files/dec/pc278/23-400E2.bin  computers/PDP8/decmate/rom/dumps/23-400E2.bin
+roms/decmate2/23-401E2.bin     52a78476e03f6d15fbbc201c7c0e92df12f6c524001a62876c2f8c0d1b7cc914  https://www.9track.net/roms/files/dec/pc278/23-401E2.bin  computers/PDP8/decmate/rom/dumps/23-401E2.bin
+roms/decmate2/23-114E4.bin     1034a6c8e7ae92b9b80a3761828949a14848b958746a55689c236efc6e16c11f  https://www.9track.net/roms/files/dec/pc278/23-114E4.bin  computers/PDP8/decmate/rom/dumps/23-114E4.bin
+
 # Raytheon 703: Raytheon's own 1970 diagnostics for the 700 series, as the
 # paper tapes the University of Stuttgart's computer museum read off its 704
 # (its labels.txt beside them has what is written on each). They are tapes,

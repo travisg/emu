@@ -20,7 +20,7 @@ use crate::console::serial::{self, SerialSpec};
 use crate::console::{ConsoleEndpoint, Display};
 use crate::cpu::Cpu;
 use crate::system::config::{CommandLine, Config, Kind, OptionSpec, Parsed, Pick, Scope, FAST_IO};
-use crate::system::{altair680, altair8800, kaypro, obc6809, pdp8, ray703, rc2014, sys09};
+use crate::system::{altair680, altair8800, decmate2, kaypro, obc6809, pdp8, ray703, rc2014, sys09};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -726,6 +726,34 @@ fn build_ray703(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Mac
     })
 }
 
+/// A DECmate II: the boot rom's three chips and the character generator.
+fn build_decmate2(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> {
+    let chip = |name| {
+        let path = config.path(name);
+        std::fs::read(&path)
+            .map_err(|e| io::Error::new(e.kind(), format!("decmate2: {}: {e} (tools/fetch-roms.py)", path.display())))
+    };
+    let invalid = |e: String| io::Error::new(io::ErrorKind::InvalidInput, format!("decmate2: {e}"));
+    let rom = decmate2::DecmateII::assemble_rom([&chip("rom")?, &chip("rom2")?, &chip("rom3")?]).map_err(invalid)?;
+    let font = chip("chargen")?;
+    if font.len() != decmate2::FONT_BYTES {
+        return Err(invalid(format!("the character generator is {} bytes, not {}", decmate2::FONT_BYTES, font.len())));
+    }
+    let mut bus = decmate2::DecmateII::new(rom, console);
+    if config.flag("fast-io") {
+        bus.set_fast_io();
+    }
+    let view = crate::console::decmate_view::DecmateView::new(bus.screen(), font);
+    Ok(Machine {
+        display: Some(Display::DecmateII { title: "DECmate II", view, bell: bus.bell() }),
+        cpu: Box::new(decmate2::DecmateII::cpu()),
+        bus: Box::new(bus),
+        throttle_hz: None,
+        control: None,
+        panel: None,
+    })
+}
+
 fn build_kaypro(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine> {
     let floppy = config.file("a").unwrap_or_else(|| PathBuf::from(kaypro::DEFAULT_FLOPPY));
     // The window's drive doors reach the machine over the run loop's
@@ -1089,6 +1117,27 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 },
             ],
             needs: &[],
+        },
+    },
+    SystemDescriptor {
+        name: "decmate2",
+        title: "DECmate II: the boot rom's self test and screen, no drives yet",
+        cpu: "pdp8",
+        radix: crate::cpu::Radix::Octal,
+        factory: build_decmate2,
+        clock_hz: Some(crate::cpu::pdp8::CLOCK_HZ),
+        options: &[
+            OptionSpec::rom("rom", "the boot rom's first chip, bits 0-7 of 0000-3777", decmate2::ROMS[0]),
+            OptionSpec::file("rom2", "its second, bits 0-7 of 4000-7777", Some(decmate2::ROMS[1])),
+            OptionSpec::file("rom3", "its third, bits 8-11 of both", Some(decmate2::ROMS[2])),
+            OptionSpec::file("chargen", "the character generator", Some(decmate2::FONT)),
+            FAST_IO,
+        ],
+        refused: &[],
+        launch: Launch {
+            name: "DECmate II",
+            modes: &[LaunchMode { variant: "", what: "boot rom", media: Media::Fixed, fetch: FETCH_ROMS }],
+            needs: &[decmate2::ROMS[1], decmate2::ROMS[2], decmate2::FONT],
         },
     },
     SystemDescriptor {

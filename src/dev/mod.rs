@@ -10,12 +10,14 @@
 
 pub mod cf;
 pub mod dcdd;
+pub mod decmate_video;
 pub mod disc74601;
 pub mod mc6850;
 pub mod memory;
 pub mod pdp8;
 pub mod ray703;
 pub mod rk8e;
+pub mod rx50;
 pub mod uart16550;
 pub mod wd1793;
 pub mod z80ctc;

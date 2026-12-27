@@ -134,6 +134,12 @@ Two things the tapes do not hold: the random ISZ test still passes with an ISZ t
 
 Of 22 faults put in the chip's part one at a time, it fails on 17, among them `R3L` a place out, `PPC` saving the wrong address, a pop before the pointer moves, `PEX` leaving at once, the forced field never ending, `PGO` or `SPD` doing nothing, and interrupts taken in panel mode. The other five are the unit tests' to hold, in `hd6120.rs`, which fail on all 22: `GTF`'s fixed bit, the stacks in panel memory, panel data left set on entry, a `JMS`'s return address in the field it left, and `CAF` leaving panel mode.
 
+### The DECmate II's boot rom
+
+`cargo test --release -- --ignored pdp8_decmate` (`src/system/decmate2.rs`) runs the machine's own rom, which `tools/fetch-roms.py` fetches, from power on until the keyboard's bell rings, and wants the machine's name on the screen where a failed self test would put a number. That takes the rom switch, the panel interrupts, the clock, both serial ports looped back, the keyboard's reset and the RX50 controller's silo. It is under a second; `docs/decmate2.md` has what the numbers mean.
+
+Of 34 faults put one at a time in the board, the video, the RX50 controller, the drawing and what the core tells the bus, it fails on 12: what a self test sees is the hardware it uses. The unit tests of those files fail on all 34.
+
 ## PDP-8/E: OS/8
 
 **And the PDP-8/E has OS/8 as its end-to-end test**: `make -C test pdp8-os8-test` (`test/run_pdp8_os8_test.sh`, local, since it needs the pack) boots a scratch copy of the pack four times, each boot first deleting the files it is about to make and having OS/8 confirm they are gone, since the pack may be one that has been played on: a file left from before cannot stand in for one the session failed to write, and ADVENT always asks for its files and builds its database.
@@ -205,6 +211,8 @@ For `pdp8-panel`: that it starts with RUN out and the program counter on 0030, t
 For `pdp8-panel8e`: that CONT boots OS/8, that the selector's names change what the row of twelve shows, and that with `pdp8-panel-panel8e` a switch thrown on either panel moves on both.
 
 For `pdp8-vt100`: that OS/8's banner comes up on the screen at 9,600 baud's pace, that letters typed arrive as capitals, and that Backspace erases.
+
+For `decmate2`: that the memory test's patterns fill the window, that after about five seconds it beeps and shows "DECmate II" in tall reversed letters with a cursor blinking at the top left, and that closing the window exits.
 
 For `altair680-panel`: that it starts with HALT lit and the address lamps following the toggles as they are clicked, the data lamps the byte there; that RUN brings the monitor's `.` to the terminal with the lamps a blur; and that with `altair680-noterm-panel`, HALT, RESET, a program deposited at 0 and RUN runs it.
 

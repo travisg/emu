@@ -31,6 +31,9 @@ use std::sync::{Arc, Mutex};
 
 // The frontends draw with SDL and drive a terminal, so a wasm build has
 // none of them; the models they draw from (panel, rack, paper) stay.
+pub mod decmate_view;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod decmate_window;
 pub(crate) mod lamps;
 pub mod panel680;
 pub mod panel703;
@@ -1292,6 +1295,8 @@ pub enum Display {
         panel8e: Option<Pdp8PanelDisplay>,
         vt100: Option<vt100::Screen>,
     },
+    /// The DECmate II's screen, and its keyboard's bell.
+    DecmateII { title: &'static str, view: decmate_view::DecmateView, bell: Bell },
 }
 
 /// An Altair panel window's share of [`Display::Altair8800`] or

@@ -162,6 +162,12 @@ impl Cpu8 {
         }
     }
 
+    /// What an IOT puts on the bus besides the accumulator.
+    #[inline]
+    pub(super) fn iot_field(&self) -> u8 {
+        self.dfld | if self.chip.panel { PANEL } else { 0 }
+    }
+
     /// The field indirect operands are in.
     #[inline]
     pub(super) fn data_field(&self) -> u8 {
@@ -301,9 +307,11 @@ impl Cpu8 {
                 }
             }
             // WSR: the switch register written, where it is a register and
-            // not a panel's toggles
+            // not a panel's toggles, or a board's own register
             0o6246 => {
-                self.sr = self.ac;
+                if !bus.pdp8_iot(ir, self.ac, self.iot_field()).1 {
+                    self.sr = self.ac;
+                }
                 self.ac = 0;
             }
             // GCF: GTF's flags as they are and the fields in use
@@ -818,5 +826,16 @@ mod tests {
         assert!(back.chip.stepping && back.chip.cpreq && back.chip.half);
         let mut plain = Cpu8::with_model(Model::Hd6120);
         assert_eq!(plain.load_state(&mut Reader::new(&bytes)).unwrap_err(), "this machine has no panel memory");
+    }
+
+    /// A device sees the data field, and a DECmate's looks.
+    #[test]
+    fn an_iot_carries_the_data_field() {
+        let (mut cpu, mut bus) = boot(&[0o6251, 0o6123, 0o6201, 0o6123]);
+        for want in [5, 0] {
+            cpu.step(&mut bus);
+            cpu.step(&mut bus);
+            assert_eq!(bus.iot_field, want);
+        }
     }
 }

@@ -114,7 +114,8 @@ pub trait Bus {
     /// The 703's reset line, `REXT` on the DIO connector J2: the core drives
     /// it from its own reset, power on and the RESET switch alike, and each
     /// controller drops what it was doing. What an operator put in a device
-    /// -- a tape, a platter -- stays there. No other machine's core calls it.
+    /// -- a tape, a platter -- stays there. The PDP-8's core calls it as well,
+    /// for a board whose reset does more than CAF, which follows it.
     fn reset_devices(&mut self) {}
 
     /// The PDP-8's IOT, for a device on the bus: the whole instruction --
@@ -124,7 +125,13 @@ pub trait Bus {
     /// instruction. `6007`, CAF, comes here too after the processor has
     /// cleared itself: it is the bus's INITIALIZE, which every device takes.
     /// Nothing answering leaves the accumulator alone and skips nothing.
-    fn pdp8_iot(&mut self, _instruction: u16, ac: u16) -> (u16, bool) {
+    ///
+    /// `field` is the data field, which some of the DECmate II's hardware
+    /// takes as an address line, with 10 (octal) added when the program is
+    /// in a 6120's panel mode. That chip's `WSR` comes here too: a board
+    /// that takes it for its own says to skip, and it does not then load
+    /// the switch register.
+    fn pdp8_iot(&mut self, _instruction: u16, ac: u16, _field: u8) -> (u16, bool) {
         (ac, false)
     }
 

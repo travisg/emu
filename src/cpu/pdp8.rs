@@ -871,7 +871,7 @@ impl Cpu8 {
                 self.ion = false;
                 self.ion_delay = false;
                 self.user_trap = false;
-                bus.pdp8_iot(CAF, 0);
+                bus.pdp8_iot(CAF, 0, self.iot_field());
             }
         }
     }
@@ -1058,7 +1058,7 @@ impl Cpu8 {
                 }
                 _ => {
                     self.cycles += time.iot_device;
-                    let (ac, skip) = bus.pdp8_iot(ir, self.ac);
+                    let (ac, skip) = bus.pdp8_iot(ir, self.ac, self.iot_field());
                     self.ac = ac & WORD;
                     if skip {
                         self.skip();
@@ -1108,7 +1108,8 @@ impl Cpu for Cpu8 {
         if self.model == Model::Hd6120 {
             self.reset_chip();
         }
-        bus.pdp8_iot(CAF, 0);
+        bus.reset_devices();
+        bus.pdp8_iot(CAF, 0, 0);
         self.publish_panel();
     }
 
@@ -1400,6 +1401,8 @@ pub(crate) mod testbus {
         pub words: Vec<u16>,
         /// Every IOT that reached the bus, with the accumulator it came with.
         pub iots: Vec<(u16, u16)>,
+        /// The field the last came with.
+        pub iot_field: u8,
         pub irq: bool,
         /// A 6120's panel request line.
         pub cpreq: bool,
@@ -1407,7 +1410,7 @@ pub(crate) mod testbus {
 
     impl Core8 {
         pub fn new() -> Self {
-            Core8 { words: vec![0; 0o200000], iots: Vec::new(), irq: false, cpreq: false }
+            Core8 { words: vec![0; 0o200000], iots: Vec::new(), iot_field: 0, irq: false, cpreq: false }
         }
     }
 
@@ -1431,8 +1434,9 @@ pub(crate) mod testbus {
         fn poll_interrupts(&mut self, _elapsed: u32) -> IntStatus {
             IntStatus { irq: self.irq, nmi: self.cpreq, ..IntStatus::NONE }
         }
-        fn pdp8_iot(&mut self, instruction: u16, ac: u16) -> (u16, bool) {
+        fn pdp8_iot(&mut self, instruction: u16, ac: u16, field: u8) -> (u16, bool) {
             self.iots.push((instruction, ac));
+            self.iot_field = field;
             (ac, false)
         }
     }

@@ -210,7 +210,7 @@ impl Bus for Pdp8 {
         IntStatus { irq, ..IntStatus::NONE }
     }
 
-    fn pdp8_iot(&mut self, instruction: u16, ac: u16) -> (u16, bool) {
+    fn pdp8_iot(&mut self, instruction: u16, ac: u16, _field: u8) -> (u16, bool) {
         if instruction == CAF {
             for d in &mut self.devices {
                 d.initialize();
@@ -429,11 +429,11 @@ mod tests {
     #[test]
     fn caf_initializes_the_devices() {
         let (mut m, _, _) = machine(1);
-        m.pdp8_iot(0o6040, 0); // TFL: the printer flag
+        m.pdp8_iot(0o6040, 0, 0); // TFL: the printer flag
         assert!(m.poll_interrupts(1).irq);
-        m.pdp8_iot(CAF, 0);
+        m.pdp8_iot(CAF, 0, 0);
         assert!(!m.poll_interrupts(1).irq);
-        assert_eq!(m.pdp8_iot(0o6741, 0o1234), (0o1234, false), "an IOT nobody answers does nothing");
+        assert_eq!(m.pdp8_iot(0o6741, 0o1234, 0), (0o1234, false), "an IOT nobody answers does nothing");
     }
 
     #[test]
@@ -449,10 +449,10 @@ mod tests {
         let (mut m, _, _) = machine(1);
         m.load_tape(0, vec![0o123]).unwrap();
         assert!(m.load_tape(1, vec![]).is_err());
-        m.pdp8_iot(0o6014, 0); // RFC
+        m.pdp8_iot(0o6014, 0, 0); // RFC
         m.poll_interrupts(40_000);
-        assert_eq!(m.pdp8_iot(0o6012, 0).0, 0o123);
-        m.pdp8_iot(0o6026, 0o0111); // PLS
+        assert_eq!(m.pdp8_iot(0o6012, 0, 0).0, 0o123);
+        m.pdp8_iot(0o6026, 0o0111, 0); // PLS
         let path = std::env::temp_dir().join(format!("emu-pdp8-punch-{}", std::process::id()));
         std::fs::remove_file(&path).ok();
         m.save_tape(&path).unwrap();
@@ -468,7 +468,7 @@ mod tests {
     fn the_machine_round_trips_a_snapshot() {
         let (mut m, _, _) = machine(2);
         m.set_word(0o10777, 0o4321);
-        m.pdp8_iot(0o6040, 0);
+        m.pdp8_iot(0o6040, 0, 0);
         m.load_tape(0, vec![1, 2, 3]).unwrap();
         let mut w = crate::snapshot::Writer::new();
         m.save_state(&mut w).unwrap();

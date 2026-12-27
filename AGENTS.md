@@ -14,6 +14,7 @@ This file is what every change needs. The reference for each machine and subsyst
 | the Raytheon 703: core, devices, windows, `tools/asm703.py` | `docs/ray703.md`; `test/703/WRITING.md` before writing 703 assembly |
 | REX, the 703's executive | `rex/README.md`, `rex/AGENTS.md` |
 | the PDP-8/E | `docs/pdp8.md` |
+| the DECmate II | `docs/decmate2.md`, and `docs/pdp8.md` for its 6120 |
 | the Altair 680b and 8800, their panels and floppies, the VT100 window | `docs/altair.md` |
 | the Kaypro II | `docs/kaypro.md` |
 | the RC2014 | `docs/rc2014.md` |
@@ -24,7 +25,7 @@ Module docs (`//!`) and comments at the use site are the closest reference of al
 
 ## Purpose
 
-Terminal-driven emulator for several vintage computer systems, in Rust: Motorola 6809 (System09, and the 6809 one-board computer), MITS Altair 680 (6800), MITS Altair 8800 (8080), Kaypro II (Z80, CP/M, SDL2 video window), RC2014 (Z80), the Raytheon 703 (1967, 16-bit), and the DEC PDP-8/E (12-bit).
+Terminal-driven emulator for several vintage computer systems, in Rust: Motorola 6809 (System09, and the 6809 one-board computer), MITS Altair 680 (6800), MITS Altair 8800 (8080), Kaypro II (Z80, CP/M, SDL2 video window), RC2014 (Z80), the Raytheon 703 (1967, 16-bit), the DEC PDP-8/E (12-bit), and the DECmate II (1982, a 6120).
 
 The 6800, 6809 and Z80 side is a port of a C++ tree, last present in commit `c5a2a0f`. Comments name the C++ files they came from (`//! Port of cpu/cpuz80.cpp`), which resolve there: `git show c5a2a0f:cpu/cpuz80.cpp`.
 
@@ -85,7 +86,7 @@ Beyond that, run what covers the change. Build `emu` first: the harnesses run `t
 | Z80 core | `cargo test --release -- --ignored sst` (local); `make -C test rc2014-ctc-test`; `rc2014-zex-test` or `kaypro-zex-test` (local, cpmtools) |
 | 8080 core | `cargo test --release -- --ignored i8080_exercisers` (local); `make -C test altair8800-irq-test` |
 | 6800 or 6809 core | the core's unit tests; `make -C test altair680-irq-test`; `basic6809-test` (local) |
-| PDP-8/E | `cargo test --release -- --ignored pdp8` (local); `make -C test pdp8-os8-test` (local) |
+| PDP-8/E, DECmate II | `cargo test --release -- --ignored pdp8` (local); `make -C test pdp8-os8-test` (local) |
 | 703 core or devices | `make -C test ray703-test ray703-basic-test ray703-fbasic-test ray703-disc-test ray703-boot-test ray703-xray-test ray703-initload-test`; `make -C rex test`; `ray703-diag-test`, `ray703-punch-test`, `ray703-math-test`, `ray703-fortran-test`, `ray703-sym-test`, `ray703-edit-test` (local) |
 | a disassembler | `cargo test -- --ignored t6800 tz80 t8080` (local); `make -C test ray703-dis-test` |
 | `tools/asm703.py` | `make -C test ray703-asm-test ray703-verify`; `make -C rex reloc-check asm-test`, since `rex/util/asm.asm` is the same language; if a mnemonic changed, `make -C tools/editor` |

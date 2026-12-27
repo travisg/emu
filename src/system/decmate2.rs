@@ -1,0 +1,812 @@
+// vim: ts=4:sw=4:expandtab:
+/*
+ * Copyright (c) 2026 Travis Geiselbrecht
+ *
+ * Use of this source code is governed by a MIT-style
+ * license that can be found in the LICENSE file or at
+ * https://opensource.org/licenses/MIT
+ */
+//! The DECmate II (1982): a 6120, 32K words of memory, 32K more of control
+//! panel memory, and a screen.
+//!
+//! To a PDP-8 program it looks like a PDP-8 with a terminal on it. There is
+//! no terminal: a main memory program's IOT to device 03 or 04 is a trap to
+//! the control panel program, which draws in the display buffer in panel
+//! memory (`dev::decmate_video`) and reads the real keyboard. That program
+//! comes off the system's diskette. What the rom has is a self test and the
+//! program that reads the diskette.
+//!
+//! The rom lies over panel memory's field 0 from power on. The 6120's `WSR`,
+//! writing the switch register, chooses on this board where words come from,
+//! apart for the instructions and pointers and for the operands indirect
+//! references reach; writes go to memory whichever is chosen.
+//!
+//! Every device is a flag in an interrupt controller with the same IOTs, at
+//! its device code `dd`: 6dd0 sets the flag, 6dd1 skips on it and clears it,
+//! 6dd5 enables its interrupt by the accumulator's last bit. Those of the
+//! screen, the keyboard and the trap interrupt the panel program, and the
+//! rest the main one.
+//!
+//! Sources are the *DECmate II Specification* of January 1983 and the boot
+//! rom, which wins: it has the keyboard's two device codes the other way
+//! round from the specification's section 4.3.
+//!
+//! Not here: a drive on the RX50 controller; the keyboard, but for its answer
+//! to a reset and its bell; the communications port, devices 30, 31 and 36;
+//! and any of the options, which `LAS` says are absent. The printer port has
+//! nothing on it. The tenth of the processor's time that the screen takes is
+//! not taken.
+
+use crate::bus::{Bus, Endian, IntStatus};
+use crate::console::{Bell, ConsoleEndpoint};
+use crate::cpu::pdp8::{Cpu8, Model, CAF, CLOCK_HZ};
+use crate::dev::decmate_video::{Screen, Video};
+use crate::dev::rx50::Rx50;
+use crate::snapshot::{Reader, Writer};
+use std::collections::VecDeque;
+
+/// The boot rom: bits 0 to 7 of its two halves, then bits 8 to 11 of both.
+pub const ROMS: [&str; 3] =
+    ["roms/decmate2/23-399E2.bin", "roms/decmate2/23-400E2.bin", "roms/decmate2/23-401E2.bin"];
+/// The character generator.
+pub const FONT: &str = "roms/decmate2/23-114E4.bin";
+pub const ROM_WORDS: usize = 0o10000;
+const HALF: usize = ROM_WORDS / 2;
+/// 512 characters of sixteen lines.
+pub const FONT_BYTES: usize = 512 * 16;
+
+/// Panel memory on the bus, in words.
+const PANEL: usize = 0o100000;
+const PANEL_BIT: u8 = 0o10;
+
+/// What `LAS` reads: no coprocessor, no hard disk, no graphics board.
+const NO_OPTIONS: u16 = 0o16;
+
+/// The device codes.
+const TTY_KEYBOARD: u16 = 0o3;
+const TTY_PRINTER: u16 = 0o4;
+const KEYBOARD_OUT: u16 = 0o5;
+const RETRACE: u16 = 0o6;
+const TTY_TRAP: u16 = 0o7;
+const KEYBOARD_IN: u16 = 0o11;
+const VIDEO: u16 = 0o12;
+const CLOCK: u16 = 0o13;
+const PRINTER_IN: u16 = 0o32;
+const PRINTER_OUT: u16 = 0o33;
+const DISK: u16 = 0o75;
+/// WSR's instruction, which the board takes for its own.
+const WSR: u16 = 0o6246;
+
+const fn bit(code: u16) -> u64 {
+    1 << code
+}
+/// The flags that interrupt the panel program, and the main one.
+const TO_PANEL: u64 = bit(KEYBOARD_OUT) | bit(RETRACE) | bit(TTY_TRAP) | bit(KEYBOARD_IN);
+const TO_MAIN: u64 = bit(TTY_KEYBOARD) | bit(TTY_PRINTER) | bit(CLOCK) | bit(PRINTER_IN) | bit(PRINTER_OUT);
+const FLAGS: u64 = TO_PANEL | TO_MAIN;
+/// `CAF` leaves everything enabled but the clock: the rom's self test sets
+/// each flag after one and expects it to interrupt, and enables the clock.
+const ENABLED: u64 = FLAGS & !bit(CLOCK);
+
+const CLOCK_TICKS: u64 = 100;
+const KEYBOARD_BAUD: u64 = 4800;
+/// Ten times 6333's rates, in its order, one of them being 134.5.
+const BAUD_X10: [u64; 16] =
+    [500, 750, 1100, 1345, 1500, 3000, 6000, 12000, 18000, 20000, 24000, 36000, 48000, 72000, 96000, 192000];
+/// A character's time under `--fast-io`, in cycles: long enough for a program
+/// to see the flag go down.
+const FAST_CHARACTER: u32 = 500;
+
+/// A serial port: a character on its way out, and the last one in.
+#[derive(Default)]
+struct Port {
+    character: u32,
+    sending: Option<(u8, u32)>,
+    received: u8,
+}
+
+impl Port {
+    fn send(&mut self, byte: u8) {
+        self.sending = Some((byte, self.character));
+    }
+
+    /// The character that has gone out in `cycles`, if one has.
+    fn poll(&mut self, cycles: u32) -> Option<u8> {
+        let (byte, left) = self.sending.as_mut()?;
+        if *left > cycles {
+            *left -= cycles;
+            return None;
+        }
+        let byte = *byte;
+        self.sending = None;
+        Some(byte)
+    }
+
+    fn save(&self, w: &mut Writer) {
+        let Port { character: _from_the_rate, sending, received } = self;
+        w.opt(sending, |w, (byte, left)| {
+            w.u8(*byte);
+            w.u32(*left);
+        });
+        w.u8(*received);
+    }
+
+    fn load(&mut self, r: &mut Reader) -> Result<(), String> {
+        self.sending = r.opt(|r| Ok((r.u8()?, r.u32()?)))?;
+        self.received = r.u8()?;
+        Ok(())
+    }
+}
+
+/// The LK201's end of the keyboard's line.
+#[derive(Default)]
+struct Keyboard {
+    /// What it is sending, and the cycles until the next is over the line.
+    codes: VecDeque<u8>,
+    wait: u32,
+    /// The bytes coming are a command's parameters.
+    parameters: bool,
+    bell: Bell,
+}
+
+impl Keyboard {
+    /// A command, or one of its parameters: bit 7 is on in the last.
+    fn receive(&mut self, byte: u8) {
+        let parameter = std::mem::replace(&mut self.parameters, byte & 0x80 == 0);
+        match byte {
+            _ if parameter => {}
+            0xa7 => self.bell.ring(),
+            // reset: its identity, no error, no key down
+            0xfd => self.codes.extend([1, 0, 0, 0]),
+            _ => {}
+        }
+    }
+
+    fn save(&self, w: &mut Writer) {
+        let Keyboard { codes, wait, parameters, bell: _rung } = self;
+        w.u32(codes.len() as u32);
+        codes.iter().for_each(|c| w.u8(*c));
+        w.u32(*wait);
+        w.bool(*parameters);
+    }
+
+    fn load(&mut self, r: &mut Reader) -> Result<(), String> {
+        self.codes.clear();
+        for _ in 0..r.u32()? {
+            self.codes.push_back(r.u8()?);
+        }
+        self.wait = r.u32()?;
+        self.parameters = r.bool()?;
+        Ok(())
+    }
+}
+
+/// What the next read of a step is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cycle {
+    Fetch,
+    Pointer,
+    Operand,
+    /// An operand in the word's own field, which goes with the instructions.
+    Direct,
+}
+
+/// Where panel field 0 is read from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Map {
+    fetch_ram: bool,
+    operand_ram: bool,
+}
+
+pub struct DecmateII {
+    memory: Vec<u16>,
+    rom: Vec<u16>,
+    map: Map,
+    /// The instructions' side of the last `WSR`, until a jump makes it so.
+    fetch_next: Option<bool>,
+    cycle: Cycle,
+    /// This step's instruction was a `JMP` or a `JMS`.
+    jumped: bool,
+
+    flags: u64,
+    enables: u64,
+    clock: u32,
+    video: Video,
+    disk: Rx50,
+    keyboard_port: Port,
+    keyboard: Keyboard,
+    printer: Port,
+    printer_rate: u8,
+    hz: u64,
+    fast_io: bool,
+    /// Its keys go nowhere yet.
+    console: ConsoleEndpoint,
+}
+
+impl DecmateII {
+    /// The boot rom's words out of its three chips. In the third a byte has
+    /// the last four bits of a word of either half, a bit of each in turn:
+    /// the first half's are the odd ones, highest first.
+    pub fn assemble_rom(chips: [&[u8]; 3]) -> Result<Vec<u16>, String> {
+        let [first, second, low] = chips;
+        for chip in chips {
+            if chip.len() != HALF {
+                return Err(format!("a boot rom chip is {HALF} bytes, not {}", chip.len()));
+            }
+        }
+        let nibble = |byte: u8, half: u32| (0..4).fold(0, |n, i| n << 1 | (byte >> (7 - 2 * i - half) & 1) as u16);
+        let half = |high: &[u8], n| high.iter().zip(low).map(|(h, l)| (*h as u16) << 4 | nibble(*l, n)).collect::<Vec<_>>();
+        Ok([half(first, 0), half(second, 1)].concat())
+    }
+
+    pub fn new(rom: Vec<u16>, console: ConsoleEndpoint) -> Self {
+        assert_eq!(rom.len(), ROM_WORDS);
+        let mut m = DecmateII {
+            memory: vec![0; 2 * PANEL],
+            rom,
+            map: Map { fetch_ram: false, operand_ram: false },
+            fetch_next: None,
+            cycle: Cycle::Fetch,
+            jumped: false,
+            flags: 0,
+            enables: ENABLED,
+            clock: 0,
+            video: Video::new(CLOCK_HZ),
+            disk: Rx50::new(CLOCK_HZ),
+            keyboard_port: Port::default(),
+            keyboard: Keyboard::default(),
+            printer: Port::default(),
+            printer_rate: 0,
+            hz: CLOCK_HZ,
+            fast_io: false,
+            console,
+        };
+        m.set_device_pacing_hz(CLOCK_HZ);
+        m
+    }
+
+    /// The machine's processor.
+    pub fn cpu() -> Cpu8 {
+        let mut cpu = Cpu8::with_model(Model::Hd6120).with_panel_memory();
+        cpu.set_switches(NO_OPTIONS);
+        cpu
+    }
+
+    pub fn screen(&self) -> Screen {
+        self.video.screen()
+    }
+
+    pub fn bell(&self) -> Bell {
+        self.keyboard.bell.clone()
+    }
+
+    pub fn set_fast_io(&mut self) {
+        self.fast_io = true;
+        self.set_rates();
+    }
+
+    fn set_rates(&mut self) {
+        // ten bits a character
+        let character = |baud| if self.fast_io { FAST_CHARACTER } else { (self.hz * 10 / baud) as u32 };
+        self.keyboard_port.character = character(KEYBOARD_BAUD);
+        self.printer.character = character(BAUD_X10[self.printer_rate as usize & 0o17] / 10);
+    }
+
+    fn rom_at(&self, at: usize, ram: bool) -> bool {
+        !ram && (PANEL..PANEL + ROM_WORDS).contains(&at)
+    }
+
+    /// Whether a flag's port is one its interrupt controller has.
+    fn flag_iot(&mut self, code: u16, function: u16, ac: u16) -> bool {
+        let flag = bit(code);
+        match function {
+            0 => self.flags |= flag,
+            1 => {
+                let up = self.flags & flag != 0;
+                self.flags &= !flag;
+                return up;
+            }
+            5 if ac & 1 != 0 => self.enables |= flag,
+            5 => self.enables &= !flag,
+            _ => {}
+        }
+        false
+    }
+
+    /// Characters over the lines, looped back on themselves in the self test.
+    fn poll_ports(&mut self, cycles: u32) {
+        if !self.keyboard.codes.is_empty() {
+            self.keyboard.wait = self.keyboard.wait.saturating_sub(cycles);
+            if self.keyboard.wait == 0 {
+                self.keyboard_port.received = self.keyboard.codes.pop_front().unwrap_or(0);
+                self.flags |= bit(KEYBOARD_IN);
+                self.keyboard.wait = self.keyboard_port.character;
+            }
+        }
+        let loopback = self.video.loopback();
+        if let Some(byte) = self.keyboard_port.poll(cycles) {
+            self.flags |= bit(KEYBOARD_OUT);
+            if loopback {
+                self.keyboard_port.received = byte;
+                self.flags |= bit(KEYBOARD_IN);
+            } else {
+                if self.keyboard.codes.is_empty() {
+                    self.keyboard.wait = self.keyboard_port.character;
+                }
+                self.keyboard.receive(byte);
+            }
+        }
+        if let Some(byte) = self.printer.poll(cycles) {
+            self.flags |= bit(PRINTER_OUT);
+            if loopback {
+                self.printer.received = byte;
+                self.flags |= bit(PRINTER_IN);
+            }
+        }
+    }
+}
+
+impl Bus for DecmateII {
+    fn read8(&mut self, addr: u32) -> u8 {
+        self.peek8(addr).unwrap_or(0)
+    }
+
+    fn write8(&mut self, addr: u32, val: u8) {
+        let _ = self.poke8(addr, val);
+    }
+
+    // a word at a time, which is how the processor asks
+    fn read16(&mut self, addr: u32, _e: Endian) -> u16 {
+        let at = (addr >> 1) as usize % self.memory.len();
+        let ram = if self.cycle == Cycle::Operand { self.map.operand_ram } else { self.map.fetch_ram };
+        let word = if self.rom_at(at, ram) { self.rom[at - PANEL] } else { self.memory[at] };
+        self.cycle = match self.cycle {
+            Cycle::Fetch => {
+                self.jumped = matches!(word >> 9, 4 | 5);
+                if word < 0o6000 && word & 0o400 != 0 {
+                    Cycle::Pointer
+                } else {
+                    Cycle::Direct
+                }
+            }
+            Cycle::Pointer => Cycle::Operand,
+            cycle => cycle,
+        };
+        word
+    }
+
+    fn write16(&mut self, addr: u32, val: u16, _e: Endian) {
+        let at = (addr >> 1) as usize % self.memory.len();
+        self.memory[at] = val & 0o7777;
+    }
+
+    /// What an instruction fetch would find.
+    fn peek8(&self, addr: u32) -> Option<u8> {
+        let at = (addr >> 1) as usize;
+        let word = if self.rom_at(at, self.map.fetch_ram) { self.rom[at - PANEL] } else { *self.memory.get(at)? };
+        Some(if addr & 1 == 0 { (word >> 8) as u8 } else { word as u8 })
+    }
+
+    fn poke8(&mut self, addr: u32, val: u8) -> Result<(), String> {
+        let at = (addr >> 1) as usize;
+        let word = self.memory.get_mut(at).ok_or_else(|| format!("no memory at {at:o}"))?;
+        *word = if addr & 1 == 0 { *word & 0xff | (val as u16 & 0xf) << 8 } else { *word & 0xf00 | val as u16 };
+        Ok(())
+    }
+
+    /// Between two instructions, so where a `WSR` before a jump takes effect.
+    fn poll_interrupts(&mut self, elapsed_cycles: u32) -> IntStatus {
+        self.cycle = Cycle::Fetch;
+        if std::mem::take(&mut self.jumped) {
+            if let Some(ram) = self.fetch_next.take() {
+                self.map.fetch_ram = ram;
+            }
+        }
+        self.clock += elapsed_cycles;
+        let tick = (self.hz / CLOCK_TICKS) as u32;
+        if self.clock >= tick {
+            self.clock %= tick;
+            self.flags |= bit(CLOCK);
+        }
+        if self.video.poll(elapsed_cycles, &mut self.memory[PANEL..]) {
+            self.flags |= bit(RETRACE);
+        }
+        self.poll_ports(elapsed_cycles);
+        let disk = self.disk.poll(elapsed_cycles);
+        let asking = self.flags & self.enables;
+        IntStatus { irq: asking & TO_MAIN != 0 || disk, nmi: asking & TO_PANEL != 0, ..IntStatus::NONE }
+    }
+
+    fn reset_devices(&mut self) {
+        self.map = Map { fetch_ram: false, operand_ram: false };
+        self.fetch_next = None;
+        while self.console.try_next_char().is_some() {}
+    }
+
+    fn pdp8_iot(&mut self, instruction: u16, ac: u16, field: u8) -> (u16, bool) {
+        match instruction {
+            CAF => {
+                (self.flags, self.enables) = (0, ENABLED);
+                self.disk.initialize();
+                return (ac, false);
+            }
+            WSR => {
+                self.map.operand_ram = ac & 0o4000 != 0;
+                self.fetch_next = Some(ac & 1 != 0);
+                return (ac, true);
+            }
+            _ => {}
+        }
+        let (code, function) = (instruction >> 3 & 0o77, instruction & 7);
+        let main = field & PANEL_BIT == 0;
+        match (code, function) {
+            // the terminal that is not there: the panel program does this
+            (TTY_KEYBOARD | TTY_PRINTER, 0 | 2 | 4 | 6) if main => {
+                self.flags |= bit(TTY_TRAP);
+                (ac, false)
+            }
+            (VIDEO, _) => (self.video.iot(function, ac, field & 1 != 0), false),
+            (DISK, _) => self.disk.iot(function, ac),
+            _ if FLAGS & bit(code) == 0 => (ac, false),
+            (_, 0 | 1 | 5) => (ac, self.flag_iot(code, function, ac)),
+            (KEYBOARD_OUT | PRINTER_OUT, 4 | 6) => {
+                let port = if code == PRINTER_OUT { &mut self.printer } else { &mut self.keyboard_port };
+                port.send(ac as u8);
+                (if function == 6 { 0 } else { ac }, false)
+            }
+            (PRINTER_OUT, 3) => {
+                self.printer_rate = (ac & 0o17) as u8;
+                self.set_rates();
+                (ac, false)
+            }
+            (KEYBOARD_IN | PRINTER_IN, 2) => (0, false),
+            (KEYBOARD_IN | PRINTER_IN, 4 | 6) => {
+                let port = if code == PRINTER_IN { &self.printer } else { &self.keyboard_port };
+                (if function == 6 { 0 } else { ac } | port.received as u16, false)
+            }
+            _ => (ac, false),
+        }
+    }
+
+    fn set_device_pacing_hz(&mut self, hz: u64) {
+        self.hz = hz.max(CLOCK_TICKS);
+        self.video.set_pacing_hz(hz);
+        self.disk.set_pacing_hz(hz);
+        self.set_rates();
+    }
+
+    fn save_state(&self, w: &mut Writer) -> Result<(), String> {
+        let DecmateII {
+            memory,
+            rom: _from_its_files,
+            map,
+            fetch_next,
+            cycle: _between_instructions,
+            jumped,
+            flags,
+            enables,
+            clock,
+            video,
+            disk,
+            keyboard_port,
+            keyboard,
+            printer,
+            printer_rate,
+            hz: _the_clocks,
+            fast_io: _the_command_lines,
+            console: _the_hosts,
+        } = self;
+        w.section(b"CORE", |w| memory.iter().for_each(|word| w.u16(*word)));
+        w.section(b"BORD", |w| {
+            w.bool(map.fetch_ram);
+            w.bool(map.operand_ram);
+            w.opt(fetch_next, |w, ram| w.bool(*ram));
+            w.bool(*jumped);
+            w.u64(*flags);
+            w.u64(*enables);
+            w.u32(*clock);
+            w.u8(*printer_rate);
+            printer.save(w);
+            keyboard_port.save(w);
+            keyboard.save(w);
+        });
+        w.section(b"CRTC", |w| video.save(w));
+        w.section(b"RX50", |w| disk.save(w));
+        Ok(())
+    }
+
+    fn load_state(&mut self, r: &mut Reader) -> Result<(), String> {
+        let memory = &mut self.memory;
+        r.section(b"CORE", |r| {
+            for word in memory {
+                *word = r.u16()? & 0o7777;
+            }
+            Ok(())
+        })?;
+        r.section(b"BORD", |r| {
+            self.map = Map { fetch_ram: r.bool()?, operand_ram: r.bool()? };
+            self.fetch_next = r.opt(|r| r.bool())?;
+            self.jumped = r.bool()?;
+            self.flags = r.u64()? & FLAGS;
+            self.enables = r.u64()? & FLAGS;
+            self.clock = r.u32()?;
+            self.printer_rate = r.u8()?;
+            self.printer.load(r)?;
+            self.keyboard_port.load(r)?;
+            self.keyboard.load(r)
+        })?;
+        self.set_rates();
+        r.section(b"CRTC", |r| self.video.load(r))?;
+        r.section(b"RX50", |r| self.disk.load_state(r))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cpu::Cpu;
+    use crate::dev::decmate_video::RowSize;
+
+    const IN_PANEL: u8 = PANEL_BIT;
+
+    fn machine(rom: Vec<u16>) -> DecmateII {
+        let (_, rx) = std::sync::mpsc::channel();
+        DecmateII::new(rom, ConsoleEndpoint::new(rx, Box::new(std::io::sink())))
+    }
+
+    fn bare() -> DecmateII {
+        machine(vec![0; ROM_WORDS])
+    }
+
+    /// Whether a flag is up, which looking for clears.
+    fn skips(m: &mut DecmateII, code: u16) -> bool {
+        m.pdp8_iot(0o6001 | code << 3, 0, IN_PANEL).1
+    }
+
+    fn poll(m: &mut DecmateII, cycles: u32) -> (bool, bool) {
+        let lines = m.poll_interrupts(cycles);
+        (lines.irq, lines.nmi)
+    }
+
+    /// Steps until `done`, and no more than `most`.
+    fn run(cpu: &mut Cpu8, m: &mut DecmateII, most: u32, mut done: impl FnMut(&Cpu8, &DecmateII) -> bool) {
+        for _ in 0..most {
+            if done(cpu, m) {
+                return;
+            }
+            cpu.step(m);
+        }
+        panic!("still going at {:o}", cpu.pc());
+    }
+
+    #[test]
+    fn three_chips_make_a_rom() {
+        let (mut first, mut second, mut low) = (vec![0u8; HALF], vec![0; HALF], vec![0; HALF]);
+        // 0001 is 1234 and 4001 is 5671: the last four bits are 1100 and 1001
+        first[1] = (0o1234 >> 4) as u8;
+        second[1] = (0o5671 >> 4) as u8;
+        low[1] = 0b1110_0001;
+        let rom = DecmateII::assemble_rom([&first, &second, &low]).unwrap();
+        assert_eq!((rom[1], rom[0o4001], rom.len()), (0o1234, 0o5671, ROM_WORDS));
+        assert!(DecmateII::assemble_rom([&first, &second, &low[1..]]).is_err());
+    }
+
+    /// The rom is what field 0 of panel memory reads as at power on. A `WSR`
+    /// moves the operands of indirect references at once, and the
+    /// instructions and their pointers at the next jump.
+    #[test]
+    fn wsr_takes_the_rom_away() {
+        let mut rom = vec![0; ROM_WORDS];
+        rom[0o7777] = 0o5200; // JMP 7600
+        rom[0o7600..0o7611].copy_from_slice(&[
+            0o6276, // SPD: indirect references are to panel memory
+            0o1211, // TAD 7611: 4000
+            0o6246, // WSR: operands from memory
+            0o1612, // TAD I 7612
+            0o3613, // DCA I 7613
+            0o7001, // IAC
+            0o6246, // WSR: instructions too, and operands from the rom
+            0o7001, // IAC, still here
+            0o5200, // JMP 7600
+        ]);
+        rom[0o7611..0o7614].copy_from_slice(&[0o4000, 0o100, 0o101]);
+        rom[0o100] = 0o1111;
+        let mut m = machine(rom);
+        let mut cpu = DecmateII::cpu();
+        m.memory[PANEL + 0o100] = 0o2222;
+        m.memory[PANEL + 0o7600] = 0o1214; // TAD 7614, a direct operand
+        m.memory[PANEL + 0o7614] = 0o3333;
+        cpu.reset(&mut m);
+        let ac = |cpu: &Cpu8| cpu.registers().iter().find(|r| r.name == "AC").unwrap().value;
+        run(&mut cpu, &mut m, 20, |cpu, _| cpu.pc() == 0o107604);
+        assert_eq!(ac(&cpu), 0o2222, "through a pointer in the rom");
+        run(&mut cpu, &mut m, 20, |cpu, _| cpu.pc() == 0o107610);
+        assert_eq!((ac(&cpu), m.memory[PANEL + 0o101]), (1, 0o2222), "the rom goes on");
+        assert!(m.map == Map { fetch_ram: false, operand_ram: false });
+        cpu.step(&mut m);
+        cpu.step(&mut m);
+        assert_eq!(ac(&cpu), 0o3334, "and memory has it after the jump");
+        assert!(m.map.fetch_ram);
+        let sr = cpu.registers().iter().find(|r| r.name == "SR").unwrap().value;
+        assert_eq!(sr, NO_OPTIONS as u32, "and is not what LAS reads");
+        cpu.reset(&mut m);
+        assert!(!m.map.fetch_ram, "a reset brings the rom back");
+    }
+
+    /// The debug port sees what a fetch would, and writes the memory under.
+    #[test]
+    fn a_look_at_the_rom_is_a_look_at_the_rom() {
+        let mut m = machine(vec![0o1234; ROM_WORDS]);
+        let at = PANEL as u32 * 2;
+        m.poke8(at, 0o3).unwrap();
+        assert_eq!((m.peek8(at), m.peek8(at + 1)), (Some(0o2), Some(0o234)));
+        assert_eq!(m.memory[PANEL], 0o1400);
+        m.map.fetch_ram = true;
+        assert_eq!(m.peek8(at), Some(3));
+        assert_eq!(m.peek8(4 * PANEL as u32), None);
+    }
+
+    #[test]
+    fn every_device_is_a_flag() {
+        let mut m = bare();
+        for code in 0..0o64u16 {
+            let known = FLAGS & bit(code) != 0;
+            m.pdp8_iot(0o6000 | code << 3, 0, IN_PANEL);
+            let asked = poll(&mut m, 0);
+            assert_eq!(asked, (TO_MAIN & ENABLED & bit(code) != 0, TO_PANEL & bit(code) != 0), "{code:o}");
+            m.pdp8_iot(0o6005 | code << 3, 0, IN_PANEL);
+            assert_eq!(poll(&mut m, 0), (false, false), "{code:o} disabled");
+            m.pdp8_iot(0o6005 | code << 3, 1, IN_PANEL);
+            assert_eq!(poll(&mut m, 0), (TO_MAIN & bit(code) != 0, TO_PANEL & bit(code) != 0), "{code:o} enabled");
+            assert_eq!((skips(&mut m, code), skips(&mut m, code)), (known, false), "{code:o}");
+        }
+        m.pdp8_iot(0o6130, 0, 0);
+        m.pdp8_iot(CAF, 0, 0);
+        assert!(!skips(&mut m, CLOCK));
+        m.pdp8_iot(0o6130, 0, 0);
+        assert_eq!(poll(&mut m, 0), (false, false), "and CAF disabled the clock");
+    }
+
+    /// The terminal's IOTs trap from main memory, but for its skips and
+    /// enables, and are the flags' from panel memory.
+    #[test]
+    fn a_main_programs_terminal_is_the_panel_programs() {
+        for ir in (0o6030..0o6050u16).filter(|ir| ir & 7 != 3 && ir & 7 != 7) {
+            let mut m = bare();
+            let traps = ![1, 5].contains(&(ir & 7));
+            assert_eq!(m.pdp8_iot(ir, 0o123, 0), (0o123, false));
+            assert_eq!(poll(&mut m, 0), (false, traps), "{ir:o}");
+            assert_eq!(skips(&mut m, TTY_TRAP), traps, "{ir:o}");
+            assert_eq!(m.pdp8_iot(ir, 0, IN_PANEL), (0, false));
+            assert_eq!(poll(&mut m, 0), (ir & 7 == 0, false), "{ir:o}");
+        }
+        // and whole: KRS at main 0200 leaves its return in panel 0
+        let mut m = bare();
+        let mut cpu = DecmateII::cpu();
+        cpu.reset(&mut m);
+        m.map.fetch_ram = true;
+        m.memory[PANEL + 0o7777] = 0o6003; // a skip that never does
+        // KRS; PEX; JMP I 4 at panel 1, with 200 in 4
+        m.memory[PANEL + 0o1..PANEL + 0o5].copy_from_slice(&[0o6034, 0o6004, 0o5404, 0o200]);
+        m.memory[0o200] = 0o6034;
+        run(&mut cpu, &mut m, 20, |cpu, _| cpu.pc() == 0o200);
+        assert!(!skips(&mut m, TTY_TRAP), "the panel program's own does not trap");
+        run(&mut cpu, &mut m, 3, |_, m| m.memory[PANEL] == 0o201);
+    }
+
+    #[test]
+    fn las_finds_no_options() {
+        let mut m = bare();
+        let mut cpu = DecmateII::cpu();
+        m.rom[0o7777] = 0o7604;
+        cpu.reset(&mut m);
+        run(&mut cpu, &mut m, 3, |cpu, _| cpu.registers().iter().any(|r| r.name == "AC" && r.value == 0o16));
+    }
+
+    #[test]
+    fn the_clock_ticks_a_hundred_times_a_second() {
+        let mut m = bare();
+        let ticks = (0..1000).filter(|_| {
+            poll(&mut m, CLOCK_HZ as u32 / 1000);
+            skips(&mut m, CLOCK)
+        });
+        assert_eq!(ticks.count(), 100);
+    }
+
+    /// A character is ten bits at the port's rate, and comes back as it goes
+    /// out when the ports are looped.
+    #[test]
+    fn the_ports_loop_back_for_the_self_test() {
+        for (out, input, set, baud) in [(PRINTER_OUT, PRINTER_IN, 0o17, 19200), (PRINTER_OUT, PRINTER_IN, 7, 1200), (KEYBOARD_OUT, KEYBOARD_IN, 0, 4800)] {
+            let mut m = bare();
+            m.pdp8_iot(0o6333, set, 0);
+            let time = (CLOCK_HZ * 10 / baud) as u32;
+            m.pdp8_iot(0o6126, 0o20, 0);
+            assert_eq!(m.pdp8_iot(0o6004 | out << 3, 0o1245, 0), (0o1245, false));
+            poll(&mut m, time - 1);
+            assert!(!skips(&mut m, out), "at {baud}");
+            poll(&mut m, 1);
+            assert!(skips(&mut m, out) && skips(&mut m, input), "at {baud}");
+            assert_eq!(m.pdp8_iot(0o6004 | input << 3, 0o7000, 0).0, 0o7245, "ORed");
+            assert_eq!(m.pdp8_iot(0o6006 | input << 3, 0o7000, 0).0, 0o245, "loaded");
+            assert_eq!(m.pdp8_iot(0o6002 | input << 3, 0o7000, 0).0, 0);
+            m.pdp8_iot(0o6126, 0, 0);
+            assert_eq!(m.pdp8_iot(0o6006 | out << 3, 0o1, 0).0, 0);
+            poll(&mut m, time);
+            assert!(skips(&mut m, out) && !skips(&mut m, input), "not looped");
+        }
+    }
+
+    /// The keyboard answers a reset with four bytes and rings its bell, and
+    /// takes neither for one if it is a command's parameter.
+    #[test]
+    fn the_keyboard_has_a_bell_and_a_reset() {
+        let mut m = bare();
+        let time = (CLOCK_HZ * 10 / KEYBOARD_BAUD) as u32;
+        let send = |m: &mut DecmateII, byte| {
+            m.pdp8_iot(0o6054, byte, IN_PANEL);
+            poll(m, time);
+        };
+        send(&mut m, 0o247);
+        assert_eq!(m.bell().rings(), 1);
+        send(&mut m, 0o33);
+        send(&mut m, 0o247);
+        assert_eq!(m.bell().rings(), 1, "a parameter");
+        send(&mut m, 0o375);
+        let mut answer = Vec::new();
+        for _ in 0..8 {
+            poll(&mut m, time);
+            if skips(&mut m, KEYBOARD_IN) {
+                answer.push(m.pdp8_iot(0o6116, 0, IN_PANEL).0);
+            }
+        }
+        assert_eq!(answer, [1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_snapshot_has_the_whole_board() {
+        let mut m = bare();
+        for (ir, ac) in [(0o6246, 0o4001), (0o6333, 5), (0o6334, 0o101), (0o6054, 0o375), (0o6135, 1), (0o6126, 0o110)] {
+            m.pdp8_iot(ir, ac, IN_PANEL);
+        }
+        poll(&mut m, 30_000);
+        m.memory[PANEL + 5] = 0o4321;
+        let save = |m: &DecmateII| {
+            let mut w = Writer::new();
+            m.save_state(&mut w).unwrap();
+            w.into_bytes()
+        };
+        let saved = save(&m);
+        let mut other = bare();
+        other.load_state(&mut Reader::new(&saved)).unwrap();
+        assert_eq!(save(&other), saved);
+        assert!(other.map == m.map && other.map.operand_ram);
+        assert_eq!((other.fetch_next, other.flags, other.enables), (Some(true), m.flags, m.enables));
+        for _ in 0..200 {
+            assert_eq!(poll(&mut other, 7919), poll(&mut m, 7919));
+        }
+        assert_eq!(save(&other), save(&m), "and they go on alike");
+    }
+
+    /// The real rom, from power on: its self test passes, which takes the
+    /// switch, the traps, the clock, the ports, the keyboard and the disk
+    /// controller's silo, and it puts its name on the screen.
+    #[test]
+    #[ignore = "needs the DECmate II's boot rom from tools/fetch-roms.py"]
+    fn pdp8_decmate_boot_rom_passes_its_self_test() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let chips = ROMS.map(|f| std::fs::read(root.join(f)).unwrap());
+        let mut m = machine(DecmateII::assemble_rom([&chips[0], &chips[1], &chips[2]]).unwrap());
+        let mut cpu = DecmateII::cpu();
+        cpu.reset(&mut m);
+        let row = |m: &DecmateII, n: usize| {
+            let frame = m.screen().frame();
+            let Some(row) = frame.rows.get(n) else { return (RowSize::Normal, String::new()) };
+            (row.size, row.cells.iter().map(|c| (*c & 0o177) as u8 as char).filter(|c| *c != '\0').collect::<String>())
+        };
+        run(&mut cpu, &mut m, 6_000_000, |_, m| m.bell().rings() == 1);
+        run(&mut cpu, &mut m, 100_000, |_, m| !row(m, 10).1.trim().is_empty());
+        assert_eq!(row(&m, 10), (RowSize::Top, " DECmate II ".to_string()), "or the number of an error");
+        assert_eq!(row(&m, 11), (RowSize::Bottom, " DECmate II ".to_string()));
+    }
+}

@@ -4,7 +4,7 @@ Options and behavior common to every machine. Each machine has a file of its own
 
 ## Systems and the small options
 
-- Systems: `6809`, `6809obc`, `altair680`, `altair8800`, `kaypro`, `pdp8`, `ray703`, `rc2014`. An optional subsystem suffix selects a variant (e.g. `rc2014-cpm`); `6809-obc` is refused with a pointer to `6809obc`.
+- Systems: `6809`, `6809obc`, `altair680`, `altair8800`, `decmate2`, `kaypro`, `pdp8`, `ray703`, `rc2014`. An optional subsystem suffix selects a variant (e.g. `rc2014-cpm`); `6809-obc` is refused with a pointer to `6809obc`.
 - `-c/--cpu` is accepted but ignored — the CPU is chosen by the system.
 - `-l/--limit` bounds the run by *instruction* count (the name is historical); use it for non-interactive/automated runs. A limit of N executes N−1 instructions.
 - `-t/--trace` writes one line of register state per instruction to a file — the fastest way to see what a machine is doing. It logs PC and registers but deliberately never the opcode: peeking would be a memory read that an untraced run doesn't make, which on a device register would change what the guest sees.
@@ -17,7 +17,7 @@ Options and behavior common to every machine. Each machine has a file of its own
 
 The picture is drawn whole at its own size and scaled, on the display's own pixels, so on a Retina display a panel at 50% loses no detail. The VT100's window can be dragged to a size as well.
 
-**Each kind of window opens at the size the keys last left one**, kept in the settings file as `zoom.NAME` in percent: `panel703`, `panel8800`, `panel680`, `panel8i`, `panel8e`, `tty` (every teletype), `tape`, `vt100` and `kaypro`. A size dragged to is not kept.
+**Each kind of window opens at the size the keys last left one**, kept in the settings file as `zoom.NAME` in percent: `panel703`, `panel8800`, `panel680`, `panel8i`, `panel8e`, `tty` (every teletype), `tape`, `vt100`, `decmate2` and `kaypro`. A size dragged to is not kept.
 
 ## The settings file
 
@@ -75,7 +75,7 @@ Under `--no-throttle` there is no wall clock in it at all: every device is back 
 
 ## --fast-io
 
-`--fast-io` makes devices complete I/O instantly instead of at their period rates — currently that means the 703's teletype, which otherwise takes its real tenth of a second per character, its paper tape punch, its 74601 disc, and the SIO on both Z80 machines, whose characters otherwise take their frame time at the programmed baud rate in both directions (115200 on the RC2014's console, 300 on the Kaypro's keyboard), the one-board 6809's 16550, likewise, its far end then sending only when the receiver has room, and the Kaypro's floppy controller, whose bytes then come as fast as the guest's `HALT; INI` loop takes them — `FORMAT` runs about 1.4× faster, the loops' own cycles being most of a byte time — and whose Write Track waits for each of the guest's bytes and ends a byte time after its last rather than at the index (`src/dev/wd1793.rs`'s module doc).
+`--fast-io` makes devices complete I/O instantly instead of at their period rates — currently that means the 703's teletype, which otherwise takes its real tenth of a second per character, its paper tape punch, its 74601 disc, and the SIO on both Z80 machines, whose characters otherwise take their frame time at the programmed baud rate in both directions (115200 on the RC2014's console, 300 on the Kaypro's keyboard), the one-board 6809's 16550, likewise, its far end then sending only when the receiver has room, and the Kaypro's floppy controller, whose bytes then come as fast as the guest's `HALT; INI` loop takes them — `FORMAT` runs about 1.4× faster, the loops' own cycles being most of a byte time — and whose Write Track waits for each of the guest's bytes and ends a byte time after its last rather than at the index (`src/dev/wd1793.rs`'s module doc), and the DECmate II's keyboard and printer ports.
 
 Some devices keep their time under it. The Altair 8800's 88-DCDD keeps its real 32 µs a byte, which the software's two-bytes-a-pass loops are timed against, and so does the 703's high speed reader: its 300 frames a second (3.3 ms a frame) is what lets a driver take a record's carriage return with a reading `DIN` and disconnect before the next frame can interrupt, which SYM I's driver depends on, and under `--no-throttle` it costs only cycles. The teletype's own reader keeps its ten frames a second for the same reason, while its keyboard and printer go instant.
 

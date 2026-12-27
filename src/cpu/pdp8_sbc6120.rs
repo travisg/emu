@@ -117,7 +117,7 @@ impl Bus for Board {
         self.inner.poll_interrupts(elapsed)
     }
 
-    fn pdp8_iot(&mut self, ir: u16, ac: u16) -> (u16, bool) {
+    fn pdp8_iot(&mut self, ir: u16, ac: u16, field: u8) -> (u16, bool) {
         match ir {
             0o6400..=0o6403 => {
                 self.map = ir & 3;
@@ -126,7 +126,7 @@ impl Bus for Board {
             // the ram disk's address, and the disk interface's registers
             // with no disk on them, all of which clear the accumulator
             0o6410 | 0o6412 | 0o6470..=0o6477 => (0, false),
-            _ => self.inner.pdp8_iot(ir, ac),
+            _ => self.inner.pdp8_iot(ir, ac, field),
         }
     }
 }

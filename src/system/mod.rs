@@ -14,6 +14,7 @@ pub mod altair8800;
 // with the registry, the command line's.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod config;
+pub mod decmate2;
 pub mod kaypro;
 pub mod obc6809;
 pub mod pdp8;

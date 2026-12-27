@@ -8,7 +8,8 @@
  */
 //! The frontend for a machine with windows of its own -- a front panel
 //! (the 703's, the 8800's or the 680b's), the 703's teletypes and its
-//! paper tapes, or an Altair's VT100 -- behind one SDL context.
+//! paper tapes, an Altair's VT100, or the DECmate II's screen -- behind one
+//! SDL context.
 //!
 //! SDL allows one context and one event pump per process, so the windows
 //! cannot each be a frontend the way the Kaypro's screen is: this frontend
@@ -25,9 +26,11 @@
 //! console behind Ctrl-] and the end of input still acted on -- so the
 //! documented exit path holds whichever windows are up. The
 //! 703's other teletypes' windows have keyboards of their own and change
-//! nothing here. A VT100's bell is the Kaypro window's beeper.
+//! nothing here. A VT100's bell, and the DECmate's, is the Kaypro window's
+//! beeper.
 
-use super::{ConsoleFrontend, Display};
+use super::{Bell, ConsoleFrontend, Display};
+use crate::console::decmate_window::DecmateWindow;
 use crate::console::panel680::PanelWindow680;
 use crate::console::panel703::PanelWindow as PanelWindow703;
 use crate::console::panel8800::PanelWindow8800;
@@ -123,6 +126,8 @@ pub struct WindowsFrontend {
     tape: Option<TapeWindow>,
     /// The console's VT100, and the bells it has rung that were heard.
     vt100: Option<(Vt100Window, u32)>,
+    /// The DECmate II's screen, and its bell with the rings heard.
+    decmate: Option<(DecmateWindow, Bell, u32)>,
     beeper: Option<Beeper>,
     /// The console has a window, so the terminal is not the console.
     console_window: bool,
@@ -138,6 +143,7 @@ impl WindowsFrontend {
         let video = sdl.video()?;
         let mut tape = None;
         let mut panels = Vec::new();
+        let mut decmate = None;
         let mut caps_lock = false;
         let (title, panel, tty, terminals, screen) = match display {
             Display::Ray703 { title, panel, tty, terminals, tape: deck } => {
@@ -165,19 +171,23 @@ impl WindowsFrontend {
                 }
                 (title, None, None, Vec::new(), vt100)
             }
+            Display::DecmateII { title, view, bell } => {
+                decmate = Some((DecmateWindow::new(&video, title, view)?, bell, 0));
+                (title, None, None, Vec::new(), None)
+            }
             Display::CharCell { .. } => return Err("WindowsFrontend takes no character screen".to_string()),
         };
         panels.extend(panel);
-        let console_window = tty.is_some() || screen.is_some();
+        let console_window = tty.is_some() || screen.is_some() || decmate.is_some();
         let ttys = tty
             .into_iter()
             .chain(terminals)
             .map(|t| TtyWindow::new(&video, title, t, tx.clone()))
             .collect::<Result<Vec<_>, _>>()?;
         let vt100 = screen.map(|s| Vt100Window::new(&video, title, s, tx.clone(), caps_lock)).transpose()?;
-        let beeper = vt100.as_ref().and_then(|_| {
-            Beeper::open(&sdl).map_err(|e| eprintln!("WindowsFrontend: no audio ({e}); the VT100's bell is silent")).ok()
-        });
+        let beeper = (vt100.is_some() || decmate.is_some())
+            .then(|| Beeper::open(&sdl).map_err(|e| eprintln!("WindowsFrontend: no audio ({e}); the bell is silent")).ok())
+            .flatten();
         if !ttys.is_empty() || vt100.is_some() {
             // printable keystrokes for a terminal arrive as text input; a
             // panel alone keeps it off
@@ -190,6 +200,7 @@ impl WindowsFrontend {
             ttys,
             tape,
             vt100: vt100.map(|w| (w, 0)),
+            decmate,
             beeper,
             console_window,
             emu_console: None,
@@ -203,7 +214,8 @@ impl WindowsFrontend {
         let ttys = self.ttys.iter_mut().map(|t| t.win());
         let tape = self.tape.iter_mut().map(|t| t.win());
         let vt100 = self.vt100.iter_mut().map(|(v, _)| v.win());
-        panels.chain(ttys).chain(tape).chain(vt100).find(|w| w.id() == id)
+        let decmate = self.decmate.iter_mut().map(|(d, ..)| d.win());
+        panels.chain(ttys).chain(tape).chain(vt100).chain(decmate).find(|w| w.id() == id)
     }
 
     fn event_loop(&mut self, shutdown: &Arc<AtomicBool>) {
@@ -272,6 +284,9 @@ impl WindowsFrontend {
                         if let Some((v, _)) = self.vt100.as_mut().filter(|(v, _)| v.window_id() == window_id) {
                             v.invalidate();
                         }
+                        if let Some((d, ..)) = self.decmate.as_mut().filter(|(d, ..)| d.window_id() == window_id) {
+                            d.invalidate();
+                        }
                         if let Some(t) = self.tape.as_mut().filter(|t| t.window_id() == window_id) {
                             t.invalidate();
                         }
@@ -319,15 +334,19 @@ impl WindowsFrontend {
             if let Some(t) = &mut self.tape {
                 t.frame();
             }
+            let mut rung = false;
             if let Some((v, heard)) = &mut self.vt100 {
                 v.render_if_needed();
                 let rings = v.bells();
-                if rings != *heard {
-                    *heard = rings;
-                    if let Some(b) = &self.beeper {
-                        b.beep();
-                    }
-                }
+                rung |= std::mem::replace(heard, rings) != rings;
+            }
+            if let Some((d, bell, heard)) = &mut self.decmate {
+                d.render_if_needed();
+                let rings = bell.rings();
+                rung |= std::mem::replace(heard, rings) != rings;
+            }
+            if let Some(b) = self.beeper.as_ref().filter(|_| rung) {
+                b.beep();
             }
             std::thread::sleep(FRAME_DELAY);
         }
