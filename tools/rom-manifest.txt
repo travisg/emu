@@ -105,6 +105,7 @@ disks/decmate2-wps.td0         e635460777a0b839355a955133c29ce3f91a04f6a2730a644
 disks/decmate2-wpsinstall.td0  8c3c90f7837e27989f04775f7467cdab64a5abe4ad60bb900b07977dd4e4e9e5  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wpinstal.zip#WPINSTAL.TD0  computers/PDP8/decmate/WPINSTAL.TD0
 disks/decmate2-wpsutility.td0  4e02c7da546c660ae367c1c109ef730fadd032ec2637a93ce94b2a7502673ef3  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wputilty.zip#WPUTILTY.TD0  computers/PDP8/decmate/WPUTILTY.TD0
 disks/decmate2-wpsreference.td0 09795245b16fcd29a1aa94fd12588895e0d913dea597c3e1fa45290ba422111f  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wprefrnc.zip#WPREFRNC.TD0  computers/PDP8/decmate/WPREFRNC.TD0
+disks/decmate2-wpsspelling.td0 b3d113b02c10ab7485d4c32b5cbabd9068ee8ba93e07c5c936c0497fd306ecf1  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wpspell.zip#WPSPELL.TD0  computers/PDP8/decmate/WPSPELL.TD0
 
 # Raytheon 703: Raytheon's own 1970 diagnostics for the 700 series, as the
 # paper tapes the University of Stuttgart's computer museum read off its 704

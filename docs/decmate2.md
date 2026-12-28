@@ -101,7 +101,9 @@ It is timed as the ST-412 that an RD51 is, 85 ms for an average seek, with a sec
 
 GOLD is PF1, which is the keypad's Num Lock or Clear, or Alt-F1: GOLD and `F` files the document, GOLD and `M` is the menu. The system diskette is a copy in memory, so what WPS keeps on it, the date format and its settings, is asked for again.
 
-**On the hard disk** it is a line of the Master Menu, and has a volume for documents: with one set up as above, boot `disks/decmate2-wpsinstall.td0` and take `INST`. It asks for the System diskette, itself again, the Utility diskette (`decmate2-wpsutility.td0`), and one with a dictionary, which CANCEL (F8) does without. `decmate2-wpsreference.td0` is DEC's reference documents, to be read in drive `b`.
+**On the hard disk** it is a line of the Master Menu, and has a volume for documents: with one set up as above, boot `disks/decmate2-wpsinstall.td0` and take `INST`. It asks for the System diskette, itself again, the Utility diskette (`decmate2-wpsutility.td0`), and the American dictionary (`decmate2-wpsspelling.td0`), which CANCEL (F8) does without and `DICT` adds later. WPS keeps its settings there, and takes the date from the Master Menu. `decmate2-wpsreference.td0` is DEC's reference documents, to be read in drive `b`.
+
+**`DS`, DECspell, does not run**, dictionary or not: it is a program for the Z80 board, and WPS says that the hardware is not present. Footnotes are said to use the board too.
 
 ## Where it stops
 
