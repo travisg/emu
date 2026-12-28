@@ -48,12 +48,12 @@ The keys that are not on every keyboard:
 | PF1 to PF4 | the keypad's top row, or Alt-F1 to Alt-F4 |
 | HELP, DO | F15 and F16, or Alt-F5 and Alt-F6 |
 | F17 to F20 | F17 to F20, or Alt-F9 to Alt-F12 |
-| FIND, INSERT HERE, REMOVE | Home, Insert, Delete |
-| SELECT, PREV SCREEN, NEXT SCREEN | End, Page Up, Page Down |
+| FIND, INSERT HERE, REMOVE | Home, Insert, Delete, or Alt-Left, Alt-Return, Alt-Backspace |
+| SELECT, PREV SCREEN, NEXT SCREEN | End, Page Up, Page Down, or Alt-Right, Alt-Up, Alt-Down |
 | COMPOSE | the menu key |
 | keypad `,` and `-` | the keypad's `+`, and on a Mac its `-` |
 
-The Alt of a Mac is Option. With Command held a key is the host's. `<` and `>` have a key of their own on an LK201, whose comma and period have no shifted characters; Shift with the host's comma or period presses that one.
+The Alt of a Mac is Option. Its Fn makes Home, End, Page Up, Page Down and Delete of the arrows and Backspace before the emulator sees them, but has no Insert, and F1 to F12 want Fn too unless the Mac is set to have them as function keys. With Command held a key is the host's. `<` and `>` have a key of their own on an LK201, whose comma and period have no shifted characters; Shift with the host's comma or period presses that one.
 
 **Text is typed on it too**, thirty characters a second: a script's or the debug port's `key`, and what is typed at the terminal the emulator was started from. A character becomes its key, with SHIFT or CTRL. A VT220's escape sequence becomes the key that sends it there, so `key \x1b[C` is the right arrow, `\x1b[28~` HELP, `\x1b[29~` DO and `\x1bOP` PF1. An escape alone is CTRL and `[`.
 

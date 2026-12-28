@@ -132,6 +132,10 @@ impl HostKeys {
 /// themselves, F15 and F16 being HELP and DO. A host with twelve, or with no
 /// keypad, has the rest with Alt: PF1 to PF4, HELP, DO, F13, F14 and F17 to
 /// F20 on F1 to F12. The keypad's top row is PF1 to PF4 where it is one.
+///
+/// A Mac's own Fn makes Home, End, Page Up, Page Down and Delete of the arrows
+/// and Backspace before they get here, but nothing of Insert. Alt does for all
+/// six, on the same keys and Return.
 fn lk201_key(host: Scancode, shift: bool, alt: bool) -> Option<u8> {
     use Scancode::*;
     const MAC: bool = cfg!(target_os = "macos");
@@ -158,6 +162,12 @@ fn lk201_key(host: Scancode, shift: bool, alt: bool) -> Option<u8> {
         F18 => key::F17 + 1,
         F19 => key::F17 + 2,
         F20 => key::F17 + 3,
+        Left if alt => key::FIND,
+        Right if alt => key::SELECT,
+        Up if alt => key::PREV_SCREEN,
+        Down if alt => key::NEXT_SCREEN,
+        Backspace if alt => key::REMOVE,
+        Return if alt => key::INSERT_HERE,
         Home => key::FIND,
         Insert => key::INSERT_HERE,
         Delete => key::REMOVE,
@@ -303,6 +313,22 @@ mod tests {
         h.key_down(Scancode::Comma, Mod::NOMOD);
         h.key_down(Scancode::Period, Mod::NOMOD);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Down(0xe8), Down(0xed)]);
+    }
+
+    /// The six editing keys, on a keyboard without them.
+    #[test]
+    fn alt_makes_the_editing_keys() {
+        use Scancode::{Backspace, Delete, Down, End, Home, Insert, Left, PageDown, PageUp, Return, Right, Up};
+        for (with_alt, own) in [(Left, Home), (Right, End), (Up, PageUp), (Down, PageDown), (Backspace, Delete), (Return, Insert)] {
+            let k = lk201_key(own, false, false);
+            assert!(k.is_some_and(|k| (key::FIND..=key::NEXT_SCREEN).contains(&k)), "{own}");
+            assert_eq!(lk201_key(with_alt, false, true), k, "{with_alt}");
+            assert_ne!(lk201_key(with_alt, false, false), k, "{with_alt} by itself");
+        }
+        let (mut h, rx) = host();
+        h.key_down(Left, Mod::LALTMOD);
+        h.key_up(Left);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Key::Down(key::FIND), Key::Up(key::FIND)], "whichever is let go first");
     }
 
     /// Every key the LK201 has is somewhere on the host's, with Alt on one
