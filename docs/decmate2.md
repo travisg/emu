@@ -74,6 +74,7 @@ The specification does not give the status word or the error codes. That the sta
 ## Where it stops
 
 - **DEC's Master Menu diskette** (`MASTMENA`) boots and then waits forever for the hard disk it is there to install itself on.
+- **OS/278's `MOUNT`**, `MOUNT/L` included, waits forever too. It is for volumes on the hard disk, whose board is device 70 and an option; it sends the board a command without asking whether there is one, and takes no Ctrl-C. `reset` and then `run` at the `emu>` prompt boot again.
 - **The keyboard's** click and its test mode.
 - **The communications port**, devices 30, 31 and 36, answers nothing; the self test only uses it on a production line. The printer port has no printer.
 - **The options**, the Z80 board, the hard disk and the graphics board, are absent, and `LAS` says so.
