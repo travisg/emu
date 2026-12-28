@@ -31,6 +31,8 @@
 use crate::console::Bell;
 use crate::snapshot::{Reader, Writer};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 
 /// The keys that a character does not name.
 pub mod key {
@@ -69,9 +71,32 @@ pub mod key {
     pub const DELETE: u8 = 0xbc;
     pub const RETURN: u8 = 0xbd;
     pub const TAB: u8 = 0xbe;
+    pub const SPACE: u8 = 0xd4;
     /// `<`, and `>` with SHIFT, which on this keyboard the comma and the
     /// period are not.
     pub const ANGLES: u8 = 0xc9;
+}
+
+/// The lamps' bits, in the commands that light them and in [`Lamps::lit`].
+pub mod lamp {
+    pub const WAIT: u8 = 1;
+    pub const COMPOSE: u8 = 2;
+    pub const LOCK: u8 = 4;
+    pub const HOLD: u8 = 8;
+}
+
+/// The four lamps, for whoever draws them.
+#[derive(Clone, Default)]
+pub struct Lamps(Arc<AtomicU8>);
+
+impl Lamps {
+    pub fn lit(&self) -> u8 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn light(&self, lit: u8) {
+        self.0.store(lit, Ordering::Relaxed);
+    }
 }
 
 /// A finger on a key, or off it.
@@ -159,6 +184,7 @@ pub struct Lk201 {
     locked: bool,
     lost: bool,
     bell: Bell,
+    lamps: Lamps,
     hz: u64,
 }
 
@@ -176,12 +202,17 @@ impl Lk201 {
             locked: false,
             lost: false,
             bell: Bell::default(),
+            lamps: Lamps::default(),
             hz,
         }
     }
 
     pub fn bell(&self) -> Bell {
         self.bell.clone()
+    }
+
+    pub fn lamps(&self) -> Lamps {
+        self.lamps.clone()
     }
 
     pub fn set_pacing_hz(&mut self, hz: u64) {
@@ -304,6 +335,8 @@ impl Lk201 {
                 }
             }
             0xa7 => self.bell.ring(),
+            0x11 => self.lamps.light(self.lamps.lit() & !first.unwrap_or(0)),
+            0x13 => self.lamps.light(self.lamps.lit() | first.unwrap_or(0) & 0xf),
             0x89 => {
                 self.codes.push_front(LOCKED);
                 self.locked = true;
@@ -326,10 +359,11 @@ impl Lk201 {
             0xd3 => (self.modes, self.times) = (MODES, TIMES),
             // as at power on: what it is, no error, no key down
             0xfd => {
-                *self = Lk201 { bell: self.bell.clone(), ..Lk201::new(self.hz) };
+                *self = Lk201 { bell: self.bell.clone(), lamps: self.lamps.clone(), ..Lk201::new(self.hz) };
+                self.lamps.light(0);
                 self.codes.extend([1, 0, 0, 0]);
             }
-            // the lights, the click and the loudness of the bell
+            // the click and the loudness of the bell
             _ => {}
         }
     }
@@ -352,6 +386,7 @@ impl Lk201 {
             locked,
             lost,
             bell: _rung,
+            lamps,
             hz: _the_clocks,
         } = self;
         w.bytes(&codes.iter().copied().collect::<Vec<_>>());
@@ -376,6 +411,7 @@ impl Lk201 {
         });
         w.bool(*locked);
         w.bool(*lost);
+        w.u8(lamps.lit());
     }
 
     pub fn load(&mut self, r: &mut Reader) -> Result<(), String> {
@@ -398,6 +434,7 @@ impl Lk201 {
         self.command = r.opt(|r| Ok((r.u8()?, r.bytes()?.to_vec())))?;
         self.locked = r.bool()?;
         self.lost = r.bool()?;
+        self.lamps.light(r.u8()? & 0xf);
         if held {
             self.send(ALL_UPS);
         }
@@ -409,7 +446,15 @@ impl Lk201 {
 /// the American keyboard, as DEC's diskettes have it. Spaces are no key.
 const MAIN: &[u8] = b"`~1!qQaAzZ  2@wWsSxX<>  3#eEdDcC  4$rRfFvV    5%tTgGbB  6^yYhHnN  7&uUjJmM  8*iIkK,,  9(oOlL..  0)pP  ;:/?  =+]}\\|  -_[{'\"";
 const MAIN_FIRST: u8 = 0xbf;
-const SPACE: u8 = 0xd4;
+
+/// The character a key makes and the one it makes with SHIFT.
+pub fn character(key: u8) -> Option<(char, char)> {
+    let at = key.checked_sub(MAIN_FIRST)? as usize * 2;
+    match MAIN.get(at..at + 2)? {
+        b"  " if key != key::SPACE => None,
+        pair => Some((pair[0] as char, pair[1] as char)),
+    }
+}
 
 /// What the other keys are to a terminal that is not this one: the VT220's
 /// sequences, which most send.
@@ -457,8 +502,8 @@ fn key_for(c: u8) -> Option<(u8, Option<u8>)> {
         b'\r' => Some((key::RETURN, None)),
         b'\t' => Some((key::TAB, None)),
         0x7f => Some((key::DELETE, None)),
-        b' ' => Some((SPACE, None)),
-        0 => Some((SPACE, Some(key::CTRL))),
+        b' ' => Some((key::SPACE, None)),
+        0 => Some((key::SPACE, Some(key::CTRL))),
         // where DEC's table has the last two: on 6 and on /
         0x1e => Some((main(b'6')?.0, Some(key::CTRL))),
         0x1f => Some((main(b'/')?.0, Some(key::CTRL))),
@@ -604,7 +649,7 @@ mod tests {
         let mut k = Lk201::new(HZ);
         assert_eq!(told(&mut k, &[0xfd]), [1, 0, 0, 0]);
         assert_eq!(told(&mut k, &[0xab]), [1, 0]);
-        // RETURN to repeat on the sooner times, without a word on the lights
+        // RETURN to repeat on the sooner times, with lamps put out
         k.key(Key::Down(key::RETURN));
         assert_eq!(wait(&mut k, 1000), [key::RETURN]);
         k.key(Key::Up(key::RETURN));
@@ -615,6 +660,18 @@ mod tests {
         assert_eq!(told(&mut k, &[0xe3]), []);
         assert_eq!(wait(&mut k, 34), [METRONOME]);
         assert_eq!(k.bell().rings(), 0);
+        let lamps = k.lamps();
+        assert!(told(&mut k, &[0x13, 0x80 | lamp::LOCK | lamp::WAIT, 0x13, 0x80 | lamp::HOLD]).is_empty());
+        assert_eq!(lamps.lit(), lamp::LOCK | lamp::WAIT | lamp::HOLD);
+        told(&mut k, &[0x11, 0x80 | lamp::WAIT | lamp::COMPOSE]);
+        assert_eq!(lamps.lit(), lamp::LOCK | lamp::HOLD);
+        let mut other = Lk201::new(HZ);
+        let mut w = Writer::new();
+        k.save(&mut w);
+        other.load(&mut Reader::new(&w.into_bytes())).unwrap();
+        assert_eq!(other.lamps().lit(), lamps.lit());
+        other.receive(0xfd);
+        assert_eq!(other.lamps().lit(), 0, "a reset");
         assert!(told(&mut k, &[0xa7]).is_empty());
         assert_eq!(k.bell().rings(), 1);
         k.key(Key::Up(key::RETURN));

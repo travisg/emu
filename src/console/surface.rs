@@ -95,6 +95,37 @@ impl Framebuffer {
     }
 }
 
+impl Framebuffer {
+    /// The same picture `width` pixels across: each the average, in light, of
+    /// what it covers, so nothing one pixel wide is lost or favored.
+    pub fn scaled_across(&self, width: u32) -> Framebuffer {
+        let mut out = Framebuffer::new(width, self.height);
+        let scale = self.width as f32 / width as f32;
+        // a gamma of two is near enough
+        let light = |v: u8| v as f32 * v as f32;
+        let from_rows = self.pixels.chunks_exact(self.width as usize * 4);
+        for (from, to) in from_rows.zip(out.pixels.chunks_exact_mut(width as usize * 4)) {
+            for (x, to) in to.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let (left, right) = (x as f32 * scale, (x + 1) as f32 * scale);
+                let last = (right.ceil() as usize).min(self.width as usize);
+                let (mut sum, mut covered) = ([0f32; 3], 0f32);
+                for at in left as usize..last {
+                    let part = right.min((at + 1) as f32) - left.max(at as f32);
+                    covered += part;
+                    for (s, &v) in sum.iter_mut().zip(&from[at * 4..]) {
+                        *s += light(v) * part;
+                    }
+                }
+                for (t, s) in to.iter_mut().zip(sum) {
+                    *t = (s / covered).sqrt().round() as u8;
+                }
+                to[3] = 0xff;
+            }
+        }
+        out
+    }
+}
+
 /// sdl2's `Rect::new` clamp: zero is one, and nothing past `i32::MAX / 2`.
 fn rect_size(v: u32) -> i64 {
     v.clamp(1, i32::MAX as u32 / 2) as i64
@@ -190,6 +221,30 @@ mod tests {
         f.mask(-1, 0, &[255, 0, 255], 3, Color::RGB(0, 0, 0));
         assert_eq!(px(&f, 0, 0), [255, 255, 255, 255], "coverage 0");
         assert_eq!(px(&f, 1, 0), [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn scaled_across_loses_no_column() {
+        let (ink, paper) = (Color::RGB(200, 100, 50), Color::RGB(0, 0, 0));
+        // one lit column in ten, on the second row alone
+        let mut f = Framebuffer::new(1320, 2);
+        f.clear(paper);
+        (0..132).for_each(|c| f.fill_rect(c * 10 + 3, 1, 1, 1, ink));
+        for width in [800, 1600] {
+            let s = f.scaled_across(width);
+            assert_eq!((s.width, s.height), (width, 2));
+            assert!(s.pixels[..width as usize * 4].chunks(4).all(|p| p == [0, 0, 0, 255]), "the rows stay apart");
+            // the light of each stroke, in columns of its own ink
+            let row: Vec<f32> = (0..width).map(|x| (px(&s, x, 1)[0] as f32 / 200.0).powi(2)).collect();
+            let cell = width as f32 / 132.0;
+            for c in 0..132 {
+                let (a, b) = ((c as f32 * cell) as usize, ((c + 1) as f32 * cell) as usize);
+                let light: f32 = row[a..b].iter().sum();
+                assert!((light - width as f32 / 1320.0).abs() < 0.02, "{width}: {c} has {light}");
+            }
+        }
+        let same = f.scaled_across(1320);
+        assert!(same.pixels == f.pixels);
     }
 
     fn rgb(f: &Framebuffer) -> Vec<u8> {
@@ -327,6 +382,23 @@ mod tests {
             _ => None,
         });
         assert_eq!(click, Some((300, 80)));
+        // a picture with more dots across: the left half's every other one lit
+        let mut wide = Framebuffer::new(1000, 200);
+        wide.clear(Color::RGB(0, 0, 0));
+        (0..250).for_each(|x| wide.fill_rect(x * 2, 0, 1, 200, red));
+        let (tx, rx) = std::sync::mpsc::channel();
+        win.photograph(tx);
+        win.show(&wide);
+        let photograph = rx.try_recv().unwrap().unwrap();
+        assert_eq!((photograph.width, photograph.height, &photograph.rgb[..6]), (1000, 200, &[200, 0, 0, 0, 0, 0][..]));
+        win.canvas().set_logical_size(0, 0).unwrap();
+        let px = win.canvas().read_pixels(None, sdl2::pixels::PixelFormatEnum::RGB24).unwrap();
+        win.canvas().set_logical_size(400, 200).unwrap();
+        for y in [0, 50, 99] {
+            let row = &px[y * 600..][..600];
+            assert!(row.chunks(3).take(100).all(|p| (110..175).contains(&p[0])), "half the light or so in each: {row:?}");
+            assert!(row.chunks(3).skip(100).all(|p| p == [0, 0, 0]));
+        }
         win.zoom(Zoom::Reset);
         assert_eq!(win.canvas().window().size(), (400, 200));
         assert_eq!(settings.get("zoom.test").as_deref(), Some("100"));

@@ -12,14 +12,15 @@
 //! The keyboard is an LK201 (`dev::lk201`), which the machine's own software
 //! makes characters of, so what goes to it is keys, up and down, by where
 //! they are on an American keyboard: SHIFT, CTRL and LOCK are the host's own.
-//! The keys a host lacks are elsewhere: see [`lk201_key`]. With Command held
-//! on a Mac, a key is the host's.
+//! The keys a host lacks are elsewhere: see [`lk201_key`], and the picture of
+//! the keyboard in [`super::lk201_window`]. With Command held on a Mac, a key
+//! is the host's.
 
 use super::decmate_view::DecmateView;
+use super::lk201_window::TOGGLE_NAME;
 use super::zoom::ZoomWindow;
 use crate::dev::lk201::{key, Key};
 use sdl2::keyboard::{Mod, Scancode};
-use sdl2::pixels::PixelFormatEnum;
 use std::sync::mpsc::Sender;
 
 pub(crate) struct DecmateWindow {
@@ -30,7 +31,8 @@ pub(crate) struct DecmateWindow {
 
 impl DecmateWindow {
     pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, view: DecmateView, keys: Sender<Key>) -> Result<Self, String> {
-        let win = ZoomWindow::new(video, title, "decmate2", (DecmateView::WIDTH, DecmateView::HEIGHT), true)?;
+        let title = format!("{title} ({TOGGLE_NAME}: keyboard)");
+        let win = ZoomWindow::new(video, &title, "decmate2", (DecmateView::WIDTH, DecmateView::HEIGHT), true)?;
         Ok(DecmateWindow { view, win, keys: HostKeys::new(keys) })
     }
 
@@ -51,23 +53,29 @@ impl DecmateWindow {
         if !self.view.take_redraw() {
             return;
         }
-        let fb = self.view.render();
-        let creator = self.win.canvas().texture_creator();
-        let Ok(mut tex) = creator.create_texture_static(PixelFormatEnum::RGBA32, fb.width, fb.height) else {
-            return;
-        };
-        let _ = tex.update(None, &fb.pixels, fb.width as usize * 4);
-        self.win.draw(|c| {
-            let _ = c.copy(&tex, None, None);
-        });
+        self.win.show(&self.view.render());
     }
+}
+
+/// What holds a key of the LK201's down.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Finger {
+    Host(Scancode),
+    /// The mouse's button, on the picture.
+    Mouse,
+    /// A click on SHIFT or CTRL there, until another key has been and gone.
+    Latch,
+}
+
+fn is_modifier(key: u8) -> bool {
+    matches!(key, key::SHIFT | key::CTRL)
 }
 
 /// The host's keyboard as the LK201's.
 pub(crate) struct HostKeys {
     keys: Sender<Key>,
-    /// The host's keys that are down, and what each went down as.
-    down: Vec<(Scancode, u8)>,
+    /// The keys that are down, and what each went down as.
+    down: Vec<(Finger, u8)>,
 }
 
 impl HostKeys {
@@ -83,8 +91,53 @@ impl HostKeys {
         self.down.iter().any(|(_, k)| *k == key)
     }
 
+    /// The keys that are down.
+    pub(crate) fn held(&self) -> Vec<u8> {
+        self.down.iter().map(|(_, k)| *k).collect()
+    }
+
+    fn put(&mut self, finger: Finger, key: u8) {
+        self.down.push((finger, key));
+        self.send(Key::Down(key));
+    }
+
+    fn lift(&mut self, finger: Finger, key: Option<u8>) {
+        let Some(n) = self.down.iter().position(|(f, k)| *f == finger && key.is_none_or(|key| key == *k)) else {
+            return;
+        };
+        let (_, k) = self.down.remove(n);
+        // two of the host's can be one of its
+        if !self.is_down(k) {
+            self.send(Key::Up(k));
+        }
+        if !is_modifier(k) {
+            self.unlatch();
+        }
+    }
+
+    /// The mouse's button down on a key of the picture's.
+    pub(crate) fn press(&mut self, key: u8) {
+        if !is_modifier(key) {
+            self.put(Finger::Mouse, key);
+        } else if self.down.contains(&(Finger::Latch, key)) {
+            self.lift(Finger::Latch, Some(key));
+        } else {
+            self.put(Finger::Latch, key);
+        }
+    }
+
+    pub(crate) fn let_go(&mut self) {
+        self.lift(Finger::Mouse, None);
+    }
+
+    pub(crate) fn unlatch(&mut self) {
+        while self.down.iter().any(|(f, _)| *f == Finger::Latch) {
+            self.lift(Finger::Latch, None);
+        }
+    }
+
     pub(crate) fn key_down(&mut self, host: Scancode, keymod: Mod) {
-        if keymod.intersects(Mod::LGUIMOD | Mod::RGUIMOD) || self.down.iter().any(|(h, _)| *h == host) {
+        if keymod.intersects(Mod::LGUIMOD | Mod::RGUIMOD) || self.down.iter().any(|(f, _)| *f == Finger::Host(host)) {
             // and the host's repeating is not the LK201's
             return;
         }
@@ -105,25 +158,18 @@ impl HostKeys {
         let Some(k) = lk201_key(host, shift, keymod.intersects(Mod::LALTMOD | Mod::RALTMOD)) else {
             return;
         };
-        self.down.push((host, k));
-        self.send(Key::Down(k));
+        self.put(Finger::Host(host), k);
     }
 
     pub(crate) fn key_up(&mut self, host: Scancode) {
-        let Some(n) = self.down.iter().position(|(h, _)| *h == host) else {
-            return;
-        };
-        let (_, k) = self.down.remove(n);
-        // two of the host's can be one of its
-        if !self.is_down(k) {
-            self.send(Key::Up(k));
-        }
+        self.lift(Finger::Host(host), None);
     }
 
-    /// The host's keys are another window's now, and their going up with them.
+    /// The host's keys are another window's now, and their going up with
+    /// them. The mouse's button is still this one's.
     pub(crate) fn release(&mut self) {
-        for (_, k) in std::mem::take(&mut self.down) {
-            self.send(Key::Up(k));
+        while let Some((finger, _)) = self.down.iter().find(|(f, _)| matches!(f, Finger::Host(_))).copied() {
+            self.lift(finger, None);
         }
     }
 }
@@ -136,7 +182,7 @@ impl HostKeys {
 /// A Mac's own Fn makes Home, End, Page Up, Page Down and Delete of the arrows
 /// and Backspace before they get here, but nothing of Insert. Alt does for all
 /// six, on the same keys and Return.
-fn lk201_key(host: Scancode, shift: bool, alt: bool) -> Option<u8> {
+pub(crate) fn lk201_key(host: Scancode, shift: bool, alt: bool) -> Option<u8> {
     use Scancode::*;
     const MAC: bool = cfg!(target_os = "macos");
     const F1_TO_F12: [Scancode; 12] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
@@ -292,6 +338,35 @@ mod tests {
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Down(key::CTRL), Up(0x9a), Up(key::CTRL)]);
         h.key_down(A, Mod::LGUIMOD);
         assert_eq!(rx.try_iter().count(), 0, "Command's is the host's");
+    }
+
+    #[test]
+    fn a_clicked_shift_waits_for_the_next_key() {
+        use Scancode::B;
+        const A: u8 = 0xc2;
+        let (mut h, rx) = host();
+        let sent = || rx.try_iter().collect::<Vec<_>>();
+        let (shift, ctrl) = (key::SHIFT, key::CTRL);
+        h.press(A);
+        h.let_go();
+        h.let_go();
+        assert_eq!(sent(), [Down(A), Up(A)], "a click");
+        h.press(shift);
+        h.let_go();
+        h.press(ctrl);
+        assert_eq!((sent(), h.held()), (vec![Down(shift), Down(ctrl)], vec![shift, ctrl]));
+        h.press(A);
+        h.release();
+        assert_eq!(sent(), [Down(A)], "the mouse is not the keyboard's focus");
+        h.let_go();
+        assert_eq!((sent(), h.held()), (vec![Up(A), Up(shift), Up(ctrl)], vec![]));
+        h.press(ctrl);
+        h.press(ctrl);
+        assert_eq!(sent(), [Down(ctrl), Up(ctrl)], "clicked again");
+        h.press(shift);
+        h.key_down(B, Mod::NOMOD);
+        h.key_up(B);
+        assert_eq!(sent(), [Down(shift), Down(0xd9), Up(0xd9), Up(shift)], "the host's keys count");
     }
 
     /// `<` and `>` are where the host has them.

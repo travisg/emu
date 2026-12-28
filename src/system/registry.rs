@@ -753,7 +753,14 @@ fn build_decmate2(config: &Config, console: ConsoleEndpoint) -> io::Result<Machi
     }
     let view = crate::console::decmate_view::DecmateView::new(bus.screen(), font);
     Ok(Machine {
-        display: Some(Display::DecmateII { title: "DECmate II", view, keys: bus.keys(), bell: bus.bell() }),
+        display: Some(Display::DecmateII {
+            title: "DECmate II",
+            view,
+            keys: bus.keys(),
+            bell: bus.bell(),
+            lamps: bus.lamps(),
+            keyboard: config.flag("keyboard"),
+        }),
         cpu: Box::new(decmate2::DecmateII::cpu()),
         bus: Box::new(bus),
         throttle_hz: None,
@@ -1143,6 +1150,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             OptionSpec::disk("b", "drive B, empty unless given", None),
             OptionSpec::disk("c", "drive C, of the second RX50", None),
             OptionSpec::disk("d", "drive D", None),
+            OptionSpec::window("keyboard", "a picture of its keyboard in a window, for the keys this one has not"),
             FAST_IO,
         ],
         refused: &[],

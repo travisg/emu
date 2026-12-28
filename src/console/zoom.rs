@@ -13,7 +13,8 @@
 //! drawn whole into a texture and the texture scaled, since scaling each
 //! rectangle on its own would round the one-pixel lines and the lamp
 //! lettering unevenly. SDL's logical size turns a click back into the
-//! picture's coordinates.
+//! picture's coordinates. A picture with more dots across than the window has
+//! coordinates, [`ZoomWindow::show`] fits to the display's own pixels.
 //!
 //! Cmd with + - 0 on macOS, left Alt elsewhere, zooms the window with the
 //! focus in, out and back to its own size. The right Alt is AltGr, which
@@ -24,12 +25,13 @@
 //! window, and the next window of the kind opens at it.
 
 use super::screenshot::Picture;
+use super::surface::Framebuffer;
 use crate::settings::Settings;
 use sdl2::event::Event;
 use sdl2::keyboard::{Keycode, Mod};
 use sdl2::pixels::{Color, PixelFormatEnum};
-use sdl2::render::{Canvas, ScaleMode};
-use sdl2::video::Window;
+use sdl2::render::{Canvas, ScaleMode, Texture, TextureCreator};
+use sdl2::video::{Window, WindowContext};
 use std::sync::mpsc::Sender;
 
 /// The sizes the keys step through, in percent.
@@ -173,6 +175,47 @@ impl ZoomWindow {
         let _ = self.canvas.copy(&picture, None, None);
         self.canvas.present();
     }
+
+    /// Show a picture already drawn, across the whole window: one of the
+    /// window's own size, or as tall and with more dots across, which are
+    /// all in a photograph of it.
+    pub(crate) fn show(&mut self, picture: &Framebuffer) {
+        let Framebuffer { width, height, .. } = *picture;
+        if width == self.width {
+            let creator = self.canvas.texture_creator();
+            if let Some(tex) = texture(&creator, picture) {
+                self.draw(|c| drop(c.copy(&tex, None, None)));
+            }
+            return;
+        }
+        for p in std::mem::take(&mut self.photographers) {
+            let rgb = picture.pixels.as_chunks::<4>().0.iter().flat_map(|p| &p[..3]).copied().collect();
+            let _ = p.send(Ok(Picture { width, height, rgb }));
+        }
+        let output = self.canvas.output_size().unwrap_or((self.width, self.height));
+        let fitted = picture.scaled_across(shown_width((self.width, self.height), output));
+        self.canvas.set_draw_color(Color::BLACK);
+        self.canvas.clear();
+        let creator = self.canvas.texture_creator();
+        if let Some(mut tex) = texture(&creator, &fitted) {
+            tex.set_scale_mode(if output.1.is_multiple_of(height) { ScaleMode::Nearest } else { ScaleMode::Linear });
+            let _ = self.canvas.copy(&tex, None, None);
+        }
+        self.canvas.present();
+    }
+}
+
+fn texture<'a>(creator: &'a TextureCreator<WindowContext>, fb: &Framebuffer) -> Option<Texture<'a>> {
+    let mut tex = creator.create_texture_static(PixelFormatEnum::RGBA32, fb.width, fb.height).ok()?;
+    tex.update(None, &fb.pixels, fb.width as usize * 4).ok()?;
+    Some(tex)
+}
+
+/// How many of the display's pixels a picture of `size` has across, as SDL's
+/// logical size fits it into `output`.
+fn shown_width(size: (u32, u32), output: (u32, u32)) -> u32 {
+    let (w, h, across, down) = (size.0 as u64, size.1 as u64, output.0 as u64, output.1 as u64);
+    (if across * h <= down * w { across } else { down * w / h }).max(1) as u32
 }
 
 /// What [`ZoomKeys::filter`] makes of an event.
@@ -212,10 +255,11 @@ impl ZoomKeys {
     }
 }
 
-const ZOOM_MOD: Mod = if cfg!(target_os = "macos") { Mod::LGUIMOD.union(Mod::RGUIMOD) } else { Mod::LALTMOD };
+/// The modifier that makes a key the emulator's own.
+pub(crate) const HOST_MOD: Mod = if cfg!(target_os = "macos") { Mod::LGUIMOD.union(Mod::RGUIMOD) } else { Mod::LALTMOD };
 
 fn zoom_key(key: Keycode, keymod: Mod) -> Option<Zoom> {
-    if !keymod.intersects(ZOOM_MOD) || keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD) {
+    if !keymod.intersects(HOST_MOD) || keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD) {
         return None;
     }
     match key {
@@ -258,6 +302,14 @@ mod tests {
         assert_eq!(saved_percent(Some("75 %")), 75, "between two steps, by hand");
         assert_eq!(saved_percent(Some("small")), 100);
         assert_eq!((saved_percent(Some("5")), saved_percent(Some("900"))), (50, 200));
+    }
+
+    #[test]
+    fn a_picture_fits_the_window_whole() {
+        assert_eq!(shown_width((848, 528), (1696, 1056)), 1696);
+        assert_eq!(shown_width((848, 528), (1696, 2000)), 1696, "bars above and below");
+        assert_eq!(shown_width((848, 528), (2000, 528)), 848, "bars at the sides");
+        assert_eq!(shown_width((848, 528), (0, 0)), 1);
     }
 
     #[test]

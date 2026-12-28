@@ -34,6 +34,8 @@ use std::sync::{Arc, Mutex};
 pub mod decmate_view;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod decmate_window;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod lk201_window;
 pub(crate) mod lamps;
 pub mod panel680;
 pub mod panel703;
@@ -1301,12 +1303,15 @@ pub enum Display {
         panel8e: Option<Pdp8PanelDisplay>,
         vt100: Option<vt100::Screen>,
     },
-    /// The DECmate II's screen, and its keyboard's keys and bell.
+    /// The DECmate II's screen, and its keyboard's keys, bell and lamps, with
+    /// whether the picture of the keyboard is open from the start.
     DecmateII {
         title: &'static str,
         view: decmate_view::DecmateView,
         keys: Sender<crate::dev::lk201::Key>,
         bell: Bell,
+        lamps: crate::dev::lk201::Lamps,
+        keyboard: bool,
     },
 }
 

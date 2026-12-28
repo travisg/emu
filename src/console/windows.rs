@@ -16,7 +16,8 @@
 //! owns the context, builds each window the [`Display`] carries, and
 //! routes events to them by the `window_id` SDL stamps on every input
 //! event. Closing any window shuts the whole machine down, as closing
-//! the Kaypro's one window does; every key in one is the machine's.
+//! the Kaypro's one window does, but for the picture of the DECmate's
+//! keyboard, which comes and goes; every key in one is the machine's.
 //!
 //! Without a window for the console -- the 703's teletype, an Altair's
 //! VT100 -- it stays on the terminal: the ordinary raw-mode
@@ -31,6 +32,7 @@
 
 use super::{Bell, ConsoleFrontend, Display};
 use crate::console::decmate_window::DecmateWindow;
+use crate::console::lk201_window::{toggles, KeyboardWindow};
 use crate::console::panel680::PanelWindow680;
 use crate::console::panel703::PanelWindow as PanelWindow703;
 use crate::console::panel8800::PanelWindow8800;
@@ -44,6 +46,7 @@ use crate::console::tty33::TtyWindow;
 use crate::console::vt100_window::Vt100Window;
 use crate::console::zoom::{Filtered, ZoomKeys, ZoomWindow};
 use sdl2::event::{Event, WindowEvent};
+use crate::dev::lk201::Lamps;
 use sdl2::keyboard::Keycode;
 use sdl2::mouse::MouseButton;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,6 +132,10 @@ pub struct WindowsFrontend {
     vt100: Option<(Vt100Window, u32)>,
     /// The DECmate II's screen, and its bell with the rings heard.
     decmate: Option<(DecmateWindow, Bell, u32)>,
+    /// The picture of its keyboard while that is open, the title and the
+    /// lamps for the next.
+    keyboard: Option<KeyboardWindow>,
+    keyboard_of: (&'static str, Lamps),
     beeper: Option<Beeper>,
     /// The console has a window, so the terminal is not the console.
     console_window: bool,
@@ -146,6 +153,7 @@ impl WindowsFrontend {
         let mut tape = None;
         let mut panels = Vec::new();
         let mut decmate = None;
+        let mut lamps = None;
         let mut caps_lock = false;
         let (title, panel, tty, terminals, screen) = match display {
             Display::Ray703 { title, panel, tty, terminals, tape: deck } => {
@@ -173,7 +181,10 @@ impl WindowsFrontend {
                 }
                 (title, None, None, Vec::new(), vt100)
             }
-            Display::DecmateII { title, view, keys, bell } => {
+            Display::DecmateII { title, view, keys, bell, lamps: its_lamps, keyboard } => {
+                // the click that goes to the keyboard's window is on a key
+                sdl2::hint::set("SDL_MOUSE_FOCUS_CLICKTHROUGH", "1");
+                lamps = Some((its_lamps, keyboard));
                 decmate = Some((DecmateWindow::new(&video, title, view, keys)?, bell, 0));
                 (title, None, None, Vec::new(), None)
             }
@@ -195,7 +206,8 @@ impl WindowsFrontend {
             // panel alone keeps it off
             video.text_input().start();
         }
-        Ok(WindowsFrontend {
+        let (lamps, keyboard_open) = lamps.unwrap_or_default();
+        let mut frontend = WindowsFrontend {
             tx,
             sdl,
             panels,
@@ -203,12 +215,35 @@ impl WindowsFrontend {
             tape,
             vt100: vt100.map(|w| (w, 0)),
             decmate,
+            keyboard: None,
+            keyboard_of: (title, lamps),
             beeper,
             console_window,
             emu_console: None,
             end_of_input_exits: true,
             pictures: screenshot::Desk::default(),
-        })
+        };
+        if keyboard_open {
+            frontend.toggle_keyboard();
+        }
+        Ok(frontend)
+    }
+
+    /// Open the picture of the DECmate's keyboard, or close it.
+    fn toggle_keyboard(&mut self) {
+        let Some((d, ..)) = &mut self.decmate else {
+            return;
+        };
+        if self.keyboard.take().is_some() {
+            d.keys.let_go();
+            d.keys.unlatch();
+            return;
+        }
+        let (title, lamps) = &self.keyboard_of;
+        match self.sdl.video().and_then(|v| KeyboardWindow::new(&v, title, lamps.clone(), d.win())) {
+            Ok(k) => self.keyboard = Some(k),
+            Err(e) => eprintln!("WindowsFrontend: no keyboard window: {e}"),
+        }
     }
 
     /// The window with this id, whichever kind it is.
@@ -226,7 +261,8 @@ impl WindowsFrontend {
         let tape = self.tape.iter_mut().map(|t| ("tape".to_string(), t.win()));
         let vt100 = self.vt100.iter_mut().map(|(v, _)| ("vt100".to_string(), v.win()));
         let decmate = self.decmate.iter_mut().map(|(d, ..)| ("screen".to_string(), d.win()));
-        panels.chain(ttys).chain(tape).chain(vt100).chain(decmate)
+        let keyboard = self.keyboard.iter_mut().map(|k| ("keyboard".to_string(), k.win()));
+        panels.chain(ttys).chain(tape).chain(vt100).chain(decmate).chain(keyboard)
     }
 
     /// Draw every window again, whatever has changed. The panels always are.
@@ -235,6 +271,7 @@ impl WindowsFrontend {
         self.tape.iter_mut().for_each(|t| t.invalidate());
         self.vt100.iter_mut().for_each(|(v, _)| v.invalidate());
         self.decmate.iter_mut().for_each(|(d, ..)| d.invalidate());
+        self.keyboard.iter_mut().for_each(|k| k.invalidate());
     }
 
     /// Have the windows asked for photographed as they are next drawn.
@@ -295,6 +332,11 @@ impl WindowsFrontend {
                         println!("WindowsFrontend: quit event received");
                         return;
                     }
+                    Event::Window { window_id, win_event: WindowEvent::Close, .. }
+                        if self.keyboard.as_ref().is_some_and(|k| k.window_id() == window_id) =>
+                    {
+                        self.toggle_keyboard();
+                    }
                     // With more than one window SDL sends Quit only when
                     // the *last* closes; any window closing shuts the
                     // machine down here, so listen per-window too.
@@ -318,6 +360,9 @@ impl WindowsFrontend {
                         if let Some((d, ..)) = self.decmate.as_mut().filter(|(d, ..)| d.window_id() == window_id) {
                             d.invalidate();
                         }
+                        if let Some(k) = self.keyboard.as_mut().filter(|k| k.window_id() == window_id) {
+                            k.invalidate();
+                        }
                         if let Some(t) = self.tape.as_mut().filter(|t| t.window_id() == window_id) {
                             t.invalidate();
                         }
@@ -327,6 +372,15 @@ impl WindowsFrontend {
                             p.click(x, y, mouse_btn);
                         } else if let Some(t) = self.tape.as_mut().filter(|t| t.window_id() == window_id) {
                             t.click(x, y);
+                        } else if let Some(k) = self.keyboard.as_mut().filter(|k| k.window_id() == window_id) {
+                            if let Some((d, ..)) = self.decmate.as_mut().filter(|_| mouse_btn == MouseButton::Left) {
+                                k.click(x, y, &mut d.keys);
+                            }
+                        }
+                    }
+                    Event::MouseButtonUp { mouse_btn: MouseButton::Left, .. } => {
+                        if let Some((d, ..)) = &mut self.decmate {
+                            d.keys.let_go();
                         }
                     }
                     Event::MouseWheel { window_id, y, .. } => {
@@ -344,6 +398,11 @@ impl WindowsFrontend {
                     Event::Window { win_event: WindowEvent::FocusLost, .. } => {
                         if let Some((d, ..)) = &mut self.decmate {
                             d.keys.release();
+                        }
+                    }
+                    Event::KeyDown { scancode: Some(key), keymod, repeat, .. } if self.decmate.is_some() && toggles(key, keymod) => {
+                        if !repeat {
+                            self.toggle_keyboard();
                         }
                     }
                     // the DECmate's keyboard is keys, not characters
@@ -390,6 +449,9 @@ impl WindowsFrontend {
             }
             if let Some((d, bell, heard)) = &mut self.decmate {
                 d.render_if_needed();
+                if let Some(k) = &mut self.keyboard {
+                    k.render_if_needed(&d.keys);
+                }
                 let rings = bell.rings();
                 rung |= std::mem::replace(heard, rings) != rings;
             }

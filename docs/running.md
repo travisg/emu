@@ -17,7 +17,7 @@ Options and behavior common to every machine. Each machine has a file of its own
 
 The picture is drawn whole at its own size and scaled, on the display's own pixels, so on a Retina display a panel at 50% loses no detail. The VT100's window can be dragged to a size as well.
 
-**Each kind of window opens at the size the keys last left one**, kept in the settings file as `zoom.NAME` in percent: `panel703`, `panel8800`, `panel680`, `panel8i`, `panel8e`, `tty` (every teletype), `tape`, `vt100`, `decmate2` and `kaypro`. A size dragged to is not kept.
+**Each kind of window opens at the size the keys last left one**, kept in the settings file as `zoom.NAME` in percent: `panel703`, `panel8800`, `panel680`, `panel8i`, `panel8e`, `tty` (every teletype), `tape`, `vt100`, `decmate2`, `lk201` (its keyboard) and `kaypro`. A size dragged to is not kept.
 
 ## The settings file
 

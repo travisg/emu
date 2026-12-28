@@ -61,7 +61,7 @@ impl Desk {
 
 /// Whether a word could be a window's name, on some machine.
 pub fn is_window_name(word: &str) -> bool {
-    matches!(word, "panel" | "panel8e" | "tape" | "vt100" | "screen")
+    matches!(word, "panel" | "panel8e" | "tape" | "vt100" | "screen" | "keyboard")
         || word.strip_prefix("tty").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
 }
 

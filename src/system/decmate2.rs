@@ -257,6 +257,10 @@ impl DecmateII {
         self.keyboard.bell()
     }
 
+    pub fn lamps(&self) -> crate::dev::lk201::Lamps {
+        self.keyboard.lamps()
+    }
+
     /// Where a window's keyboard sends its keys.
     pub fn keys(&self) -> Sender<Key> {
         self.keys_end.clone()

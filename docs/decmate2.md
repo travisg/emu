@@ -32,13 +32,15 @@ Everything but the clock and the RX50 is enabled after a `CAF`: the rom's self t
 
 The video controller is an SMC CRT9007 (`src/dev/decmate_video.rs`). It reads the screen out of panel memory through a table of 24 rows, each with an address and whether it is double width or height, and a character is a word: eight bits of code, and blink, underline, bold and reverse. The whole frame is read at each retrace, sixty a second. `6126` sets the board's half of it: the hardware erase, a blank screen, the extended and the user's character sets, the cursor's shape, the reversed screen, and the self test's loopback of the serial ports.
 
-`src/console/decmate_view.rs` draws the frame, a dot to a pixel and two pixels to a scan line, from the character generator's own dots. 132 columns are squeezed into the window 80 fit. The colors of the four levels of brightness are invented.
+`src/console/decmate_view.rs` draws the frame, a dot to a pixel and two pixels to a scan line, from the character generator's own dots. **132 columns are as wide as 80**, as on the tube: the window averages their dots into the display's pixels (`Framebuffer::scaled_across`), so every stroke shows, though small on a display that is not a dense one. `screenshot` saves them a dot to a pixel, and so in a wider picture. The colors of the four levels of brightness are invented.
 
 The hardware erase has two bits, and the specification's table asks for the screen with both. DEC's terminal program, which is what draws everything once a diskette is in, asks with the second alone, so either will do.
 
 ## The keyboard
 
 An LK201 (`src/dev/lk201.rs`), the VT220's: it sends key codes, down and sometimes up, over a serial line, and DEC's software makes characters of them. **So the window sends it keys, not text**: SHIFT, CTRL and Caps Lock (its LOCK) are the host's own keys, and the layout is the American one, by position, whatever the host's is. It does its own repeating, half a second and then thirty a second, in emulated time. Its line keeps its 4800 baud under `fast-io`: the terminal program loses codes that come closer together.
+
+**Cmd-K, left Alt-K off a Mac, opens a picture of the keyboard and closes it** (`src/console/lk201_window.rs`), and the `keyboard` setting (`-s decmate2-keyboard`) has it open from the start. Its keys can be clicked, and in red on each that the host has under another name is the host's key for it. SHIFT and CTRL stay down when clicked until the next key has been, or until clicked again; a key held, on either, is lit, and so are the four lamps DEC's software works. Closing it closes nothing else.
 
 The keys that are not on every keyboard:
 
@@ -50,7 +52,7 @@ The keys that are not on every keyboard:
 | F17 to F20 | F17 to F20, or Alt-F9 to Alt-F12 |
 | FIND, INSERT HERE, REMOVE | Home, Insert, Delete, or Alt-Left, Alt-Return, Alt-Backspace |
 | SELECT, PREV SCREEN, NEXT SCREEN | End, Page Up, Page Down, or Alt-Right, Alt-Up, Alt-Down |
-| COMPOSE | the menu key |
+| COMPOSE | the menu key; on a Mac, the picture alone |
 | keypad `,` and `-` | the keypad's `+`, and on a Mac its `-` |
 
 The Alt of a Mac is Option. Its Fn makes Home, End, Page Up, Page Down and Delete of the arrows and Backspace before the emulator sees them, but has no Insert, and F1 to F12 want Fn too unless the Mac is set to have them as function keys. With Command held a key is the host's. `<` and `>` have a key of their own on an LK201, whose comma and period have no shifted characters; Shift with the host's comma or period presses that one.
@@ -72,7 +74,7 @@ The specification does not give the status word or the error codes. That the sta
 ## Where it stops
 
 - **DEC's Master Menu diskette** (`MASTMENA`) boots and then waits forever for the hard disk it is there to install itself on.
-- **The keyboard's** click and lights, neither of which the window has, and its test mode.
+- **The keyboard's** click and its test mode.
 - **The communications port**, devices 30, 31 and 36, answers nothing; the self test only uses it on a production line. The printer port has no printer.
 - **The options**, the Z80 board, the hard disk and the graphics board, are absent, and `LAS` says so.
 - **The video controller**: no smooth scrolling. On the real machine it also takes about a tenth of the processor's time.
