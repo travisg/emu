@@ -99,6 +99,12 @@ disks/decmate2-os278.td0       d95de26ec13bce0557ddc8d202434f4d41ce7a16f9de23cc2
 disks/decmate2-systest.td0     891def5bdbf9905d419a3b6dd28d2ffcdaae9a34cbb499d46d1ca12f1169d8b6  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/testdisk.zip#TESTDISK.TD0  computers/PDP8/decmate/TESTDISK.TD0
 disks/decmate2-mastmena.td0    7e1974972333e566ebb433371d52369d217d92f6c1fe4511e22a56def4c71ab1  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/mastmena.zip#MASTMENA.TD0  computers/PDP8/decmate/MASTMENA.TD0
 disks/decmate2-mastmenb.td0    213c916b62416cda134ffa98558483848111742fc7e5bf9445105d9d73559854  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/mastmenb.zip#MASTMENB.TD0  computers/PDP8/decmate/MASTMENB.TD0
+# And DEC's word processor, DECmate/WPS V2.3 of 1987: the diskette it runs from,
+# and those it goes on a hard disk with.
+disks/decmate2-wps.td0         e635460777a0b839355a955133c29ce3f91a04f6a2730a64440d1559ed50ff48  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wpsystem.zip#WPSYSTEM.TD0  computers/PDP8/decmate/WPSYSTEM.TD0
+disks/decmate2-wpsinstall.td0  8c3c90f7837e27989f04775f7467cdab64a5abe4ad60bb900b07977dd4e4e9e5  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wpinstal.zip#WPINSTAL.TD0  computers/PDP8/decmate/WPINSTAL.TD0
+disks/decmate2-wpsutility.td0  4e02c7da546c660ae367c1c109ef730fadd032ec2637a93ce94b2a7502673ef3  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wputilty.zip#WPUTILTY.TD0  computers/PDP8/decmate/WPUTILTY.TD0
+disks/decmate2-wpsreference.td0 09795245b16fcd29a1aa94fd12588895e0d913dea597c3e1fa45290ba422111f  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wprefrnc.zip#WPREFRNC.TD0  computers/PDP8/decmate/WPREFRNC.TD0
 
 # Raytheon 703: Raytheon's own 1970 diagnostics for the 700 series, as the
 # paper tapes the University of Stuttgart's computer museum read off its 704

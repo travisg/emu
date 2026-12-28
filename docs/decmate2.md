@@ -74,7 +74,7 @@ An image is one of two kinds. **A plain one is 409,600 bytes**, 80 tracks of 10 
 
 A 12-bit word is two bytes, the low one first, and the high four bits of the second are not used. The disk turns five times a second, the heads take 6 ms to a track, and a sector is waited for until it comes round, so the operating system's interleaving matters as it did; `fast-io` takes all that away. A deleted data mark is not kept.
 
-The specification does not give the status word or the error codes. That the status has 0200 for a ready drive is from the boot rom; the codes are the RX02's, and nothing that has been run looks at them.
+The specification does not give the status word or the error codes. That the status has 0200 for a ready drive is from the boot rom, and 0100 for an RX50 from the source of DEC's word processor, which reads a diskette in a drive without it as an 8-inch one of 26 sectors. The codes are the RX02's, and nothing that has been run looks at them.
 
 ## The hard disk
 
@@ -90,6 +90,18 @@ The disk is divided into volumes, up to sixty, with a directory the controller k
 **The rom boots a diskette before the hard disk.** So drive A's usual one is left out when the hard disk has something to boot, and `--disk` puts it in.
 
 It is timed as the ST-412 that an RD51 is, 85 ms for an average seek, with a second for the self test at power on, which on the real one is as long as the drive takes to come up to speed; `fast-io` takes that away. There are no bad sectors, and nothing the image could keep of a track's layout. `savedisk e PATH` writes out a copy. A snapshot has the whole disk in it, and one with a hard disk is only for a machine with one.
+
+## WPS
+
+**DECmate/WPS V2.3, the word processor the machine was sold for**, and WPS-8's descendant, runs from `disks/decmate2-wps.td0`:
+
+1. Its documents go on a diskette in drive `b`, its drive 1. A blank one is 409,600 zeros: `dd if=/dev/zero of=disks/documents.rx50 bs=409600 count=1`.
+2. `emu -s decmate2 --disk disks/decmate2-wps.td0 --set b=disks/documents.rx50`. It asks for a date format, and for the date, with a year that it knows: 87 and 99 will do, 86 and 26 will not.
+3. `MC` and then `D` at its menu set the blank diskette up, once. `C` makes a document and `E` goes back to one.
+
+GOLD is PF1, which is the keypad's Num Lock or Clear, or Alt-F1: GOLD and `F` files the document, GOLD and `M` is the menu. The system diskette is a copy in memory, so what WPS keeps on it, the date format and its settings, is asked for again.
+
+**On the hard disk** it is a line of the Master Menu, and has a volume for documents: with one set up as above, boot `disks/decmate2-wpsinstall.td0` and take `INST`. It asks for the System diskette, itself again, the Utility diskette (`decmate2-wpsutility.td0`), and one with a dictionary, which CANCEL (F8) does without. `decmate2-wpsreference.td0` is DEC's reference documents, to be read in drive `b`.
 
 ## Where it stops
 

@@ -1064,6 +1064,53 @@ mod tests {
         assert_eq!(row(&m, 18).1.trim(), "100 Free blocks");
     }
 
+    fn shows(m: &DecmateII, text: &str) -> bool {
+        (0..24).any(|n| row(m, n).1.contains(text))
+    }
+
+    /// Run until `text` is on the screen, which is looked at now and then,
+    /// being slow to read.
+    fn until(cpu: &mut Cpu8, m: &mut DecmateII, most: u32, text: &str) {
+        let mut steps = 0;
+        run(cpu, m, most, |_, m| {
+            steps += 1;
+            steps % 50_000 == 0 && shows(m, text)
+        });
+    }
+
+    /// DEC's word processor, which goes by the status word's RX50 bit, sets
+    /// up a blank diskette for documents, and writes one and files it there.
+    #[test]
+    #[ignore = "needs the DECmate II's rom and the WPS System diskette from tools/fetch-roms.py"]
+    fn pdp8_decmate_writes_a_document_with_wps() {
+        let (mut cpu, mut m) = real();
+        m.set_fast_io();
+        let disk = Path::new(env!("CARGO_MANIFEST_DIR")).join("disks/decmate2-wps.td0");
+        m.change_disk(0, Some(DiskImage::open(disk).unwrap())).unwrap();
+        m.change_disk(1, Some(DiskImage::in_memory("blank".into(), vec![0; rx50::IMAGE_BYTES], false))).unwrap();
+        for (wait, then) in [
+            ("Please select the format", "B\r"),
+            ("Please type the date", "06-25-87 09:25\r"),
+            ("C = Create a new letter", "MC\r"),
+            ("D = Initialize a document diskette", "D\r"),
+            ("Type the drive number", "1\r"),
+            ("Type a six character name", "PAPERS\r"),
+            // done; Gold MENU
+            ("   Press Gold MENU", "\x1bOPM"),
+            ("C = Create a new letter", "C\r"),
+            ("Type the name to be given", "HELLO\r"),
+            ("Blocks used: 0", "Words that will not all go on one line are carried over to the next.\r"),
+            // the last word, carried over; Gold FILE
+            ("next.  ", "\x1bOPF"),
+            ("C = Create a new letter", "I\r"),
+        ] {
+            until(&mut cpu, &mut m, 60_000_000, wait);
+            then.bytes().for_each(|c| m.typist.push(c));
+        }
+        until(&mut cpu, &mut m, 60_000_000, "* 2     HELLO");
+        assert!(shows(&m, "Name: PAPERS, No. of Docs: 2"));
+    }
+
     /// DEC's System Test, on a machine with a hard disk: the memory extension,
     /// the clock against the processor's speed, the keyboard and printer
     /// ports, the diskettes and the hard disk, which it wants the mark of a
@@ -1078,20 +1125,11 @@ mod tests {
         m.set_fast_io();
         let disk = Path::new(env!("CARGO_MANIFEST_DIR")).join("disks/decmate2-systest.td0");
         m.change_disk(0, Some(DiskImage::open(disk).unwrap())).unwrap();
-        let shows = |m: &DecmateII, text: &str| (0..24).any(|n| row(m, n).1.contains(text));
-        // looked for now and then, a screen being slow to read
-        let mut until = |m: &mut DecmateII, most: u32, text: &str| {
-            let mut steps = 0;
-            run(&mut cpu, m, most, |_, m| {
-                steps += 1;
-                steps % 50_000 == 0 && shows(m, text)
-            });
-        };
         for wait in ["System Test Menu", "Press 'Do' to run the test"] {
-            until(&mut m, 20_000_000, wait);
+            until(&mut cpu, &mut m, 20_000_000, wait);
             "\x1b[29~".bytes().for_each(|c| m.typist.push(c));
         }
-        until(&mut m, 200_000_000, "This test finds");
+        until(&mut cpu, &mut m, 200_000_000, "This test finds");
         let screen: Vec<String> = (0..24).map(|n| row(&m, n).1).collect();
         assert!(shows(&m, "finds nothing wrong with the system"), "{screen:#?}");
         for item in ["SYSTEM BOARD", "PRINTER INTERFACE", "DRIVE    0(A)", "HARD DISK BOARD SET", "HARD DISK DRIVE"] {

@@ -18,8 +18,10 @@
 //! two transfers, the second an `XDR` after the first transfer request, and
 //! that a 12-bit word is two bytes of the silo, low byte first, are from
 //! the boot rom and DEC's diskettes. The specification has nothing on the
-//! status and the error codes. The status' ready bit is from the boot rom,
-//! and the codes are the RX02's, whose commands these are, where it has one.
+//! status and the error codes. The status' ready bit is from the boot rom
+//! and its RX50 bit from the source of DEC's word processor, which takes a
+//! drive without it for an 8-inch one; the codes are the RX02's, whose
+//! commands these are, where it has one.
 //!
 //! The disk turns, so a sector is waited for and a program too slow for the
 //! next one waits for it to come round again, as DEC's own interleaving
@@ -57,6 +59,8 @@ const SECOND: u16 = 0o20;
 
 /// The status: the drive has a disk in it.
 const DRIVE_READY: u16 = 0o200;
+/// And is an RX50, not one of the RX78's 8-inch drives.
+const IS_RX50: u16 = 0o100;
 
 /// The error codes. The write protect's is invented.
 const NO_TRACK: u16 = 0o40;
@@ -289,8 +293,8 @@ impl Rx50 {
         self.done = true;
         self.result = match self.command & FUNCTION {
             ERROR_CODE => self.error_code,
-            _ if self.drives[self.drive()].is_some() => DRIVE_READY,
-            _ => 0,
+            _ if self.drives[self.drive()].is_some() => DRIVE_READY | IS_RX50,
+            _ => IS_RX50,
         };
     }
 
@@ -603,7 +607,7 @@ mod tests {
                 ask(&mut rx, 0o6 | second, track as u16, sector as u16);
                 finish(&mut rx);
                 assert!(!skips(&mut rx, SER));
-                assert_eq!(rx.iot(XDR, 0).0, DRIVE_READY);
+                assert_eq!(rx.iot(XDR, 0).0, DRIVE_READY | IS_RX50);
                 assert_eq!(silo(&mut rx), [(n % 251) as u8; SILO], "track {track} sector {sector}");
             }
             // the silo's last goes out again, by both of the writes
@@ -622,7 +626,7 @@ mod tests {
         rx.mount(0, None).unwrap();
         rx.initialize();
         finish(&mut rx);
-        assert_eq!(rx.iot(XDR, 0).0, 0);
+        assert_eq!(rx.iot(XDR, 0).0, IS_RX50);
     }
 
     #[test]
@@ -642,7 +646,7 @@ mod tests {
             let took = finish(&mut rx);
             assert_eq!(skips(&mut rx, SER), code != 0, "{command:o} {track} {sector}");
             assert_eq!(took == 400_000, [NO_DISK, NO_SECTOR].contains(&code), "looked for twice round");
-            let ready = if command & SECOND != 0 { DRIVE_READY } else { 0 };
+            let ready = if command & SECOND != 0 { DRIVE_READY | IS_RX50 } else { IS_RX50 };
             assert_eq!(rx.iot(XDR, 0o7777).0, ready, "the status, which clears the accumulator");
             rx.iot(LCD, ERROR_CODE | command & SECOND);
             finish(&mut rx);
