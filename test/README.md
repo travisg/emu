@@ -1,9 +1,9 @@
 # test
 
 The tests that live outside the Rust crate. The bulk of the emulator's cover is
-in-module `mod tests` under `src/`, and `tests/machine_boot.rs` and
-`tests/debug_port.rs` are the cargo integration tests; what is here is the end-to-end harnesses and the guest
-programs they drive.
+in-module `mod tests` under `src/`, and `tests/` has the cargo integration
+tests; what is here is the end-to-end harnesses and the guest programs they
+drive.
 
 ## Layout
 
@@ -36,6 +36,7 @@ the terminal, and which opens a pty of its own with python's `pty`.
     make -C test basic6809-test      # boots 6809 BASIC, runs 6809/lang_test.bas
     make -C test kaypro-zex-test     # the Z80 instruction exercisers under CP/M
     make -C test launcher-test       # the --launch menu on a pty, into the 703 demo
+    make -C test pdp8-os8-test       # OS/8 off its pack: BASIC, FORTRAN IV and Adventure
     make -C test rc2014-basic-test   # factory BASIC, every keystroke an interrupt
     make -C test rc2014-cpm-test     # CP/M off the compact flash card, and a save
     make -C test rc2014-ctc-test     # IM 2 and the CTC, a program written into RAM
@@ -46,20 +47,24 @@ the terminal, and which opens a pty of its own with python's `pty`.
     make -C test ray703-disc-test    # the 74601 disc, over two interrupt levels
     make -C test ray703-boot-test    # the disc controller's LOAD button
     make -C test ray703-dis-test     # the disassembler, against the 1968 listings
+    make -C test ray703-xray-test    # X-RAY loads the 1968 relocating loader, which loads and links
+    make -C test ray703-initload-test # Raytheon's Initial Loader, off either reader
     make -C test ray703-asm-test     # the assembler's literals, macros, warnings, entries, libraries and segments
     make -C test ray703-diag-test    # Raytheon's 1970 diagnostics, off their paper tapes
     make -C test ray703-math-test    # Raytheon's math library, against the host's arithmetic
     make -C test ray703-fortran-test # Conversational FORTRAN, through the reader and the punch
     make -C test ray703-sym-test     # SYM I assembles PTIOS's source back into its binary tape
+    make -C test ray703-punch-test   # Raytheon's punch and reader test, on both pairs of them
+    make -C test ray703-edit-test    # Raytheon's symbolic editor, on its manual's example
     make -C test ray703-disasm-test  # the disassembled period programs, held to their tapes
     make -C test snapshot-test       # save states, restored mid-flight
 
     make -C test ray703-boot-disc    # a disc that boots, in disks/
     make -C test ray703-blank-disc   # a blank platter on unit 0
 
-The two Altair IRQ ones, the CTC one, the launcher's and the 703 ones but the five that run
+The two Altair IRQ ones, the CTC one, the launcher's and the 703 ones but those that run
 Raytheon's tapes need nothing outside the repo, and CI runs them; the 6809 one, both Altairs' BASIC ones, the
-Altair 8800's CP/M one, the RC2014 BASIC, CP/M and exerciser ones and the Kaypro's need images from
+Altair 8800's CP/M one, the PDP-8's, the RC2014 BASIC, CP/M and exerciser ones and the Kaypro's need images from
 outside it and run locally. The snapshot one is both: CI runs its cases
 whose guests the tree builds, the 8800's floppy controller mid-sector
 among them, and `SNAPSHOT_MACHINES` adds the 6809, both Altairs' tape,

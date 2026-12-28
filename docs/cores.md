@@ -1,6 +1,6 @@
 # CPU cores: interrupts and undocumented behavior
 
-The 703 is in [ray703.md](ray703.md), the PDP-8/E in [pdp8.md](pdp8.md).
+The 703 is in [ray703.md](ray703.md), the PDP-8/E, the 8/I and the 6120 in [pdp8.md](pdp8.md).
 
 ## Easy to break
 

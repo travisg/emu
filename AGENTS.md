@@ -13,7 +13,7 @@ This file is what every change needs. The reference for each machine and subsyst
 | the 6800, 6809, Z80 or 8080 core, interrupts | `docs/cores.md` |
 | the Raytheon 703: core, devices, windows, `tools/asm703.py` | `docs/ray703.md`; `test/703/WRITING.md` before writing 703 assembly |
 | REX, the 703's executive | `rex/README.md`, `rex/AGENTS.md` |
-| the PDP-8/E | `docs/pdp8.md` |
+| the PDP-8/E, and the 8/I and 6120 it can have instead | `docs/pdp8.md` |
 | the DECmate II | `docs/decmate2.md`, and `docs/pdp8.md` for its 6120 |
 | the Altair 680b and 8800, their panels and floppies, the VT100 window | `docs/altair.md` |
 | the Kaypro II | `docs/kaypro.md` |
@@ -33,6 +33,7 @@ The rest are not ports, and each has a source that wins an argument:
 
 - **Raytheon 703**: the *703 Computer Reference and Interface Manual*, whose section numbers the comments in `src/cpu/ray703.rs` cite. Darwin Geiselbrecht's emulators were a cross-check, not a base.
 - **PDP-8/E**: DEC's description of the instruction set, held to DEC's MAINDEC tests. simh was a cross-check.
+- **DECmate II**: DEC's 1983 specification, except where the machine's own rom or DEC's software for it shows otherwise; those win. `docs/decmate2.md` says where.
 - **8080 and Altair 8800**: Intel's *8080 Microcomputer Systems User's Manual*, held to the CP/M instruction exercisers, and MITS's documentation for the machine.
 
 ## Build
@@ -128,7 +129,7 @@ Easy to break, in ways no boot will show:
 - **The 703 numbers bits from the most significant**: bit 0 is the top bit, in every field description and every comment quoting the manual.
 - **The 703's `EXR` is a byte page number, reloaded from the program counter after every memory reference and on interrupt entry**, so a page selection holds for exactly one reference. `docs/ray703.md` has the rest of what trips people up there.
 - **A branch to self is how the 703 waits for I/O**; it is an infinite loop only with no interrupt that could end it. The 6800 and 6809 follow the same rule.
-- **The PDP-8 is octal everywhere**, the debug port, the console and config files included.
+- **The PDP-8 and the DECmate are octal everywhere**, the debug port, the console and config files included.
 
 ## Style
 

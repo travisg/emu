@@ -10,7 +10,7 @@ and both Altair IRQ tests, REX's session, the web module's node check and the sn
 (`.github/workflows/rust.yml` is the list), none of which needs a third-party ROM image — their guests are built
 from source in this tree, or written into RAM by the harness. The 6809 BASIC
 test stays local because it boots Microsoft BASIC, as do both Altairs',
-and the RC2014 BASIC and CP/M ones because they boot the factory rom.
+the RC2014 BASIC and CP/M ones because they boot the factory rom, and the PDP-8's and the DECmate II's, whose tapes, packs, roms and diskettes are DEC's.
 
 ## Unit and integration tests
 
@@ -134,11 +134,11 @@ Two things the tapes do not hold: the random ISZ test still passes with an ISZ t
 
 Of 22 faults put in the chip's part one at a time, it fails on 17, among them `R3L` a place out, `PPC` saving the wrong address, a pop before the pointer moves, `PEX` leaving at once, the forced field never ending, `PGO` or `SPD` doing nothing, and interrupts taken in panel mode. The other five are the unit tests' to hold, in `hd6120.rs`, which fail on all 22: `GTF`'s fixed bit, the stacks in panel memory, panel data left set on entry, a `JMS`'s return address in the field it left, and `CAF` leaving panel mode.
 
-### The DECmate II's boot rom
+### The DECmate II
 
 `cargo test --release -- --ignored pdp8_decmate` (`src/system/decmate2.rs`) runs the machine's own rom, which `tools/fetch-roms.py` fetches, from power on until the keyboard's bell rings, and wants the machine's name on the screen where a failed self test would put a number. That takes the rom switch, the panel interrupts, the clock, both serial ports looped back, the keyboard's reset and the RX50 controller's silo; `docs/decmate2.md` has what the numbers mean. A second boot has the OS/278 diskette in, off the same script, and wants the system's title, its prompt, and then the listing of a `DIR` typed on the keyboard, some of it wrong and rubbed out, with a key held until it repeats. A third has a new hard disk too, and wants `MOUNT/L` to come back with nothing mounted. A fourth runs DEC's System Test Diskette, with a hard disk, and wants it to find nothing wrong. A fifth sets up a blank diskette with DEC's word processor, and writes and files a document on it. They take about four seconds together.
 
-Of 34 faults put one at a time in the board, the video, the RX50 controller, the drawing and what the core tells the bus, it fails on 12: what a self test sees is the hardware it uses. The unit tests of those files fail on all 34.
+Of 34 faults put one at a time in the board, the video, the RX50 controller, the drawing and what the core tells the bus, the first boot alone fails on 12: what a self test sees is the hardware it uses. The unit tests of those files fail on all 34.
 
 ## PDP-8/E: OS/8
 

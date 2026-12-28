@@ -33,6 +33,10 @@ tracked**, for the same reason as `roms/` — see that README and
   keep a copy if that matters; `test/run_altair8800_cpm_test.py` works on
   scratch copies. `altair8800-zork.dsk` beside it is Zork I-III on a
   bootable CP/M disk, also from deramp and the fetch script.
+- `pdp8-os8.rk05` — the PDP-8's system pack, which `emu -s pdp8` boots:
+  OS/8 V3D as the PiDP-8/I project builds it, with BASIC, FORTRAN IV and
+  Adventure. `tools/fetch-roms.py` puts it here. Writes go through to it, so
+  keep a copy if that matters; `test/run_pdp8_os8_test.sh` works on one.
 - `decmate2-os278.td0` — the DECmate II's system diskette, mounted in drive
   A by `emu -s decmate2`: DEC's OS/278 V2.0, saved with Teledisk.
   `tools/fetch-roms.py` puts it here. It is always mounted as a copy in
@@ -43,6 +47,10 @@ tracked**, for the same reason as `roms/` — see that README and
   DEC's System Test Diskette V4.5 and the two diskettes the Master Menu V1.2
   is installed from, which set up a hard disk for the DECmate II
   (`docs/decmate2.md`). `tools/fetch-roms.py` puts them here.
+- `decmate2-wps.td0`, and `decmate2-wpsinstall.td0`, `-wpsutility`,
+  `-wpsreference` and `-wpsspelling`: DEC's word processor for it,
+  DECmate/WPS V2.3, the diskette it runs from and the ones it is put on a
+  hard disk with, from the same script.
 - `cpm/` — CP/M programs to put on a Kaypro floppy: the Z80 instruction
   exercisers `zexdoc.com` and `zexall.com` and the `prelim.com` in front of
   them, which `test/run_kaypro_zex_test.py` runs. `tools/fetch-roms.py`

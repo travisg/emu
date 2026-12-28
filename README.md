@@ -33,11 +33,13 @@ A terminal-driven emulator for several vintage computer systems, written in Rust
   (`-s pdp8-panel8e` is the 8/E's own console, with one row of lamps behind a selector).
   The console is a teletype, or a VT100 at 9600 baud (`-s pdp8-vt100`); `configs/pdp8-vt100.cfg`
   is the screen beside the panel. `-s pdp8-8i` gives it the PDP-8/I's processor and
-  `pdp8-6120` the DECmate's, and `pdp8-eae` has the extended arithmetic element. Written from DEC's description of the machine and held to
-  DEC's own diagnostics.
-- **DECmate II (1982)**: DEC's PDP-8 word processor, a 6120 with a screen of its own and RX50
-  floppies and a hard disk, which boots OS/278 to its prompt in a window (`-s decmate2`) and is typed
-  at there, function keys and all. It runs DEC's own word processor, DECmate/WPS.
+  `pdp8-6120` the DECmate's, and `pdp8-eae` has the extended arithmetic element. Written from
+  DEC's description of the machine and held to DEC's own diagnostics.
+- **DECmate II (1982)**: DEC's PDP-8 word processor, a 6120 with a screen, a keyboard, RX50
+  floppies and a hard disk. `-s decmate2` boots OS/278 to its prompt in a window, and
+  DECmate/WPS, the word processor it was sold for, runs from its own diskette or off the hard
+  disk. Cmd-K (left Alt-K elsewhere) opens a picture of the keyboard, for the keys yours lacks.
+  DEC's own System Test finds nothing wrong with it.
 - **Raytheon 703 (1967, 16-bit)**: a machine with no ROM at all, running sixteen levels of real
   interrupts, an interrupt-driven teletype, a fixed-head disc and a working front panel. Not a
   port of anything — it is written from the manufacturer's manuals. See below.
@@ -46,13 +48,13 @@ A terminal-driven emulator for several vintage computer systems, written in Rust
 
 - A Rust toolchain (`cargo`)
 - The SDL2 development package (`libsdl2-dev` on Debian/Ubuntu, `sdl2` on Homebrew/MacPorts) — the
-  Kaypro window links it dynamically, and it's a build requirement even if you never run the Kaypro
+  windows link it dynamically, and it's a build requirement even if you never open one
 - `pkg-config`, which is how the build finds that SDL2: any install prefix works as long as
   `pkg-config sdl2` resolves, so MacPorts (`/opt/local`) and Homebrew (`/usr/local` or
   `/opt/homebrew`) need no configuration. Point `PKG_CONFIG_PATH` at the directory holding
   `sdl2.pc` if it's installed somewhere unusual
 - ROM images, which are not in the repo — see [ROM and disk images](#rom-and-disk-images) below.
-  Only the 703 runs without any
+  Only the 703 and the one-board 6809 run without any
 
 ## Building
 
@@ -63,9 +65,9 @@ cargo build --release    # target/release/emu, considerably faster
 
 ## ROM and disk images
 
-None of the images the machines boot are in the repository. They are third-party ROM dumps and a
-CP/M floppy, and their licensing does not allow redistribution — most of them are somebody's build
-of Microsoft BASIC. `tools/rom-manifest.txt` records what each one is and what it hashes to, and
+The images the machines boot are not in the repository, but for the one-board 6809's own monitor.
+They are third-party ROM dumps, paper tapes and disks, and their licensing does not allow
+redistribution. `tools/rom-manifest.txt` records what each one is and what it hashes to, and
 
 ```bash
 tools/fetch-roms.py      # into roms/ and disks/, verified against the manifest
@@ -76,7 +78,8 @@ publishes it. An image already there is checked and never overwritten. `--dry-ru
 would do and fetches nothing.
 
 The emulator looks for them under `roms/` and `disks/` relative to the **current directory**, so
-run it from the top of the checkout. `-h` lists each system with its default ROM and its variants, and `-r` overrides the ROM.
+run it from the top of the checkout. `-h` lists each system with its default ROM and its variants,
+and `-r` overrides the ROM.
 
 The Raytheon 703 needs none of this. It has no ROM to fetch, and its guests are built from source
 in this tree:
@@ -167,6 +170,9 @@ Run a system:
 ./target/debug/emu -s kaypro --disk my.img  # a floppy of your own, which keeps what CP/M saves
 ./target/debug/emu -s kaypro --printer out.txt   # a printer: LPRINT and ^P append to out.txt
 ./target/debug/emu -s rc2014-cpm --serial tcp:2323   # SIO channel B on localhost:2323 (nc localhost 2323)
+./target/debug/emu -s pdp8-panel            # OS/8, under the PDP-8/I's front panel: press CONT
+./target/debug/emu -s decmate2              # OS/278, in a window
+./target/debug/emu -s decmate2 --disk disks/decmate2-wps.td0   # DEC's word processor
 ./target/debug/emu -s 6809 -r roms/6809/BASIC.HEX
 ./target/debug/emu -s 6809 -l 1000000       # stop after a million instructions
 ./target/debug/emu -s 6809 -t trace.txt     # log one line of CPU state per instruction
@@ -210,8 +216,8 @@ opens next time at the size you left it (`~/.config/emu/settings` is where that 
 
 ## The Raytheon 703
 
-A 16-bit machine from 1967, and the one system here that is not a port of an earlier emulator —
-it is written from the manufacturer's own documentation. It runs sixteen prioritized interrupt
+A 16-bit machine from 1967, written from the manufacturer's own documentation rather than ported
+from an earlier emulator. It runs sixteen prioritized interrupt
 levels for real, and its teletype takes a tenth of a second per character in each direction, as a
 Model 33 did.
 
@@ -324,37 +330,41 @@ cargo test                          # the whole suite: no ROMs, no external bina
 make -C test basic6809-test         # end-to-end: boots BASIC and runs a language test program
 ```
 
-`cargo test` needs nothing outside the repo, except the nine tests it skips: the Z80 core against
-the SingleStepTests suite, whose data `tools/fetch-sst.py` fetches (`cargo test --release -- --ignored sst`), the
-8080 core against the CP/M instruction exercisers, which `tools/fetch-i8080-tests.py` fetches
-(`cargo test --release -- --ignored i8080_exercisers`), the PDP-8/E core against DEC's MAINDEC tapes, which
-`tools/fetch-pdp8-maindec.py` fetches (`cargo test --release -- --ignored pdp8_maindec`), its 6120 against the rom monitor of a board built
-on one, fetched with them (`cargo test --release -- --ignored pdp8_sbc6120`), the DECmate II's boot rom
-and OS/278 (`cargo test --release -- --ignored pdp8_decmate`), and the 6800, Z80 and 8080 disassemblers against
-ASxxxx's own assembler tests, which `tools/fetch-asxxxx.py` fetches (`cargo test -- --ignored t6800 tz80
-t8080`). The end-to-end scripts do: the 6809 one needs
-`roms/6809/BASIC.HEX` and python3, driving the emulator over its debug port as the Raytheon 703
-demo test (`make -C test ray703-test`) does, which needs only python3; and the
-three 703 shell scripts (Tiny BASIC, the disc, the LOAD button) need `script(1)` and python3. Raytheon's
-own diagnostics, math library, Conversational FORTRAN and SYM I assembler run off their paper tapes
-(`tools/fetch-roms.py`) under harnesses of their own. `docs/testing.md` covers them all.
+`cargo test` needs nothing outside the repo, except for the tests it skips, each of which wants
+something fetched and is run by name with `cargo test --release -- --ignored NAME`:
+
+- `sst`: the Z80 core against the SingleStepTests suite (`tools/fetch-sst.py`)
+- `i8080_exercisers`: the 8080 core against the CP/M instruction exercisers
+  (`tools/fetch-i8080-tests.py`)
+- `pdp8_maindec` and `pdp8_sbc6120`: the PDP-8 core against DEC's MAINDEC tapes, and its 6120
+  against the rom monitor of a board built on one (`tools/fetch-pdp8-maindec.py`)
+- `pdp8_decmate`: the DECmate II's boot rom, OS/278, DEC's System Test and WPS
+  (`tools/fetch-roms.py`)
+- `t6800`, `tz80` and `t8080`: the disassemblers against ASxxxx's own assembler tests
+  (`tools/fetch-asxxxx.py`)
+
+The end-to-end scripts (`make -C test NAME`) need python3, and most of them an image from
+`tools/fetch-roms.py` as well. Those for the Raytheon 703's own guests need no image, though three
+of them (Tiny BASIC, the disc, the LOAD button) want `script(1)`. `docs/testing.md` covers them
+all.
 
 ## Project Structure
 
-- `src/cpu/`: CPU cores (6800, 6809, Z80, 8080, Raytheon 703), each implementing the `Cpu` trait against a `Bus`.
+- `src/cpu/`: CPU cores (6800, 6809, Z80, 8080, Raytheon 703, PDP-8), each implementing the `Cpu`
+  trait against a `Bus`.
 - `src/system/`: one file per machine (the bus, address decode, devices, ROM loading) and the
   registry that describes them.
-- `src/dev/`: devices — memory banks, MC6850 ACIA, Z80 SIO and CTC, WD1793 and 88-DCDD floppy controllers, the
-  RC2014's compact flash, and the 703's teletype, paper tape, multiplexer, clock and disc.
+- `src/dev/`: devices — memory banks, serial ports and other peripheral chips, floppy and disk
+  controllers, and the 703's, the PDP-8's and the DECmate II's own.
 - `src/console/`: the terminal and SDL2 frontends — the Kaypro screen, the 703's front panel and
-  teletype-paper windows, the Altairs' front panels and VT100, the DECmate II's screen — and the channel/handles that
-  connect them to the CPU thread.
+  teletype-paper windows, the Altairs' and PDP-8's front panels and VT100, the DECmate II's screen
+  and keyboard — and the channel/handles that connect them to the CPU thread.
 - `src/launcher/`: `--launch`, the terminal menu of what there is to run.
 - `src/debug/`: the debug port. `src/snapshot.rs`: save states.
 - `src/emulator.rs`, `src/bus.rs`, `src/rom.rs`, `src/main.rs`.
 - `web/`: the 703 and the Altair 8800 built for WebAssembly, and the pages that run them.
 - `rex/`: REX, the 703's executive — its own project, with its own README.
-- `tests/`: the two integration tests. `test/`: the end-to-end regression scripts and the guest
+- `tests/`: the integration tests. `test/`: the end-to-end regression scripts and the guest
   programs they drive, by machine — `test/6809/` and `test/703/` (the latter including a Tiny
   BASIC and transcriptions of two 1968 program listings). See `test/README.md`.
 - `tools/`: development tools — the 703 assembler, disassembler, relocating loader and tape
