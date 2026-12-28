@@ -31,8 +31,11 @@
 //! rom, which wins: it has the keyboard's two device codes the other way
 //! round from the specification's section 4.3.
 //!
-//! Not here: the communications port, devices 30, 31 and 36;
-//! and any of the options, which `LAS` says are absent. The printer port has
+//! Of the options there is the hard disk (`dev::rd51`), if it is asked for.
+//! `LAS` says which are there.
+//!
+//! Not here: the communications port, devices 30, 31 and 36, and the other
+//! options. The printer port has
 //! nothing on it. The tenth of the processor's time that the screen takes is
 //! not taken.
 
@@ -41,10 +44,11 @@ use crate::console::{Bell, ConsoleEndpoint, DiskImage};
 use crate::cpu::pdp8::{Cpu8, Model, CAF, CLOCK_HZ};
 use crate::dev::decmate_video::{Screen, Video};
 use crate::dev::lk201::{Key, Lk201, Typist};
-use crate::dev::rx50::Rx50;
+use crate::dev::rd51::{self, Rd51};
+use crate::dev::rx50::{self, Rx50};
 use crate::dev::wd1793::{drive_letter, image_note};
 use crate::snapshot::{Reader, Writer};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 /// The boot rom: bits 0 to 7 of its two halves, then bits 8 to 11 of both.
@@ -65,6 +69,10 @@ const PANEL_BIT: u8 = 0o10;
 
 /// What `LAS` reads: no coprocessor, no hard disk, no graphics board.
 const NO_OPTIONS: u16 = 0o16;
+/// Its bit for the hard disk, off when there is one.
+const NO_HARD_DISK: u16 = 0o4;
+/// What the debugger's commands number the hard disk, after the diskettes.
+const HARD_DISK_DRIVE: usize = rx50::DRIVES;
 
 /// The device codes.
 const TTY_KEYBOARD: u16 = 0o3;
@@ -77,6 +85,7 @@ const VIDEO: u16 = 0o12;
 const CLOCK: u16 = 0o13;
 const PRINTER_IN: u16 = 0o32;
 const PRINTER_OUT: u16 = 0o33;
+const HARD_DISK: u16 = 0o70;
 const DISK: u16 = 0o75;
 /// WSR's instruction, which the board takes for its own.
 const WSR: u16 = 0o6246;
@@ -177,6 +186,7 @@ pub struct DecmateII {
     clock: u32,
     video: Video,
     disk: Rx50,
+    hard_disk: Option<Rd51>,
     keyboard_port: Port,
     keyboard: Lk201,
     /// Cycles until the keyboard's next code is over its line.
@@ -225,6 +235,7 @@ impl DecmateII {
             clock: 0,
             video: Video::new(CLOCK_HZ),
             disk: Rx50::new(CLOCK_HZ),
+            hard_disk: None,
             keyboard_port: Port::default(),
             keyboard: Lk201::new(CLOCK_HZ),
             code_wait: 0,
@@ -242,11 +253,30 @@ impl DecmateII {
         m
     }
 
-    /// The machine's processor.
-    pub fn cpu() -> Cpu8 {
+    /// The machine's processor, whose `LAS` reads what the machine has.
+    pub fn cpu(&self) -> Cpu8 {
         let mut cpu = Cpu8::with_model(Model::Hd6120).with_panel_memory();
-        cpu.set_switches(NO_OPTIONS);
+        cpu.set_switches(if self.hard_disk.is_some() { NO_OPTIONS & !NO_HARD_DISK } else { NO_OPTIONS });
         cpu
+    }
+
+    /// Fit the hard disk's board, with this in its drive. A file that is not
+    /// there is made: a new disk, formatted. Whether there is something on it
+    /// to boot, which the rom does with no diskette in.
+    pub fn fit_hard_disk(&mut self, path: PathBuf) -> Result<bool, String> {
+        if !path.exists() {
+            crate::snapshot::write_new_file(&path, &rd51::formatted())?;
+            println!("DECmate II: made a new hard disk, '{}'", path.display());
+        }
+        let drive = DiskImage::open(path)?;
+        println!("DECmate II: hard disk '{}'{}", drive.path.display(), image_note(&drive));
+        let mut hard_disk = Rd51::new(drive, self.hz)?;
+        if self.fast_io {
+            hard_disk.set_fast_io();
+        }
+        let boots = hard_disk.boots();
+        self.hard_disk = Some(hard_disk);
+        Ok(boots)
     }
 
     pub fn screen(&self) -> Screen {
@@ -269,6 +299,7 @@ impl DecmateII {
     pub fn set_fast_io(&mut self) {
         self.fast_io = true;
         self.disk.set_fast_io();
+        self.hard_disk.iter_mut().for_each(Rd51::set_fast_io);
         self.set_rates();
     }
 
@@ -408,7 +439,7 @@ impl Bus for DecmateII {
             self.flags |= bit(RETRACE);
         }
         self.poll_ports(elapsed_cycles);
-        let disk = self.disk.poll(elapsed_cycles);
+        let disk = self.disk.poll(elapsed_cycles) | self.hard_disk.as_mut().is_some_and(|d| d.poll(elapsed_cycles));
         let asking = self.flags & self.enables;
         IntStatus { irq: asking & TO_MAIN != 0 || disk, nmi: asking & TO_PANEL != 0, ..IntStatus::NONE }
     }
@@ -418,6 +449,7 @@ impl Bus for DecmateII {
         self.fetch_next = None;
         while self.console.try_next_char().is_some() {}
         self.typist.clear();
+        self.hard_disk.iter_mut().for_each(Rd51::power_on);
     }
 
     fn pdp8_iot(&mut self, instruction: u16, ac: u16, field: u8) -> (u16, bool) {
@@ -437,13 +469,18 @@ impl Bus for DecmateII {
         let (code, function) = (instruction >> 3 & 0o77, instruction & 7);
         let main = field & PANEL_BIT == 0;
         match (code, function) {
-            // the terminal that is not there: the panel program does this
+            // the terminal that is not there: the panel program does this, but
+            // for 6030 and 6040, which set their flags as any other's 0 does
             (TTY_KEYBOARD | TTY_PRINTER, 0 | 2 | 4 | 6) if main => {
                 self.flags |= bit(TTY_TRAP);
+                if function == 0 {
+                    self.flags |= bit(code);
+                }
                 (ac, false)
             }
             (VIDEO, _) => (self.video.iot(function, ac, field & 1 != 0), false),
             (DISK, _) => self.disk.iot(function, ac),
+            (HARD_DISK, _) => self.hard_disk.as_mut().map_or((ac, false), |d| d.iot(function, ac)),
             _ if FLAGS & bit(code) == 0 => (ac, false),
             (_, 0 | 1 | 5) => (ac, self.flag_iot(code, function, ac)),
             (KEYBOARD_OUT | PRINTER_OUT, 4 | 6) => {
@@ -469,11 +506,15 @@ impl Bus for DecmateII {
         self.hz = hz.max(CLOCK_TICKS);
         self.video.set_pacing_hz(hz);
         self.disk.set_pacing_hz(hz);
+        self.hard_disk.iter_mut().for_each(|d| d.set_pacing_hz(hz));
         self.keyboard.set_pacing_hz(hz);
         self.set_rates();
     }
 
     fn change_disk(&mut self, drive: usize, image: Option<DiskImage>) -> Result<(), String> {
+        if drive == HARD_DISK_DRIVE && self.hard_disk.is_some() {
+            return Err("the hard disk does not come out".into());
+        }
         self.disk.mount(drive, image)?;
         match self.disk.disk(drive) {
             Some(i) => println!("DECmate II: drive {}: inserted '{}'{}", drive_letter(drive), i.path.display(), image_note(i)),
@@ -483,11 +524,16 @@ impl Bus for DecmateII {
     }
 
     fn save_disk(&self, drive: usize, path: &Path) -> Result<(), String> {
-        crate::snapshot::write_new_file(path, &self.disk.disk_contents(drive)?)
+        let contents = match &self.hard_disk {
+            Some(d) if drive == HARD_DISK_DRIVE => d.image().contents().map_err(|e| e.to_string())?,
+            _ => self.disk.disk_contents(drive)?,
+        };
+        crate::snapshot::write_new_file(path, &contents)
     }
 
     fn commit_loaded_disks(&mut self) {
         self.disk.commit_loaded();
+        self.hard_disk.iter_mut().for_each(Rd51::commit_loaded);
     }
 
     fn save_state(&self, w: &mut Writer) -> Result<(), String> {
@@ -503,6 +549,7 @@ impl Bus for DecmateII {
             clock,
             video,
             disk,
+            hard_disk,
             keyboard_port,
             keyboard,
             code_wait,
@@ -536,6 +583,9 @@ impl Bus for DecmateII {
         w.section(b"CRTC", |w| video.save(w));
         let mut saved = Ok(());
         w.section(b"RX50", |w| saved = disk.save(w));
+        saved?;
+        let mut saved = Ok(());
+        w.section(b"RD51", |w| w.opt(hard_disk, |w, d| saved = d.save(w)));
         saved
     }
 
@@ -565,7 +615,13 @@ impl Bus for DecmateII {
         })?;
         self.set_rates();
         r.section(b"CRTC", |r| self.video.load(r))?;
-        r.section(b"RX50", |r| self.disk.load_state(r))
+        r.section(b"RX50", |r| self.disk.load_state(r))?;
+        r.section(b"RD51", |r| match (r.bool()?, &mut self.hard_disk) {
+            (true, Some(d)) => d.load_state(r),
+            (false, None) => Ok(()),
+            (true, None) => Err("it has a hard disk, and this machine has none".into()),
+            (false, Some(_)) => Err("it has no hard disk, and this machine has one".into()),
+        })
     }
 }
 
@@ -641,7 +697,7 @@ mod tests {
         rom[0o7611..0o7614].copy_from_slice(&[0o4000, 0o100, 0o101]);
         rom[0o100] = 0o1111;
         let mut m = machine(rom);
-        let mut cpu = DecmateII::cpu();
+        let mut cpu = m.cpu();
         m.memory[PANEL + 0o100] = 0o2222;
         m.memory[PANEL + 0o7600] = 0o1214; // TAD 7614, a direct operand
         m.memory[PANEL + 0o7614] = 0o3333;
@@ -697,21 +753,23 @@ mod tests {
     }
 
     /// The terminal's IOTs trap from main memory, but for its skips and
-    /// enables, and are the flags' from panel memory.
+    /// enables, and are the flags' from panel memory. 6030 and 6040 set their
+    /// flags from either, where a PDP-8/E's 6030 clears one.
     #[test]
     fn a_main_programs_terminal_is_the_panel_programs() {
         for ir in (0o6030..0o6050u16).filter(|ir| ir & 7 != 3 && ir & 7 != 7) {
             let mut m = bare();
             let traps = ![1, 5].contains(&(ir & 7));
             assert_eq!(m.pdp8_iot(ir, 0o123, 0), (0o123, false));
-            assert_eq!(poll(&mut m, 0), (false, traps), "{ir:o}");
+            assert_eq!(poll(&mut m, 0), (ir & 7 == 0, traps), "{ir:o}");
             assert_eq!(skips(&mut m, TTY_TRAP), traps, "{ir:o}");
+            assert_eq!(skips(&mut m, ir >> 3 & 0o77), ir & 7 == 0, "{ir:o}");
             assert_eq!(m.pdp8_iot(ir, 0, IN_PANEL), (0, false));
             assert_eq!(poll(&mut m, 0), (ir & 7 == 0, false), "{ir:o}");
         }
         // and whole: KRS at main 0200 leaves its return in panel 0
         let mut m = bare();
-        let mut cpu = DecmateII::cpu();
+        let mut cpu = m.cpu();
         cpu.reset(&mut m);
         m.map.fetch_ram = true;
         m.memory[PANEL + 0o7777] = 0o6003; // a skip that never does
@@ -723,13 +781,63 @@ mod tests {
         run(&mut cpu, &mut m, 3, |_, m| m.memory[PANEL] == 0o201);
     }
 
+    fn with_hard_disk(mut m: DecmateII, disk: Vec<u8>) -> DecmateII {
+        let image = DiskImage::in_memory("hard.img".into(), disk, false);
+        m.hard_disk = Some(Rd51::new(image, CLOCK_HZ).unwrap());
+        m
+    }
+
     #[test]
-    fn las_finds_no_options() {
+    fn las_finds_the_hard_disk_or_no_options() {
+        for (mut m, options) in [(bare(), 0o16), (with_hard_disk(bare(), rd51::formatted()), 0o12)] {
+            let mut cpu = m.cpu();
+            m.rom[0o7777] = 0o7604;
+            cpu.reset(&mut m);
+            run(&mut cpu, &mut m, 3, |cpu, _| cpu.registers().iter().any(|r| r.name == "AC" && r.value == options));
+        }
+    }
+
+    /// The hard disk's board answers if it is there, asks main memory for its
+    /// interrupts, and does its self test again at a reset.
+    #[test]
+    fn the_hard_disk_is_an_option() {
         let mut m = bare();
-        let mut cpu = DecmateII::cpu();
-        m.rom[0o7777] = 0o7604;
-        cpu.reset(&mut m);
-        run(&mut cpu, &mut m, 3, |cpu, _| cpu.registers().iter().any(|r| r.name == "AC" && r.value == 0o16));
+        assert_eq!(m.pdp8_iot(0o6707, 0o7777, 0), (0o7777, false), "6707 finds none");
+        let mut m = with_hard_disk(bare(), rd51::formatted());
+        assert_eq!(m.pdp8_iot(0o6707, 0o7777, 0), (0, false));
+        let done = |m: &mut DecmateII| m.pdp8_iot(0o6703, 0, 0).1;
+        m.pdp8_iot(0o6705, 1, 0);
+        assert_eq!(poll(&mut m, 1000), (false, false));
+        assert_eq!(poll(&mut m, CLOCK_HZ as u32), (true, false));
+        assert!(done(&mut m));
+        assert_eq!(poll(&mut m, 0), (false, false));
+        m.reset_devices();
+        assert_eq!(poll(&mut m, 1000), (false, false));
+        assert_eq!(poll(&mut m, CLOCK_HZ as u32), (false, false), "and the reset disabled it");
+        assert!(done(&mut m));
+        // it stays where it is
+        assert!(m.change_disk(HARD_DISK_DRIVE, None).unwrap_err().contains("does not come out"));
+        assert!(bare().change_disk(HARD_DISK_DRIVE, None).is_err());
+    }
+
+    /// A state with a hard disk is one for a machine with a hard disk.
+    #[test]
+    fn a_state_has_the_hard_disk_or_not_as_the_machine_has() {
+        let state = |m: &DecmateII| {
+            let mut w = Writer::new();
+            m.save_state(&mut w).unwrap();
+            w.into_bytes()
+        };
+        let mut disk = rd51::formatted();
+        disk[100 * 512] = 0o123;
+        let (without, with) = (bare(), with_hard_disk(bare(), disk));
+        let mut other = with_hard_disk(bare(), rd51::formatted());
+        other.load_state(&mut Reader::new(&state(&with))).unwrap();
+        other.commit_loaded_disks();
+        assert_eq!(other.hard_disk.as_ref().unwrap().image().contents().unwrap()[100 * 512], 0o123);
+        assert!(state(&other) == state(&with));
+        assert!(bare().load_state(&mut Reader::new(&state(&with))).unwrap_err().contains("has none"));
+        assert!(other.load_state(&mut Reader::new(&state(&without))).unwrap_err().contains("has one"));
     }
 
     #[test]
@@ -896,7 +1004,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let chips = ROMS.map(|f| std::fs::read(root.join(f)).unwrap());
         let mut m = machine(DecmateII::assemble_rom([&chips[0], &chips[1], &chips[2]]).unwrap());
-        let mut cpu = DecmateII::cpu();
+        let mut cpu = m.cpu();
         cpu.reset(&mut m);
         (cpu, m)
     }
@@ -955,5 +1063,22 @@ mod tests {
         assert_eq!(row(&m, 1).1.trim(), "23-Jan-84");
         assert!(row(&m, 3).1.starts_with("ABSLDR.SV   6 23-Jan-84     CCL   .SV  29 23-Jan-84     DIRECT.SV   7 23-Jan-84"));
         assert_eq!(row(&m, 18).1.trim(), "100 Free blocks");
+    }
+
+    /// OS/278's `MOUNT`, which waits for the hard disk's board for as long as
+    /// it takes, on a new disk: no volume is mounted.
+    #[test]
+    #[ignore = "needs the DECmate II's rom and OS/278 from tools/fetch-roms.py"]
+    fn pdp8_decmate_asks_the_hard_disk_for_its_volumes() {
+        let (_, m) = real();
+        let mut m = with_hard_disk(m, rd51::formatted());
+        let mut cpu = m.cpu();
+        cpu.reset(&mut m);
+        m.set_fast_io();
+        let disk = Path::new(env!("CARGO_MANIFEST_DIR")).join(DEFAULT_DISK);
+        m.change_disk(0, Some(DiskImage::open(disk).unwrap())).unwrap();
+        run(&mut cpu, &mut m, 12_000_000, |_, m| row(m, 15).1.trim_end() == "}");
+        "MOUNT/L\r".bytes().for_each(|c| m.typist.push(c));
+        run(&mut cpu, &mut m, 8_000_000, |_, m| row(m, 18).1.trim_end() == "Mounted Volumes:" && row(m, 21).1.trim_end() == "}");
     }
 }

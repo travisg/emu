@@ -30,7 +30,7 @@ Session settings are not machine state and a load leaves them as the session has
 
 Every `save` destructures its struct without `..`, a field not saved bound to `_` with the reason, so a field added later without a save does not compile.
 
-Disks follow one rule: **a restore never writes into a file the user owns.** A Kaypro, Altair 8800 or DECmate II floppy or a 703 platter is saved whole and comes back in memory, copy-on-write, whatever the drive held (`DiskImage::in_memory`, a platter with no file), and `savedisk DRIVE PATH` writes one out to a new file, never over one that is there; the RC2014's card is saved as its path and an FNV-1a hash of its contents, and a restore over a card that has changed since is refused.
+Disks follow one rule: **a restore never writes into a file the user owns.** A Kaypro, Altair 8800 or DECmate II floppy, the DECmate II's hard disk or a 703 platter is saved whole and comes back in memory, copy-on-write, whatever the drive held (`DiskImage::in_memory`, a platter with no file), and `savedisk DRIVE PATH` writes one out to a new file, never over one that is there; the RC2014's card is saved as its path and an FNV-1a hash of its contents, and a restore over a card that has changed since is refused.
 
 `emudbg.py` adds two commands of its own, in `-c` and at the `dbg>` prompt, moving host files through `write` and `mem` in 256-byte chunks: `load ADDR FILE` and `save ADDR LEN FILE` (`Emu.load_file`/`Emu.save_file`). With floppy writes that is the cpmtools-free way onto a Kaypro disk: `break 5` and Return at `A>` stop it in the TPA with RAM banked in, `load 100 prog.com`, `unbreak 5`, `run`, then `SAVE n PROG.COM`.
 

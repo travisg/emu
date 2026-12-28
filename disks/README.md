@@ -39,6 +39,10 @@ tracked**, for the same reason as `roms/` — see that README and
   memory; `savedisk a NEW.rx50` keeps what was written, as a plain image of
   409,600 bytes (80 tracks x 10 sectors x 512 bytes) that writes go through
   to.
+- `decmate2-systest.td0`, `decmate2-mastmena.td0`, `decmate2-mastmenb.td0`:
+  DEC's System Test Diskette V4.5 and the two diskettes the Master Menu V1.2
+  is installed from, which set up a hard disk for the DECmate II
+  (`docs/decmate2.md`). `tools/fetch-roms.py` puts them here.
 - `cpm/` — CP/M programs to put on a Kaypro floppy: the Z80 instruction
   exercisers `zexdoc.com` and `zexall.com` and the `prelim.com` in front of
   them, which `test/run_kaypro_zex_test.py` runs. `tools/fetch-roms.py`

@@ -1,6 +1,6 @@
 # DECmate II
 
-**`decmate2` is DEC's word processor of 1982, a PDP-8 on a chip with a screen** (`src/system/decmate2.rs`): the 6120 of `docs/pdp8.md`, 32K words of memory, 32K of control panel memory, a video controller and RX50 floppies, in one window. **It boots the diskette in drive A**, OS/278 unless another is named: the self test, about five seconds of memory patterns on the screen at the real speed, then a beep, eight seconds of the drive, and OS/278's title and its prompt, which on this copy is a `}`. `dir`, `help` and `setup` are good first things to type; lower case will do. With no diskette the rom puts up "DECmate II" in double-height letters and waits for one, and `disk a PATH` at the `emu>` prompt puts one in.
+**`decmate2` is DEC's word processor of 1982, a PDP-8 on a chip with a screen** (`src/system/decmate2.rs`): the 6120 of `docs/pdp8.md`, 32K words of memory, 32K of control panel memory, a video controller, RX50 floppies and a hard disk if one is asked for, in one window. **It boots the diskette in drive A**, OS/278 unless another is named: the self test, about five seconds of memory patterns on the screen at the real speed, then a beep, eight seconds of the drive, and OS/278's title and its prompt, which on this copy is a `}`. `dir`, `help` and `setup` are good first things to type; lower case will do. With no diskette the rom puts up "DECmate II" in double-height letters and waits for one, and `disk a PATH` at the `emu>` prompt puts one in.
 
 The rom is DEC's, three chips off the board of a PC278, with the character generator a fourth; `tools/fetch-roms.py` puts them in `roms/decmate2`, and `rom`, `rom2`, `rom3` and `chargen` name others. The first two hold bits 0 to 7 of the rom's two halves and the third the low four bits of both, interleaved.
 
@@ -24,9 +24,12 @@ A program in main memory sees a PDP-8 with a terminal on it, and there is none. 
 | 12 | the video controller | |
 | 13 | the clock, 100 a second | main |
 | 32, 33 | printer port, in and out | main |
+| 70 | the hard disk's controller, if there is one, with instructions of its own | main |
 | 75 | RX50 controller, with instructions of its own | main |
 
-Everything but the clock and the RX50 is enabled after a `CAF`: the rom's self test raises each flag straight after one and wants its interrupt.
+Everything but the clock and the disks is enabled after a `CAF`: the rom's self test raises each flag straight after one and wants its interrupt.
+
+That makes `6030` and `6040` set the terminal's flags as well as trap, where a PDP-8/E's clear them. DEC's programs lean on it: an interrupt routine that has skipped on the keyboard's flag, and so cleared it, sets it again with a `6030` for the routine it hands the key to.
 
 ## The screen
 
@@ -71,19 +74,34 @@ A 12-bit word is two bytes, the low one first, and the high four bits of the sec
 
 The specification does not give the status word or the error codes. That the status has 0200 for a ready drive is from the boot rom; the codes are the RX02's, and nothing that has been run looks at them.
 
+## The hard disk
+
+**`hd = PATH` (`--set hd=PATH`) fits the RD51D controller and a drive** (`src/dev/rd51.rs`), device 70. **A file that is not there is made**: a new disk, an RD51 of ten megabytes. Writes go through to the file, always. An image is the disk's sectors in order by cylinder, head and sector, of 512 bytes, and is known by its size: the RD50, RD51, RD31, RD52 and RD53 (5, 10, 20, 34 and 67 million bytes), or any other its own control block, in block 1, describes.
+
+The disk is divided into volumes, up to sixty, with a directory the controller keeps. A program has the controller mount one by its name on a device number, and then reads and writes the blocks of that, never seeing the rest of the disk. **OS/278 and the others only use volumes; DEC's Master Menu is what makes them**, and what the hard disk boots. To set a disk up, from the three diskettes `tools/fetch-roms.py` puts in `disks` (DO is F16 or Alt-F6):
+
+1. `emu -s decmate2 --set hd=disks/decmate2-hd.img --disk disks/decmate2-systest.td0`, the System Test Diskette. `Update internal data on hard disk drive` puts the terminal program on the disk, which is what a new one lacks. `Format hard disk drive` does too, and wipes it.
+2. At the `emu>` prompt, `disk a disks/decmate2-mastmena.td0`, `reset`, `run`. `INST` installs the Master Menu, asking for `decmate2-mastmenb.td0` and then for the first again, by `disk a`.
+3. Without `--disk`, the machine now boots the Master Menu. Its `HD` has `Allocate a new volume`; the usage to give is `OS278`.
+4. With `--disk disks/decmate2-os278.td0`, OS/278 has the volumes: `MOUNT 1:NAME` makes one `RD51:`, and `MOUNT/L` lists those mounted. The numbers are 0 to 3.
+
+**The rom boots a diskette before the hard disk.** So drive A's usual one is left out when the hard disk has something to boot, and `--disk` puts it in.
+
+It is timed as the ST-412 that an RD51 is, 85 ms for an average seek, with a second for the self test at power on, which on the real one is as long as the drive takes to come up to speed; `fast-io` takes that away. There are no bad sectors, and nothing the image could keep of a track's layout. `savedisk e PATH` writes out a copy. A snapshot has the whole disk in it, and one with a hard disk is only for a machine with one.
+
 ## Where it stops
 
-- **DEC's Master Menu diskette** (`MASTMENA`) boots and then waits forever for the hard disk it is there to install itself on.
-- **OS/278's `MOUNT`**, `MOUNT/L` included, waits forever too. It is for volumes on the hard disk, whose board is device 70 and an option; it sends the board a command without asking whether there is one, and takes no Ctrl-C. `reset` and then `run` at the `emu>` prompt boot again.
+- **OS/278's `MOUNT`**, `MOUNT/L` included, waits forever on a machine without the hard disk: it sends the board a command without asking whether there is one, and takes no Ctrl-C. `reset` and then `run` at the `emu>` prompt boot again.
+- **DEC's System Test Diskette** passes the diskettes and the hard disk, and finds a problem with the system board, the printer interface and a fifth drive, E, there is not.
 - **The keyboard's** click and its test mode.
 - **The communications port**, devices 30, 31 and 36, answers nothing; the self test only uses it on a production line. The printer port has no printer.
-- **The options**, the Z80 board, the hard disk and the graphics board, are absent, and `LAS` says so.
+- **The other options**, the Z80 board and the graphics board, are absent, and `LAS` says so. The controller's second hard disk drive is too.
 - **The video controller**: no smooth scrolling. On the real machine it also takes about a tenth of the processor's time.
 
 An error in the self test puts a two-digit number on the screen in place of the name, the sum of what failed: 1 the printer port, 2 the clock, 4 the panel interrupts, 8 the keyboard port's loopback, 16 the keyboard, 32 the RX50 controller, 64 the communications port.
 
 ## Sources
 
-The *DECmate II Specification* of January 1983, and the boot rom, which wins where they differ: the specification's section 4.3 has the keyboard's two device codes the other way round, and calls the bit that blanks the screen an enable. For the keyboard, chapter 7 of the *VT220 Technical Manual*. Charles Lasner's reconstruction of the rom's source, for a slightly different revision, explains what it does.
+The *DECmate II Specification* of January 1983, and the boot rom, which wins where they differ: the specification's section 4.3 has the keyboard's two device codes the other way round, and calls the bit that blanks the screen an enable. For the keyboard, chapter 7 of the *VT220 Technical Manual*. For the hard disk, *Programming the DECMATE II for the RD51D Disk Subsystem*, revision 1, and a disk formatted by DEC's own diskette. Charles Lasner's reconstruction of the rom's source, for a slightly different revision, explains what it does.
 
 `cargo test --release -- --ignored pdp8_decmate` boots the real rom, without a diskette and with (`docs/testing.md`).

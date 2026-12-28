@@ -94,6 +94,11 @@ roms/decmate2/23-114E4.bin     1034a6c8e7ae92b9b80a3761828949a14848b958746a55689
 # And its operating system, OS/278 V2.0, on a diskette saved with Teledisk. It
 # is mounted as a copy in memory, so it goes on matching.
 disks/decmate2-os278.td0       d95de26ec13bce0557ddc8d202434f4d41ce7a16f9de23cc2606ea6325aebbfd  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/os278wc.zip#OS278WC.TD0  computers/PDP8/decmate/OS278WC.TD0
+# The System Test Diskette, which formats a hard disk, and the two the Master
+# Menu is installed on one from (docs/decmate2.md).
+disks/decmate2-systest.td0     891def5bdbf9905d419a3b6dd28d2ffcdaae9a34cbb499d46d1ca12f1169d8b6  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/testdisk.zip#TESTDISK.TD0  computers/PDP8/decmate/TESTDISK.TD0
+disks/decmate2-mastmena.td0    7e1974972333e566ebb433371d52369d217d92f6c1fe4511e22a56def4c71ab1  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/mastmena.zip#MASTMENA.TD0  computers/PDP8/decmate/MASTMENA.TD0
+disks/decmate2-mastmenb.td0    213c916b62416cda134ffa98558483848111742fc7e5bf9445105d9d73559854  https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/mastmenb.zip#MASTMENB.TD0  computers/PDP8/decmate/MASTMENB.TD0
 
 # Raytheon 703: Raytheon's own 1970 diagnostics for the 700 series, as the
 # paper tapes the University of Stuttgart's computer museum read off its 704

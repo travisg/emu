@@ -743,9 +743,15 @@ fn build_decmate2(config: &Config, console: ConsoleEndpoint) -> io::Result<Machi
     if config.flag("fast-io") {
         bus.set_fast_io();
     }
+    let mut boots = false;
+    if let Some(path) = config.given("hd") {
+        boots = bus.fit_hard_disk(path.to_path_buf()).map_err(invalid)?;
+    }
     // Drive A's default is looked for, and one that was named has to be there.
+    // The rom starts a diskette before the hard disk, so the default stays out
+    // of the way of a hard disk that can be started.
     for (drive, name) in ["a", "b", "c", "d"].into_iter().enumerate() {
-        let Some(path) = config.file(name).filter(|p| config.given(name).is_some() || p.is_file()) else {
+        let Some(path) = config.file(name).filter(|p| config.given(name).is_some() || !boots && p.is_file()) else {
             continue;
         };
         let image = crate::console::DiskImage::open(path).map_err(invalid)?;
@@ -761,7 +767,7 @@ fn build_decmate2(config: &Config, console: ConsoleEndpoint) -> io::Result<Machi
             lamps: bus.lamps(),
             keyboard: config.flag("keyboard"),
         }),
-        cpu: Box::new(decmate2::DecmateII::cpu()),
+        cpu: Box::new(bus.cpu()),
         bus: Box::new(bus),
         throttle_hz: None,
         control: None,
@@ -1150,6 +1156,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             OptionSpec::disk("b", "drive B, empty unless given", None),
             OptionSpec::disk("c", "drive C, of the second RX50", None),
             OptionSpec::disk("d", "drive D", None),
+            OptionSpec::file("hd", "the hard disk; a file that is not there is made, a new one of 10 MB", None),
             OptionSpec::window("keyboard", "a picture of its keyboard in a window, for the keys this one has not"),
             FAST_IO,
         ],
