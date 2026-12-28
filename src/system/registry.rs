@@ -767,7 +767,7 @@ fn build_decmate2(config: &Config, console: ConsoleEndpoint) -> io::Result<Machi
             lamps: bus.lamps(),
             keyboard: config.flag("keyboard"),
         }),
-        cpu: Box::new(bus.cpu()),
+        cpu: Box::new(decmate2::DecmateII::cpu()),
         bus: Box::new(bus),
         throttle_hz: None,
         control: None,

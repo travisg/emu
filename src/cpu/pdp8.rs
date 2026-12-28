@@ -1116,7 +1116,7 @@ impl Cpu for Cpu8 {
     fn step(&mut self, bus: &mut dyn Bus) -> StepResult {
         let result = self.execute(bus);
         if self.model == Model::Hd6120 {
-            self.cycles = self.chip.tenths(self.cycles);
+            self.cycles = self.chip.tenths(self.cycles) + bus.take_dma_cycles();
         }
         if self.panel.is_some() {
             self.publish_panel();

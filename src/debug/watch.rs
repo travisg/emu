@@ -135,6 +135,10 @@ impl Bus for WatchBus<'_> {
         self.inner.poll_interrupts(elapsed_cycles)
     }
 
+    fn take_dma_cycles(&mut self) -> u32 {
+        self.inner.take_dma_cycles()
+    }
+
     fn set_halt_line(&mut self, halted: bool) {
         self.inner.set_halt_line(halted)
     }
@@ -255,6 +259,10 @@ mod tests {
             self.marks.push("poll_interrupts");
             IntStatus { irq: true, ..IntStatus::NONE }
         }
+        fn take_dma_cycles(&mut self) -> u32 {
+            self.marks.push("take_dma_cycles");
+            7
+        }
         fn set_halt_line(&mut self, _halted: bool) {
             self.marks.push("set_halt_line");
         }
@@ -323,6 +331,7 @@ mod tests {
         w.read32(0, Endian::Big);
         w.write32(0, 0, Endian::Big);
         assert!(w.poll_interrupts(1).irq);
+        assert_eq!(w.take_dma_cycles(), 7);
         w.set_halt_line(true);
         assert_eq!(w.interrupt_acknowledge(), 0x42);
         w.interrupt_return();
@@ -343,7 +352,7 @@ mod tests {
             inner.marks,
             [
                 "read8", "write8", "poke8", "io_read8", "io_write8", "io_read16", "io_write16", "read16", "write16",
-                "read32", "write32", "poll_interrupts", "set_halt_line", "interrupt_acknowledge", "interrupt_return",
+                "read32", "write32", "poll_interrupts", "take_dma_cycles", "set_halt_line", "interrupt_acknowledge", "interrupt_return",
                 "poll_interrupt_lines", "set_device_pacing_hz", "change_disk", "load_tape", "save_tape",
                 "tty_punch_on", "tty_punch_off", "load_state", "commit_loaded_disks",
             ]

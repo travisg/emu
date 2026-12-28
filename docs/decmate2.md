@@ -37,6 +37,8 @@ The video controller is an SMC CRT9007 (`src/dev/decmate_video.rs`). It reads th
 
 `src/console/decmate_view.rs` draws the frame, a dot to a pixel and two pixels to a scan line, from the character generator's own dots. **132 columns are as wide as 80**, as on the tube: the window averages their dots into the display's pixels (`Framebuffer::scaled_across`), so every stroke shows, though small on a display that is not a dense one. `screenshot` saves them a dot to a pixel, and so in a wider picture. The colors of the four levels of brightness are invented.
 
+**Fetching the rows costs the processor a tenth of its time**, 64 us in every 640, and it does here (`Bus::take_dma_cycles`): the System Test counts how far a loop gets between two ticks of the clock.
+
 The hardware erase has two bits, and the specification's table asks for the screen with both. DEC's terminal program, which is what draws everything once a diskette is in, asks with the second alone, so either will do.
 
 ## The keyboard
@@ -92,13 +94,14 @@ It is timed as the ST-412 that an RD51 is, 85 ms for an average seek, with a sec
 ## Where it stops
 
 - **OS/278's `MOUNT`**, `MOUNT/L` included, waits forever on a machine without the hard disk: it sends the board a command without asking whether there is one, and takes no Ctrl-C. `reset` and then `run` at the `emu>` prompt boot again.
-- **DEC's System Test Diskette** passes the diskettes and the hard disk, and finds a problem with the system board, the printer interface and a fifth drive, E, there is not.
 - **The keyboard's** click and its test mode.
 - **The communications port**, devices 30, 31 and 36, answers nothing; the self test only uses it on a production line. The printer port has no printer.
-- **The other options**, the Z80 board and the graphics board, are absent, and `LAS` says so. The controller's second hard disk drive is too.
-- **The video controller**: no smooth scrolling. On the real machine it also takes about a tenth of the processor's time.
+- **The other options**, the Z80 board, the graphics board and the RX78, for 8-inch drives, are absent, and `LAS` says so. It does not say that the hard disk is there: the specification has it share the RX78's bit, but DEC's System Test takes that bit for the RX78 alone, and tests the board. The controller's second hard disk drive is too.
+- **The video controller**: no smooth scrolling.
 
-An error in the self test puts a two-digit number on the screen in place of the name, the sum of what failed: 1 the printer port, 2 the clock, 4 the panel interrupts, 8 the keyboard port's loopback, 16 the keyboard, 32 the RX50 controller, 64 the communications port.
+**DEC's System Test Diskette (`disks/decmate2-systest.td0`) finds nothing wrong**: the system board, the printer interface, the diskettes, and the hard disk if there is one. It wants DEC's boot block on the hard disk, so it finds fault with the drive of a disk just made and not yet set up.
+
+An error in the rom's own self test puts a two-digit number on the screen in place of the name, the sum of what failed: 1 the printer port, 2 the clock, 4 the panel interrupts, 8 the keyboard port's loopback, 16 the keyboard, 32 the RX50 controller, 64 the communications port.
 
 ## Sources
 

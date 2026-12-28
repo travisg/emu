@@ -182,6 +182,14 @@ pub trait Bus {
         IntStatus::NONE
     }
 
+    /// Cycles for which a device has had the memory to itself, and the
+    /// processor waited, since this was last asked: time to add to the
+    /// instruction's own. The 6120's core alone asks, after each one.
+    /// Default: nothing takes the memory.
+    fn take_dma_cycles(&mut self) -> u32 {
+        0
+    }
+
     /// The core's HALT* output, as a level: whether it is asleep in a
     /// `HALT`. A core that has the pin sets it before every
     /// `poll_interrupts`, so a machine that gates a line with it -- the

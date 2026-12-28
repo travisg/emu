@@ -32,12 +32,9 @@
 //! round from the specification's section 4.3.
 //!
 //! Of the options there is the hard disk (`dev::rd51`), if it is asked for.
-//! `LAS` says which are there.
 //!
 //! Not here: the communications port, devices 30, 31 and 36, and the other
-//! options. The printer port has
-//! nothing on it. The tenth of the processor's time that the screen takes is
-//! not taken.
+//! options. The printer port has nothing on it.
 
 use crate::bus::{Bus, Endian, IntStatus};
 use crate::console::{Bell, ConsoleEndpoint, DiskImage};
@@ -67,10 +64,11 @@ pub const FONT_BYTES: usize = 512 * 16;
 const PANEL: usize = 0o100000;
 const PANEL_BIT: u8 = 0o10;
 
-/// What `LAS` reads: no coprocessor, no hard disk, no graphics board.
+/// What `LAS` reads: no coprocessor, no RX78, the board for 8-inch drives, and
+/// no graphics board. The specification has the RX78's bit off for the hard
+/// disk as well, which DEC's System Test takes for a broken RX78; the hard
+/// disk is found by its 6707.
 const NO_OPTIONS: u16 = 0o16;
-/// Its bit for the hard disk, off when there is one.
-const NO_HARD_DISK: u16 = 0o4;
 /// What the debugger's commands number the hard disk, after the diskettes.
 const HARD_DISK_DRIVE: usize = rx50::DRIVES;
 
@@ -106,9 +104,6 @@ const KEYBOARD_BAUD: u64 = 4800;
 /// Ten times 6333's rates, in its order, one of them being 134.5.
 const BAUD_X10: [u64; 16] =
     [500, 750, 1100, 1345, 1500, 3000, 6000, 12000, 18000, 20000, 24000, 36000, 48000, 72000, 96000, 192000];
-/// A character's time under `--fast-io`, in cycles: long enough for a program
-/// to see the flag go down.
-const FAST_CHARACTER: u32 = 500;
 
 /// How often the keys are looked at, in cycles.
 const LOOK: u32 = 10_000;
@@ -253,10 +248,10 @@ impl DecmateII {
         m
     }
 
-    /// The machine's processor, whose `LAS` reads what the machine has.
-    pub fn cpu(&self) -> Cpu8 {
+    /// The machine's processor.
+    pub fn cpu() -> Cpu8 {
         let mut cpu = Cpu8::with_model(Model::Hd6120).with_panel_memory();
-        cpu.set_switches(if self.hard_disk.is_some() { NO_OPTIONS & !NO_HARD_DISK } else { NO_OPTIONS });
+        cpu.set_switches(NO_OPTIONS);
         cpu
     }
 
@@ -304,10 +299,11 @@ impl DecmateII {
     }
 
     fn set_rates(&mut self) {
-        // ten bits a character
-        let character = |baud| if self.fast_io { FAST_CHARACTER } else { (self.hz * 10 / baud) as u32 };
-        // the terminal program has no time for codes closer than a real one's
-        self.keyboard_port.character = (self.hz * 10 / KEYBOARD_BAUD) as u32;
+        // ten bits a character, and under `--fast-io` too: the terminal
+        // program has no time for keys that come closer, nor DEC's System
+        // Test for what it sends itself round the printer port's loop
+        let character = |baud| (self.hz * 10 / baud) as u32;
+        self.keyboard_port.character = character(KEYBOARD_BAUD);
         self.printer.character = character(BAUD_X10[self.printer_rate as usize & 0o17] / 10);
     }
 
@@ -442,6 +438,10 @@ impl Bus for DecmateII {
         let disk = self.disk.poll(elapsed_cycles) | self.hard_disk.as_mut().is_some_and(|d| d.poll(elapsed_cycles));
         let asking = self.flags & self.enables;
         IntStatus { irq: asking & TO_MAIN != 0 || disk, nmi: asking & TO_PANEL != 0, ..IntStatus::NONE }
+    }
+
+    fn take_dma_cycles(&mut self) -> u32 {
+        self.video.take_dma_cycles()
     }
 
     fn reset_devices(&mut self) {
@@ -697,7 +697,7 @@ mod tests {
         rom[0o7611..0o7614].copy_from_slice(&[0o4000, 0o100, 0o101]);
         rom[0o100] = 0o1111;
         let mut m = machine(rom);
-        let mut cpu = m.cpu();
+        let mut cpu = DecmateII::cpu();
         m.memory[PANEL + 0o100] = 0o2222;
         m.memory[PANEL + 0o7600] = 0o1214; // TAD 7614, a direct operand
         m.memory[PANEL + 0o7614] = 0o3333;
@@ -769,7 +769,7 @@ mod tests {
         }
         // and whole: KRS at main 0200 leaves its return in panel 0
         let mut m = bare();
-        let mut cpu = m.cpu();
+        let mut cpu = DecmateII::cpu();
         cpu.reset(&mut m);
         m.map.fetch_ram = true;
         m.memory[PANEL + 0o7777] = 0o6003; // a skip that never does
@@ -788,13 +788,12 @@ mod tests {
     }
 
     #[test]
-    fn las_finds_the_hard_disk_or_no_options() {
-        for (mut m, options) in [(bare(), 0o16), (with_hard_disk(bare(), rd51::formatted()), 0o12)] {
-            let mut cpu = m.cpu();
-            m.rom[0o7777] = 0o7604;
-            cpu.reset(&mut m);
-            run(&mut cpu, &mut m, 3, |cpu, _| cpu.registers().iter().any(|r| r.name == "AC" && r.value == options));
-        }
+    fn las_finds_no_options() {
+        let mut m = bare();
+        let mut cpu = DecmateII::cpu();
+        m.rom[0o7777] = 0o7604;
+        cpu.reset(&mut m);
+        run(&mut cpu, &mut m, 3, |cpu, _| cpu.registers().iter().any(|r| r.name == "AC" && r.value == 0o16));
     }
 
     /// The hard disk's board answers if it is there, asks main memory for its
@@ -1004,7 +1003,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let chips = ROMS.map(|f| std::fs::read(root.join(f)).unwrap());
         let mut m = machine(DecmateII::assemble_rom([&chips[0], &chips[1], &chips[2]]).unwrap());
-        let mut cpu = m.cpu();
+        let mut cpu = DecmateII::cpu();
         cpu.reset(&mut m);
         (cpu, m)
     }
@@ -1065,6 +1064,41 @@ mod tests {
         assert_eq!(row(&m, 18).1.trim(), "100 Free blocks");
     }
 
+    /// DEC's System Test, on a machine with a hard disk: the memory extension,
+    /// the clock against the processor's speed, the keyboard and printer
+    /// ports, the diskettes and the hard disk, which it wants the mark of a
+    /// boot block on.
+    #[test]
+    #[ignore = "needs the DECmate II's rom and the System Test Diskette from tools/fetch-roms.py"]
+    fn pdp8_decmate_passes_decs_system_test() {
+        let (mut cpu, m) = real();
+        let mut hard_disk = rd51::formatted();
+        hard_disk[..12].copy_from_slice(b"\x01\0R\0D\x005\x001\0\x02\0");
+        let mut m = with_hard_disk(m, hard_disk);
+        m.set_fast_io();
+        let disk = Path::new(env!("CARGO_MANIFEST_DIR")).join("disks/decmate2-systest.td0");
+        m.change_disk(0, Some(DiskImage::open(disk).unwrap())).unwrap();
+        let shows = |m: &DecmateII, text: &str| (0..24).any(|n| row(m, n).1.contains(text));
+        // looked for now and then, a screen being slow to read
+        let mut until = |m: &mut DecmateII, most: u32, text: &str| {
+            let mut steps = 0;
+            run(&mut cpu, m, most, |_, m| {
+                steps += 1;
+                steps % 50_000 == 0 && shows(m, text)
+            });
+        };
+        for wait in ["System Test Menu", "Press 'Do' to run the test"] {
+            until(&mut m, 20_000_000, wait);
+            "\x1b[29~".bytes().for_each(|c| m.typist.push(c));
+        }
+        until(&mut m, 200_000_000, "This test finds");
+        let screen: Vec<String> = (0..24).map(|n| row(&m, n).1).collect();
+        assert!(shows(&m, "finds nothing wrong with the system"), "{screen:#?}");
+        for item in ["SYSTEM BOARD", "PRINTER INTERFACE", "DRIVE    0(A)", "HARD DISK BOARD SET", "HARD DISK DRIVE"] {
+            assert!(screen.iter().any(|r| r.contains(item) && r.trim_end().ends_with("  OK")), "{item}: {screen:#?}");
+        }
+    }
+
     /// OS/278's `MOUNT`, which waits for the hard disk's board for as long as
     /// it takes, on a new disk: no volume is mounted.
     #[test]
@@ -1072,7 +1106,7 @@ mod tests {
     fn pdp8_decmate_asks_the_hard_disk_for_its_volumes() {
         let (_, m) = real();
         let mut m = with_hard_disk(m, rd51::formatted());
-        let mut cpu = m.cpu();
+        let mut cpu = DecmateII::cpu();
         cpu.reset(&mut m);
         m.set_fast_io();
         let disk = Path::new(env!("CARGO_MANIFEST_DIR")).join(DEFAULT_DISK);

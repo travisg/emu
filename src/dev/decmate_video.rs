@@ -83,6 +83,11 @@ const PENDING: u8 = 0x80;
 
 const REGISTERS: usize = 0x40;
 pub const FRAMES_PER_SEC: u64 = 60;
+/// The rows of characters fetched in a frame: the screen's, and two unseen
+/// in the retrace that refresh the memory.
+const FETCHES: u32 = 26;
+/// The part of a row's time, 640 us, that its fetch has the memory for: 64.
+const FETCH: u32 = 10;
 /// The user's characters: 128 of sixteen lines.
 const USER_BYTES: usize = 128 * 16;
 /// Half the cursor's blink, 130 ms in the specification.
@@ -158,6 +163,8 @@ pub struct Video {
     /// Cycles to the retrace.
     until_retrace: u32,
     frame_cycles: u32,
+    /// Cycles of memory taken since the processor last asked.
+    taken: u32,
     frames: u32,
     /// The cursor held on or off after a move, for this many frames.
     held: (bool, u32),
@@ -178,6 +185,7 @@ impl Video {
             pending: false,
             until_retrace: frame_cycles,
             frame_cycles,
+            taken: 0,
             frames: 0,
             held: (false, 0),
             user_line: 0,
@@ -241,9 +249,25 @@ impl Video {
         }
     }
 
+    /// Take the memory for each row whose turn comes in these cycles.
+    fn fetch_rows(&mut self, cycles: u32) {
+        let row = (self.frame_cycles / FETCHES).max(1);
+        let left = |until: u32| until.div_ceil(row).min(FETCHES);
+        let rows = left(self.until_retrace) - left(self.until_retrace.saturating_sub(cycles));
+        if self.started {
+            self.taken += rows * (row / FETCH);
+        }
+    }
+
+    /// See `Bus::take_dma_cycles`.
+    pub fn take_dma_cycles(&mut self) -> u32 {
+        std::mem::take(&mut self.taken)
+    }
+
     /// Time passing. `panel` is panel memory, which the screen is read out
     /// of and erased in; true when the retrace interrupts.
     pub fn poll(&mut self, cycles: u32, panel: &mut [u16]) -> bool {
+        self.fetch_rows(cycles);
         if self.until_retrace > cycles {
             self.until_retrace -= cycles;
             return false;
@@ -335,6 +359,7 @@ impl Video {
             held,
             user_line,
             user,
+            taken: _asked_for_by_every_instructions_end,
             screen: _drawn_again_at_the_next_retrace,
         } = self;
         w.u16(*select);
@@ -412,6 +437,23 @@ mod tests {
         v.iot(6, control::BLANK, false);
         v.poll(FRAME, &mut panel);
         assert!(v.screen().take().unwrap().rows.is_empty(), "blank");
+    }
+
+    /// A tenth of the time, a row at a time, and none before the start.
+    #[test]
+    fn a_row_is_fetched_every_640_microseconds() {
+        const HZ: u32 = 10_000_000;
+        let (mut v, mut panel) = started();
+        v.set_pacing_hz(HZ as u64);
+        let taken: Vec<u32> = (0..HZ / 100).map(|_| {
+            v.poll(100, &mut panel);
+            v.take_dma_cycles()
+        }).filter(|t| *t != 0).collect();
+        assert!(taken.iter().all(|t| (630..=650).contains(t)), "64 us");
+        assert!((60 * 26 - 2..=60 * 26 + 2).contains(&taken.len()), "{}", taken.len());
+        let mut v = Video::new(HZ as u64);
+        v.poll(HZ, &mut panel);
+        assert_eq!(v.take_dma_cycles(), 0);
     }
 
     /// The chip asks once, until its status is read.
