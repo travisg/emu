@@ -301,7 +301,7 @@ so every card was read off the page. `test/703/README.md` is the index and the t
 comments in `src/cpu/ray703.rs` cite the manual's own section numbers.
 
 The rest of the period software is the University of Stuttgart's computer museum's: the paper tapes
-it read off its 704 (<ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/>) —
+it read off its 704 (<http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/>) —
 Raytheon's diagnostics, which the core passes, and the Paper Tape I/O System, Conversational FORTRAN,
 the math library and the SYM I assembler, which run here. `tools/fetch-roms.py` fetches them.
 

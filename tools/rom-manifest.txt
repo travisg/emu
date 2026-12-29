@@ -112,17 +112,17 @@ disks/decmate2-wpsspelling.td0 b3d113b02c10ab7485d4c32b5cbabd9068ee8ba93e07c5c93
 # (its labels.txt beside them has what is written on each). They are tapes,
 # not core images -- tools/tape703.py reads one -- and
 # test/run_ray703_diag_test.py runs them.
-roms/703/diag/390392C.bin       6ab98087e77008456f93bf62e36baef06e3fb7eecac0df0d3199df31d1d8fd38  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390392C.bin  computers/ray703/stuttgart-704-papertapes/390392C.bin
-roms/703/diag/390389C.bin       638dad37850e3d304bd0687a62ac092f9fd737de69f12b91d6c3b43896b19e79  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390389C.bin  computers/ray703/stuttgart-704-papertapes/390389C.bin
-roms/703/diag/390390C.bin       59cf55bf76335890fcbdaae1ed7908d1a2c0cfb9931d931cd9c74b0a0c02c770  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390390C.bin  computers/ray703/stuttgart-704-papertapes/390390C.bin
-roms/703/diag/390391C.bin       9c4b4486ad54ab3d14b9eae5848b9e5b1b87c5ab03935bb8367be1c249fce8f7  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390391C.bin  computers/ray703/stuttgart-704-papertapes/390391C.bin
-roms/703/diag/390388C.bin       a54b25fbdfd0345919e42671b0b69bbafcaaf58267579cb248d91d9d3b511ce8  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390388C.bin  computers/ray703/stuttgart-704-papertapes/390388C.bin
-roms/703/diag/390387C.bin       b0bb8385804228723a0c2bdfd172e0ca58e100cf39a24f14da2571385db7b714  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390387C.bin  computers/ray703/stuttgart-704-papertapes/390387C.bin
-roms/703/diag/390894B.bin       ce95757c9b9a0ad709ea0ac3f56992914e02df5722067023f294fb9fddd5d003  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390894B.bin  computers/ray703/stuttgart-704-papertapes/390894B.bin
-roms/703/diag/390403C.bin       0e77d9e983284ac24a213e0da21145b8631d9d2c37a8e83daf70680ef39f072a  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390403C.bin  computers/ray703/stuttgart-704-papertapes/390403C.bin
-roms/703/diag/390332B.bin       238faa450ca8539415437222f5eb3fb68c5768579ac4c6338693134f36315821  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390332B.bin  computers/ray703/stuttgart-704-papertapes/390332B.bin
-roms/703/diag/390443B.bin       adb163c55d8a49b836794a072db7f838877d49d8fbf0f164f317075c86d650f9  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390443B.bin  computers/ray703/stuttgart-704-papertapes/390443B.bin
-roms/703/diag/390444B.bin       1384bc138f7f1fdd761437d4c3a9b55bb1313a1cd4503f6cc627f493f60b61a9  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390444B.bin  computers/ray703/stuttgart-704-papertapes/390444B.bin
+roms/703/diag/390392C.bin       6ab98087e77008456f93bf62e36baef06e3fb7eecac0df0d3199df31d1d8fd38  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390392C.bin  computers/ray703/stuttgart-704-papertapes/390392C.bin
+roms/703/diag/390389C.bin       638dad37850e3d304bd0687a62ac092f9fd737de69f12b91d6c3b43896b19e79  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390389C.bin  computers/ray703/stuttgart-704-papertapes/390389C.bin
+roms/703/diag/390390C.bin       59cf55bf76335890fcbdaae1ed7908d1a2c0cfb9931d931cd9c74b0a0c02c770  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390390C.bin  computers/ray703/stuttgart-704-papertapes/390390C.bin
+roms/703/diag/390391C.bin       9c4b4486ad54ab3d14b9eae5848b9e5b1b87c5ab03935bb8367be1c249fce8f7  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390391C.bin  computers/ray703/stuttgart-704-papertapes/390391C.bin
+roms/703/diag/390388C.bin       a54b25fbdfd0345919e42671b0b69bbafcaaf58267579cb248d91d9d3b511ce8  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390388C.bin  computers/ray703/stuttgart-704-papertapes/390388C.bin
+roms/703/diag/390387C.bin       b0bb8385804228723a0c2bdfd172e0ca58e100cf39a24f14da2571385db7b714  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390387C.bin  computers/ray703/stuttgart-704-papertapes/390387C.bin
+roms/703/diag/390894B.bin       ce95757c9b9a0ad709ea0ac3f56992914e02df5722067023f294fb9fddd5d003  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390894B.bin  computers/ray703/stuttgart-704-papertapes/390894B.bin
+roms/703/diag/390403C.bin       0e77d9e983284ac24a213e0da21145b8631d9d2c37a8e83daf70680ef39f072a  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390403C.bin  computers/ray703/stuttgart-704-papertapes/390403C.bin
+roms/703/diag/390332B.bin       238faa450ca8539415437222f5eb3fb68c5768579ac4c6338693134f36315821  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390332B.bin  computers/ray703/stuttgart-704-papertapes/390332B.bin
+roms/703/diag/390443B.bin       adb163c55d8a49b836794a072db7f838877d49d8fbf0f164f317075c86d650f9  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390443B.bin  computers/ray703/stuttgart-704-papertapes/390443B.bin
+roms/703/diag/390444B.bin       1384bc138f7f1fdd761437d4c3a9b55bb1313a1cd4503f6cc627f493f60b61a9  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390444B.bin  computers/ray703/stuttgart-704-papertapes/390444B.bin
 
 # Raytheon 703: more of the museum's tapes, which the 703 loads through its
 # paper tape reader or tools/reload703.py places. PTIOS is the Paper Tape
@@ -133,12 +133,12 @@ roms/703/diag/390444B.bin       1384bc138f7f1fdd761437d4c3a9b55bb1313a1cd4503f6c
 # relocatable text (test/run_ray703_math_test.py). 390470 is SYM I/PREP, the
 # one-pass assembler, and PTIOS_SYM the SYM source of PTIOS, which SYM I
 # assembles back into PTIOS.bin (test/run_ray703_sym_test.py).
-roms/703/tapes/PTIOS.bin        ee003d017ac22d90340e2c73e35088f7ff0d85b8f7029ca7722d405a1ff250c0  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/PTIOS.bin  computers/ray703/stuttgart-704-papertapes/PTIOS.bin
-roms/703/tapes/393295B.bin      42630ce45c4ffec11366ac621a4f0831f3899e76f2dc86afce1d178313b2e6a5  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/393295B.bin  computers/ray703/stuttgart-704-papertapes/393295B.bin
-roms/703/tapes/394002B.bin      27f694d68db6ccb21d045f97f7715c30a3181d380984cc78f437ef2e31d5f3fb  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/394002B.bin  computers/ray703/stuttgart-704-papertapes/394002B.bin
-roms/703/tapes/392325.bin       4c45d4ff62a0eb602412e95076fbb6976236463754e342850bb4795b999b50db  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/392325.bin  computers/ray703/stuttgart-704-papertapes/392325.bin
-roms/703/tapes/390470.BIN       cc0df9070e4463359b14100161a05fef1264a11e24cc57248fe134adc736486b  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/390470.BIN  computers/ray703/stuttgart-704-papertapes/390470.BIN
-roms/703/tapes/PTIOS_SYM.bin    034df3b3668b8796f2f8dd4ecc319a1c0d15e682295ac8e508beff2b6bedbf1a  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/PTIOS_SYM.bin  computers/ray703/stuttgart-704-papertapes/PTIOS_SYM.bin
-roms/703/tapes/SYMED_B.bin      c95841da7161fdb1f8fd295e502376a0f80400d2ce7fd54591a46c0514ab5563  ftp://ftp.informatik.uni-stuttgart.de/pub/cm/ray704/papertapes/SYMED_B.bin  computers/ray703/stuttgart-704-papertapes/SYMED_B.bin
+roms/703/tapes/PTIOS.bin        ee003d017ac22d90340e2c73e35088f7ff0d85b8f7029ca7722d405a1ff250c0  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/PTIOS.bin  computers/ray703/stuttgart-704-papertapes/PTIOS.bin
+roms/703/tapes/393295B.bin      42630ce45c4ffec11366ac621a4f0831f3899e76f2dc86afce1d178313b2e6a5  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/393295B.bin  computers/ray703/stuttgart-704-papertapes/393295B.bin
+roms/703/tapes/394002B.bin      27f694d68db6ccb21d045f97f7715c30a3181d380984cc78f437ef2e31d5f3fb  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/394002B.bin  computers/ray703/stuttgart-704-papertapes/394002B.bin
+roms/703/tapes/392325.bin       4c45d4ff62a0eb602412e95076fbb6976236463754e342850bb4795b999b50db  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/392325.bin  computers/ray703/stuttgart-704-papertapes/392325.bin
+roms/703/tapes/390470.BIN       cc0df9070e4463359b14100161a05fef1264a11e24cc57248fe134adc736486b  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390470.BIN  computers/ray703/stuttgart-704-papertapes/390470.BIN
+roms/703/tapes/PTIOS_SYM.bin    034df3b3668b8796f2f8dd4ecc319a1c0d15e682295ac8e508beff2b6bedbf1a  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/PTIOS_SYM.bin  computers/ray703/stuttgart-704-papertapes/PTIOS_SYM.bin
+roms/703/tapes/SYMED_B.bin      c95841da7161fdb1f8fd295e502376a0f80400d2ce7fd54591a46c0514ab5563  http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/SYMED_B.bin  computers/ray703/stuttgart-704-papertapes/SYMED_B.bin
 
 
