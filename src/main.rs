@@ -90,8 +90,7 @@ fn usage(argv0: &str) -> String {
     writeln!(out, "systems (default 6809, or the --launch menu when run bare on a terminal):").unwrap();
     for s in registry::SYSTEMS {
         writeln!(out, "  {:<12}{}", s.name, s.title).unwrap();
-        let clock = s.clock_hz.map(|hz| format!(" at {}", registry::fmt_hz(hz))).unwrap_or_default();
-        writeln!(out, "  {:<12}cpu {}{clock}, rom {}", "", s.cpu, s.default_rom()).unwrap();
+        writeln!(out, "  {:<12}cpu {}, rom {}", "", s.cpu_and_speed(), s.default_rom()).unwrap();
         for (token, what) in s.tokens() {
             writeln!(out, "  {:<12}{:<18}{what}", "", format!("{}-{token}", s.name)).unwrap();
         }
@@ -562,7 +561,12 @@ fn main() -> ExitCode {
     match throttle_hz {
         Some(hz) => {
             machine.bus.set_device_pacing_hz(hz);
-            println!("throttling cpu to {hz} Hz");
+            // where the rate is no clock's, a full one is said to be that
+            if desc.speed.is_some() && desc.clock_hz == Some(hz) {
+                println!("throttling cpu to its real speed, timed in units of {} ns", 1_000_000_000 / hz);
+            } else {
+                println!("throttling cpu to {hz} Hz");
+            }
         }
         None => println!("cpu is unthrottled"),
     }

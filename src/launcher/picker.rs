@@ -452,10 +452,9 @@ impl Picker {
         // options side by side, then what was looked for and not found
         let right_w = width.saturating_sub(left_w + 3);
         let e = self.entry();
-        let clock = e.desc.clock_hz.map(|hz| format!(" at {}", crate::system::registry::fmt_hz(hz))).unwrap_or_default();
         let mut right: Vec<String> = vec![
             style(BOLD, &fit(e.desc.title, right_w)),
-            style(DIM, &fit(&format!("cpu {}{clock}", e.desc.cpu), right_w)),
+            style(DIM, &fit(&format!("cpu {}", e.desc.cpu_and_speed()), right_w)),
             String::new(),
         ];
         let need = |c: &[(String, &str, Option<usize>)]| c.iter().map(|(t, _, _)| t.chars().count()).max().unwrap_or(0);

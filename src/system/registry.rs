@@ -88,6 +88,9 @@ pub struct SystemDescriptor {
     /// until the rate is verified *and* the core reports cycle counts --
     /// throttling a core that reports none is an announced no-op.
     pub clock_hz: Option<u64>,
+    /// The processor and its speed in words, for a machine whose `clock_hz`
+    /// is no clock of its but the unit its instructions are timed in.
+    pub speed: Option<&'static str>,
     /// What can be chosen about the machine: the one list `-h`, the
     /// launcher and the command line read, and the factory's settings are
     /// of. Every machine lists a `rom` and `fast-io`.
@@ -127,6 +130,15 @@ impl SystemDescriptor {
         match self.spelled(crate::system::config::Arg::Rom).next().map(|o| &o.kind) {
             Some(Kind::File(Some(rom))) => rom,
             _ => panic!("{}: no rom option with a default", self.name),
+        }
+    }
+
+    /// The processor and how fast it goes, as `-h` and the launcher have it.
+    pub fn cpu_and_speed(&self) -> String {
+        match (self.speed, self.clock_hz) {
+            (Some(speed), _) => speed.to_string(),
+            (None, Some(hz)) => format!("{} at {}", self.cpu, fmt_hz(hz)),
+            (None, None) => self.cpu.to_string(),
         }
     }
 
@@ -872,6 +884,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         // 7.3728 MHz crystal the 6809 divides by four, so the E clock the
         // datasheet's cycle counts tick at is 1.8432 MHz.
         clock_hz: Some(1_843_200),
+        speed: None,
         options: &[OptionSpec::rom("rom", "the rom, as Intel HEX", sys09::DEFAULT_ROM), FAST_IO],
         refused: &[("obc", "the 6809 one-board computer is a system of its own: -s 6809obc")],
         launch: Launch {
@@ -894,6 +907,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         factory: build_obc6809,
         // the 68B09's 8 MHz oscillator divided by four
         clock_hz: Some(obc6809::CLOCK_HZ),
+        speed: None,
         options: &[OptionSpec::rom("rom", "the rom, as Intel HEX", obc6809::DEFAULT_ROM), FAST_IO],
         refused: &[],
         launch: Launch {
@@ -915,6 +929,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         radix: crate::cpu::Radix::Hex,
         factory: build_altair680,
         clock_hz: Some(ALTAIR680_CLOCK_HZ),
+        speed: None,
         options: &[
             OptionSpec::rom("rom", "the prom monitor's rom", altair680::DEFAULT_ROM),
             OptionSpec::choice(
@@ -980,6 +995,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         radix: crate::cpu::Radix::Hex,
         factory: build_altair8800,
         clock_hz: Some(altair8800::CLOCK_HZ),
+        speed: None,
         options: &[
             OptionSpec::rom("tape", "the BASIC tape the bootstrap loads", altair8800::DEFAULT_ROM),
             OptionSpec::choice(
@@ -1063,6 +1079,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         factory: build_kaypro,
         // The stock Kaypro II Z80 rate (the 5 MHz machines came later).
         clock_hz: Some(kaypro::CLOCK_HZ),
+        speed: None,
         options: &[
             OptionSpec::rom("rom", "the boot rom", kaypro::DEFAULT_ROM),
             OptionSpec::disk("a", "drive A", Some(kaypro::DEFAULT_FLOPPY)),
@@ -1091,6 +1108,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         radix: crate::cpu::Radix::Octal,
         factory: build_pdp8,
         clock_hz: Some(crate::cpu::pdp8::CLOCK_HZ),
+        speed: Some("pdp8 with a 1.2 us cycle"),
         options: &[
             OptionSpec::rom("rk0", "the RK05 pack in drive 0, which the machine boots off", pdp8::DEFAULT_PACK),
             OptionSpec::choice(
@@ -1183,6 +1201,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         radix: crate::cpu::Radix::Octal,
         factory: build_decmate2,
         clock_hz: Some(crate::cpu::pdp8::CLOCK_HZ),
+        speed: Some("6120 at 8 MHz"),
         options: &[
             OptionSpec::rom("rom", "the boot rom's first chip, bits 0-7 of 0000-3777", decmate2::ROMS[0]),
             OptionSpec::file("rom2", "its second, bits 0-7 of 4000-7777", Some(decmate2::ROMS[1])),
@@ -1237,6 +1256,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         radix: crate::cpu::Radix::Hex,
         factory: build_ray703,
         clock_hz: Some(crate::cpu::ray703::CLOCK_HZ),
+        speed: None,
         options: &[
             OptionSpec::rom("image", "the core image at word 0, or the absolute tape, boot=image starts", ray703::DEFAULT_ROM),
             OptionSpec::choice(
@@ -1303,6 +1323,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         // clock divides down to 115200 baud, and the Z80 runs off the same
         // can.
         clock_hz: Some(rc2014::CLOCK_HZ),
+        speed: None,
         options: &[
             OptionSpec::rom("rom", "the rom module's image", rc2014::DEFAULT_ROM),
             OptionSpec::choice(
@@ -1445,6 +1466,18 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_machines_speed_is_its_clocks_or_in_words() {
+        let shown = |name| find(name).unwrap().cpu_and_speed();
+        assert_eq!(shown("kaypro"), "z80 at 2.5 MHz");
+        // timed in tenths of a microsecond, which is no clock of theirs
+        assert_eq!(shown("decmate2"), "6120 at 8 MHz");
+        assert_eq!(shown("pdp8"), "pdp8 with a 1.2 us cycle");
+        for s in SYSTEMS {
+            assert_eq!(s.speed.is_some(), s.clock_hz == Some(crate::cpu::pdp8::CLOCK_HZ), "{}", s.name);
+        }
     }
 
     /// The launcher composes each mode with every window, and plugs a
