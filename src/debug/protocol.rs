@@ -517,7 +517,9 @@ pub fn format_output(bytes: &[u8]) -> String {
 /// What `help` prints, one `# ` line each.
 pub const HELP: &[&str] = &[
     "status                 state, stop reason, pc, instruction count",
-    "halt | run | reset     stop, resume, master reset (leaves it halted)",
+    "halt                   stop the machine",
+    "run                    start it, or go on from where it stopped",
+    "reset                  reset the machine and leave it halted: run then boots it again",
     "step [N]               execute N instructions (default 1), then stop",
     "regs | reg NAME        every register, or one",
     "set NAME HEX           set a register",
