@@ -103,6 +103,17 @@ pub struct Launch {
     /// Files every mode needs besides what it picks. A mode that picks no
     /// rom needs the default rom as well, without its being listed here.
     pub needs: &'static [&'static str],
+    /// The drives that can have something in them beside what a mode picks.
+    pub drives: &'static [LaunchDrive],
+}
+
+/// A drive the launcher offers to fill, whatever the mode.
+pub struct LaunchDrive {
+    /// The option that names what is in it, which `--set` sets.
+    pub option: &'static str,
+    pub files: Files,
+    /// A file to offer though it is not there, since the machine makes it.
+    pub makes: Option<&'static str>,
 }
 
 impl SystemDescriptor {
@@ -180,6 +191,9 @@ pub struct LaunchMode {
 pub enum Media {
     /// Nothing to pick: the machine runs its default rom.
     Fixed,
+    /// Nothing to pick, and what the machine then starts is not a rom but
+    /// what this says.
+    Unnamed(&'static str),
     /// The file goes to `-r`.
     Rom(Files),
     /// The file goes to `--disk`, and the machine runs the rom named: its
@@ -215,6 +229,13 @@ impl FileSize {
 }
 
 const FETCH_ROMS: &str = "tools/fetch-roms.py";
+
+/// The Kaypro II's floppies, for either drive.
+const KAYPRO_FILES: Files =
+    Files { dirs: &["disks"], exts: &["img"], name_has: "", size: FileSize::Exactly(crate::dev::wd1793::IMAGE_SIZE) };
+
+/// The DECmate II's diskettes, which go in any of its drives.
+const RX50_FILES: Files = Files { dirs: &["disks"], exts: &["td0", "rx50"], name_has: "", size: FileSize::Any };
 
 /// A rate as `-h` and the launcher show it: 1843200 is "1.8432 MHz".
 pub fn fmt_hz(hz: u64) -> String {
@@ -848,6 +869,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 fetch: FETCH_ROMS,
             }],
             needs: &[],
+            drives: &[],
         },
     },
     SystemDescriptor {
@@ -869,6 +891,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 fetch: "roms/6809obc/rom.ihx is tracked in git; or copy in the board's rom/rom.ihx",
             }],
             needs: &[],
+            drives: &[],
         },
     },
     SystemDescriptor {
@@ -933,6 +956,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             ],
             // the tape loads through the monitor
             needs: &[altair680::DEFAULT_ROM],
+            drives: &[],
         },
     },
     SystemDescriptor {
@@ -1014,6 +1038,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 },
             ],
             needs: &[],
+            drives: &[],
         },
     },
     SystemDescriptor {
@@ -1038,15 +1063,11 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
             modes: &[LaunchMode {
                 variant: "",
                 what: "floppy in drive A",
-                media: Media::Disk(Files {
-                    dirs: &["disks"],
-                    exts: &["img"],
-                    name_has: "",
-                    size: FileSize::Exactly(crate::dev::wd1793::IMAGE_SIZE),
-                }, kaypro::DEFAULT_ROM),
+                media: Media::Disk(KAYPRO_FILES, kaypro::DEFAULT_ROM),
                 fetch: FETCH_ROMS,
             }],
             needs: &[kaypro::VIDEO_ROM],
+            drives: &[LaunchDrive { option: "b", files: KAYPRO_FILES, makes: None }],
         },
     },
     SystemDescriptor {
@@ -1138,6 +1159,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 },
             ],
             needs: &[],
+            drives: &[],
         },
     },
     SystemDescriptor {
@@ -1163,16 +1185,35 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
         refused: &[],
         launch: Launch {
             name: "DECmate II",
-            modes: &[LaunchMode {
-                variant: "",
-                what: "diskette in drive A",
-                media: Media::Disk(
-                    Files { dirs: &["disks"], exts: &["td0", "rx50"], name_has: "", size: FileSize::Any },
-                    decmate2::ROMS[0],
-                ),
-                fetch: FETCH_ROMS,
-            }],
+            modes: &[
+                // a diskette named for drive A is booted before the hard
+                // disk, so this is the way to start that
+                LaunchMode {
+                    variant: "",
+                    what: "no diskette named",
+                    media: Media::Unnamed("the hard disk if it boots, else OS/278"),
+                    fetch: FETCH_ROMS,
+                },
+                LaunchMode {
+                    variant: "",
+                    what: "diskette in drive A",
+                    media: Media::Disk(RX50_FILES, decmate2::ROMS[0]),
+                    fetch: FETCH_ROMS,
+                },
+            ],
             needs: &[decmate2::ROMS[1], decmate2::ROMS[2], decmate2::FONT],
+            drives: &[
+                LaunchDrive { option: "b", files: RX50_FILES, makes: None },
+                LaunchDrive { option: "c", files: RX50_FILES, makes: None },
+                LaunchDrive { option: "d", files: RX50_FILES, makes: None },
+                // told by name from the other machines' images in disks/: a
+                // hard disk may be of any size
+                LaunchDrive {
+                    option: "hd",
+                    files: Files { dirs: &["disks"], exts: &["img"], name_has: "decmate2", size: FileSize::Any },
+                    makes: Some("disks/decmate2-hd.img"),
+                },
+            ],
         },
     },
     SystemDescriptor {
@@ -1235,6 +1276,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 },
             ],
             needs: &[],
+            drives: &[],
         },
     },
     SystemDescriptor {
@@ -1279,6 +1321,7 @@ pub static SYSTEMS: &[SystemDescriptor] = &[
                 },
             ],
             needs: &[],
+            drives: &[],
         },
     },
 ];
@@ -1427,6 +1470,21 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The launcher fills a drive with `--set`, so its option has to be a
+    /// file of the machine's, and not the one `--disk` fills first.
+    #[test]
+    fn every_drive_the_launcher_fills_is_a_file_option() {
+        for s in SYSTEMS {
+            for d in s.launch.drives {
+                s.defaults().set(d.option, "some/file.img").unwrap();
+                let spec = s.options.iter().find(|o| o.name == d.option).unwrap();
+                assert!(matches!(spec.kind, Kind::File(_)), "{}: {}", s.name, d.option);
+                let first = s.spelled(crate::system::config::Arg::Disk).next().map(|o| o.name);
+                assert_ne!(first, Some(d.option), "{}", s.name);
+            }
+        }
     }
 
     /// What a token sets, written as a config file, reads back the same.

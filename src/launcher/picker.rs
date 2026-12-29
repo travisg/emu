@@ -11,9 +11,11 @@
 //! `term.rs`'s business, so every part of it is testable.
 //!
 //! Three columns: the machines, the selected machine's items (one per mode
-//! and file found, and one per config file that names it), and its options (window tokens, spare serial ports and
+//! and file found, and one per config file that names it), and its options
+//! (window tokens, the drives an item does not fill, spare serial ports and
 //! the speed switches). Each column keeps its own cursor, so an item stays
-//! selected while the options are changed and the other way round.
+//! selected while the options are changed and the other way round. A drive
+//! opens a list of what fits it, in the items' place until it is closed.
 
 use super::catalog::Entry;
 
@@ -47,6 +49,9 @@ enum Focus {
     Machines,
     Items,
     Options,
+    /// The list of what fits the entry's `drives[i]`, opened from the
+    /// options over the items.
+    Drive(usize),
 }
 
 /// A row of the options column.
@@ -54,6 +59,8 @@ enum Focus {
 enum Opt {
     /// The machine's `windows()[i]`.
     Window(usize),
+    /// The entry's `drives[i]`.
+    Drive(usize),
     /// The machine's `serial_ports()[i]`.
     Serial(usize),
     FastIo,
@@ -107,10 +114,13 @@ pub struct Picker {
     focus: Focus,
     /// The options column's cursor.
     opt: usize,
-    /// Per machine: the selected item, the window switches and the serial
-    /// ports.
+    /// Per machine: the selected item, the window switches, which of its
+    /// files is in each drive, and the serial ports.
     item: Vec<usize>,
     windows: Vec<Vec<bool>>,
+    drives: Vec<Vec<Option<usize>>>,
+    /// What the drive whose list is open had in it, for an escape to put back.
+    was: Option<usize>,
     serial: Vec<Vec<Line>>,
     fast_io: bool,
     flat_out: bool,
@@ -124,6 +134,7 @@ impl Picker {
     pub fn new(entries: Vec<Entry>, extra: Vec<String>) -> Picker {
         let item = entries.iter().map(|e| e.items.iter().position(|i| i.is_default).unwrap_or(0)).collect();
         let windows = entries.iter().map(|e| vec![false; e.desc.windows().len()]).collect();
+        let drives = entries.iter().map(|e| vec![None; e.drives.len()]).collect();
         let serial = entries.iter().map(|e| vec![Line::Off; e.desc.serial_ports().len()]).collect();
         // start on the first machine there is something to run on
         let machine = entries.iter().position(|e| !e.items.is_empty()).unwrap_or(0);
@@ -134,6 +145,8 @@ impl Picker {
             opt: 0,
             item,
             windows,
+            drives,
+            was: None,
             serial,
             fast_io: false,
             flat_out: false,
@@ -150,6 +163,7 @@ impl Picker {
     /// offered once the one before it is plugged in.
     fn options(&self) -> Vec<Opt> {
         let mut o: Vec<Opt> = (0..self.entry().desc.windows().len()).map(Opt::Window).collect();
+        o.extend((0..self.entry().drives.len()).map(Opt::Drive));
         let lines = &self.serial[self.machine];
         let shown = lines.iter().position(|l| *l == Line::Off).map_or(lines.len(), |off| off + 1);
         o.extend((0..shown).map(Opt::Serial));
@@ -159,6 +173,10 @@ impl Picker {
 
     fn change(&mut self, o: Opt) {
         match o {
+            Opt::Drive(i) => {
+                self.was = self.drives[self.machine][i];
+                self.focus = Focus::Drive(i);
+            }
             Opt::Window(i) => {
                 let w = &mut self.windows[self.machine][i];
                 *w = !*w;
@@ -196,6 +214,10 @@ impl Picker {
             }
             Focus::Items => self.item[self.machine] = to.min(self.entry().items.len() - 1),
             Focus::Options => self.opt = to.min(self.options().len() - 1),
+            // empty heads the list
+            Focus::Drive(i) => {
+                self.drives[self.machine][i] = to.min(self.entry().drives[i].files.len()).checked_sub(1)
+            }
         }
     }
 
@@ -204,6 +226,7 @@ impl Picker {
             Focus::Machines => self.machine,
             Focus::Items => self.item[self.machine],
             Focus::Options => self.opt,
+            Focus::Drive(i) => self.drives[self.machine][i].map_or(0, |n| n + 1),
         }
     }
 
@@ -211,6 +234,14 @@ impl Picker {
         self.message = None;
         match (self.focus, key) {
             (_, Key::Quit) | (Focus::Machines, Key::Esc) => return Outcome::Quit,
+            (Focus::Drive(i), Key::Esc) => {
+                self.drives[self.machine][i] = self.was;
+                self.focus = Focus::Options;
+            }
+            // Enter too: it chooses here, and a second one runs
+            (Focus::Drive(_), Key::Enter | Key::Space | Key::Tab | Key::BackTab | Key::Left | Key::Right) => {
+                self.focus = Focus::Options
+            }
             (Focus::Machines, Key::Enter) if !self.entry().items.is_empty() => self.focus = Focus::Items,
             (_, Key::Enter) => {
                 return match self.args() {
@@ -261,6 +292,7 @@ impl Picker {
         if let Some(disk) = &item.disk {
             args.extend(["--disk".to_string(), disk.display().to_string()]);
         }
+        args.extend(self.drive_args());
         for spec in self.serial[self.machine].iter().map_while(|l| l.spec()) {
             args.extend(["--serial".to_string(), spec.to_string()]);
         }
@@ -274,6 +306,14 @@ impl Picker {
         Some(args)
     }
 
+    /// Each drive that has been filled, by its option's name: `--disk` goes
+    /// by position, and could not leave one empty before it.
+    fn drive_args(&self) -> impl Iterator<Item = String> + '_ {
+        self.entry().drives.iter().zip(&self.drives[self.machine]).filter_map(|(d, n)| Some((d, (*n)?))).flat_map(
+            |(d, n)| ["--set".to_string(), format!("{}={}", d.option, d.files[n].0.display())],
+        )
+    }
+
     /// The arguments for a config file item: the file, and the options
     /// column laid over it -- a window by name, since the file has named
     /// the machine and `-s` may not.
@@ -284,6 +324,7 @@ impl Picker {
                 args.extend(["--set".to_string(), format!("{token}=on")]);
             }
         }
+        args.extend(self.drive_args());
         for spec in self.serial[self.machine].iter().map_while(|l| l.spec()) {
             args.extend(["--serial".to_string(), spec.to_string()]);
         }
@@ -295,6 +336,20 @@ impl Picker {
         }
         args.extend(self.extra.iter().cloned());
         args
+    }
+
+    /// The list of what fits the entry's `drives[i]`, which takes the items'
+    /// place while it is open: (text, attribute, row).
+    fn drive_lines(&self, i: usize) -> Vec<(String, &'static str, Option<usize>)> {
+        let d = &self.entry().drives[i];
+        let files = d.files.iter().map(|(f, new)| format!("{}{}", f.display(), if *new { "  (a new one)" } else { "" }));
+        // what the drive is, without what the help adds to that
+        let mut lines = vec![(d.help.split(';').next().unwrap_or_default().to_string(), DIM, None)];
+        lines.extend(std::iter::once("empty".to_string()).chain(files).enumerate().map(|(n, file)| {
+            let radio = if n == self.cursor() { "(*)" } else { "( )" };
+            (format!("{radio} {file}"), "", Some(n))
+        }));
+        lines
     }
 
     /// The items column, under a heading per mode: (text, attribute, row).
@@ -312,9 +367,10 @@ impl Picker {
                 lines.push((item.what.to_string(), DIM, None));
             }
             let radio = if n == self.item[self.machine] { "(*)" } else { "( )" };
-            let file = match (&item.config, &item.rom, &item.disk) {
-                (Some(p), _, _) | (None, Some(p), _) | (None, None, Some(p)) => p.display().to_string(),
-                (None, None, None) => e.desc.default_rom().to_string(),
+            let file = match (item.label, item.config.as_ref().or(item.rom.as_ref()).or(item.disk.as_ref())) {
+                (Some(label), _) => label.to_string(),
+                (None, Some(p)) => p.display().to_string(),
+                (None, None) => e.desc.default_rom().to_string(),
             };
             let default = if item.is_default { "  (default)" } else { "" };
             lines.push((format!("{radio} {file}{default}"), "", Some(n)));
@@ -328,6 +384,7 @@ impl Picker {
         let windows = e.desc.windows();
         let ports = e.desc.serial_ports();
         let token_w = windows.iter().map(|(t, _)| t.len()).max().unwrap_or(0);
+        let drive_w = e.drives.iter().map(|d| d.option.len()).max().unwrap_or(0);
         let mut lines = Vec::new();
         let mut heading = None;
         for (row, o) in self.options().into_iter().enumerate() {
@@ -336,6 +393,14 @@ impl Picker {
                     let (token, what) = windows[i];
                     let check = if self.windows[self.machine][i] { "[x]" } else { "[ ]" };
                     ("windows", format!("{check} {token:<token_w$}  {what}"))
+                }
+                Opt::Drive(i) => {
+                    let d = &e.drives[i];
+                    let file = match self.drives[self.machine][i].map(|n| &d.files[n]) {
+                        None => "empty".to_string(),
+                        Some((path, _)) => path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned(),
+                    };
+                    ("other drives", format!("{:<drive_w$} [{file}]  {}", d.option, d.help))
                 }
                 Opt::Serial(i) => {
                     let word = self.serial[self.machine][i].word();
@@ -393,7 +458,14 @@ impl Picker {
             style(DIM, &fit(&format!("cpu {}{clock}", e.desc.cpu), right_w)),
             String::new(),
         ];
-        let items = self.item_lines();
+        let need = |c: &[(String, &str, Option<usize>)]| c.iter().map(|(t, _, _)| t.chars().count()).max().unwrap_or(0);
+        let mut items = self.item_lines();
+        let mut items_need = need(&items);
+        if let Focus::Drive(i) = self.focus {
+            // no narrower than the items, so the options stay where they are
+            items = self.drive_lines(i);
+            items_need = items_need.max(need(&items));
+        }
         let options = self.option_lines();
         let mut missing: Vec<String> = Vec::new();
         if !e.missing.is_empty() {
@@ -408,8 +480,7 @@ impl Picker {
         let tall = items.len().max(options.len());
         let cols_h = tall.min(room.saturating_sub(missing.len()).max(room.min(5)));
         let inner = right_w.saturating_sub(3);
-        let need = |c: &[(String, &str, Option<usize>)]| c.iter().map(|(t, _, _)| t.chars().count()).max().unwrap_or(0);
-        let (items_need, opts_need) = (need(&items), need(&options));
+        let opts_need = need(&options);
         // the options lead with their token and lose only their description,
         // so the items have the room first
         let items_w = if items_need + opts_need <= inner { items_need } else { items_need.min(inner * 2 / 3).max(inner.saturating_sub(opts_need)) };
@@ -428,7 +499,11 @@ impl Picker {
                 })
                 .collect()
         };
-        let item_col = column(&items, items_w, Focus::Items, self.item[self.machine]);
+        let (list, at) = match self.focus {
+            Focus::Drive(_) => (self.focus, self.cursor()),
+            _ => (Focus::Items, self.item[self.machine]),
+        };
+        let item_col = column(&items, items_w, list, at);
         let opt_col = column(&options, opts_w, Focus::Options, self.opt);
         right.extend(item_col.into_iter().zip(opt_col).map(|(i, o)| format!("{i} | {o}")));
         right.extend(missing);
@@ -455,6 +530,10 @@ impl Picker {
                     match self.focus {
                         Focus::Machines => " up/down machine   right/tab what to load   enter choose   q quit",
                         Focus::Items => " up/down choose   right/tab options   left machines   enter run   q quit",
+                        Focus::Options if matches!(self.options()[self.opt], Opt::Drive(_)) => {
+                            " up/down move   space list what fits   left back   enter run   esc machines   q quit"
+                        }
+                        Focus::Drive(_) => " up/down choose   enter done   esc leave it as it was   q quit",
                         Focus::Options => " up/down move   space change   left back   enter run   esc machines   q quit",
                     },
                     width,
@@ -509,16 +588,16 @@ pub fn quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launcher::catalog::Item;
+    use crate::launcher::catalog::{Drive, Item};
     use crate::system::registry;
     use std::path::PathBuf;
 
     fn entry(name: &str, items: Vec<Item>) -> Entry {
-        Entry { desc: registry::find(name).unwrap(), items, missing: vec![] }
+        Entry { desc: registry::find(name).unwrap(), items, drives: vec![], missing: vec![] }
     }
 
     fn rom(variant: &'static str, path: &str, is_default: bool) -> Item {
-        Item { variant, what: "image", rom: Some(PathBuf::from(path)), disk: None, config: None, is_default }
+        Item { variant, what: "image", rom: Some(PathBuf::from(path)), disk: None, config: None, label: None, is_default }
     }
 
     fn picker() -> Picker {
@@ -541,6 +620,7 @@ mod tests {
                         rom: None,
                         disk: Some("disks/a b.img".into()),
                         config: None,
+                        label: None,
                         is_default: false,
                     }],
                 ),
@@ -607,6 +687,53 @@ mod tests {
         assert_eq!(p.key(Key::Enter), launch(&["-s", "ray703", "-r", "roms/703/demo.bin"]));
     }
 
+    /// A drive opens a list of its own in the items' place, and is named on
+    /// the line, so one can be filled with the one before it empty.
+    #[test]
+    fn a_drive_is_filled_from_its_list_beside_any_item() {
+        let boots = Item { label: Some("the hard disk"), rom: None, ..rom("", "", true) };
+        let floppy = Item { rom: None, disk: Some("disks/a.td0".into()), ..rom("", "", false) };
+        let config = Item { rom: None, config: Some("configs/d.cfg".into()), ..rom("", "", false) };
+        let drive = |option, help, files: &[(&str, bool)]| Drive {
+            option,
+            help,
+            files: files.iter().map(|(f, new)| (PathBuf::from(f), *new)).collect(),
+        };
+        let mut e = entry("decmate2", vec![boots, floppy, config]);
+        e.drives = vec![
+            drive("b", "drive B", &[("disks/a.td0", false), ("disks/my docs.rx50", false)]),
+            drive("hd", "the hard disk", &[("disks/hd.img", true)]),
+        ];
+        let mut p = Picker::new(vec![e], vec![]);
+        let screen = |p: &Picker| p.render("emu", 160, 30).iter().map(|l| visible(l)).collect::<Vec<_>>().join("\n");
+        // past the keyboard window's switch and drive b to the hard disk
+        keys(&mut p, &[Key::Tab, Key::Tab, Key::Down, Key::Down]);
+        assert!(screen(&p).contains("(*) the hard disk  (default)"), "{}", screen(&p));
+        keys(&mut p, &[Key::Space]);
+        assert!(screen(&p).contains("(*) empty") && screen(&p).contains("( ) disks/hd.img  (a new one)"), "{}", screen(&p));
+        assert!(!screen(&p).contains("(default)"), "the drive's list is in place of the items: {}", screen(&p));
+        // enter in the list chooses, and runs nothing until it is closed
+        assert_eq!(keys(&mut p, &[Key::Down, Key::Enter]), Outcome::Continue);
+        assert_eq!(p.focus, Focus::Options);
+        assert_eq!(p.args().unwrap(), ["-s", "decmate2", "--set", "hd=disks/hd.img"]);
+        assert!(screen(&p).contains("b  [empty]") && screen(&p).contains("hd [hd.img]"), "{}", screen(&p));
+        // escape leaves the drive as it was
+        keys(&mut p, &[Key::Space, Key::Up]);
+        assert_eq!(p.args().unwrap(), ["-s", "decmate2"]);
+        keys(&mut p, &[Key::Esc]);
+        assert_eq!(p.focus, Focus::Options);
+        assert_eq!(p.args().unwrap(), ["-s", "decmate2", "--set", "hd=disks/hd.img"]);
+        // emptied again, and drive b filled from the end of its list
+        keys(&mut p, &[Key::Space, Key::Home, Key::Space, Key::Up, Key::Space, Key::End, Key::Down, Key::Right]);
+        assert_eq!(p.args().unwrap(), ["-s", "decmate2", "--set", "b=disks/my docs.rx50"]);
+        assert!(screen(&p).contains("--set 'b=disks/my docs.rx50'"));
+        // beside a diskette in drive a, and over a config file
+        keys(&mut p, &[Key::Left, Key::Down]);
+        assert_eq!(p.args().unwrap(), ["-s", "decmate2", "--disk", "disks/a.td0", "--set", "b=disks/my docs.rx50"]);
+        keys(&mut p, &[Key::Down]);
+        assert_eq!(p.key(Key::Enter), launch(&["configs/d.cfg", "--set", "b=disks/my docs.rx50"]));
+    }
+
     #[test]
     fn a_port_with_no_window_goes_from_off_to_pty() {
         let mut p = picker();
@@ -648,6 +775,7 @@ mod tests {
             rom: None,
             disk: None,
             config: Some("configs/rex.cfg".into()),
+            label: None,
             is_default: false,
         };
         let mut p = Picker::new(vec![entry("ray703", vec![item])], vec!["--halt".into()]);

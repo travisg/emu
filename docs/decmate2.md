@@ -72,6 +72,10 @@ What the default modes of the function keys are is a guess, the manual being ill
 
 An image is one of two kinds. **A plain one is 409,600 bytes**, 80 tracks of 10 sectors of 512 bytes, each track's sectors in the order of their numbers, and writes go through to it. **A Teledisk image** (`.td0`, `src/dev/teledisk.rs`), which is how DEC's diskettes are archived, goes in as a copy in memory: what is written to it is gone when the machine is. To keep it, `savedisk a NEW.rx50` writes a plain one, and that is the one to mount. Teledisk's advanced compression is not read.
 
+**The launcher fills the other drives too**: `b`, `c`, `d` and `hd` are in its options column, `hd` offering `disks/*decmate2*.img` and, until there is one, a new `disks/decmate2-hd.img`. Its first item names no diskette, which is how the hard disk is booted from there.
+
+**Not every diskette boots.** `mastmenb`, `wpsutility`, `wpsreference` and `wpsspelling` hold files for an installation or a drive `b`, and the rom answers one in drive `a` with a cursor and a blinking picture of a diskette, its request for a system diskette. `mastmena` and `wpsinstall` boot, and are for a hard disk: `wpsinstall` says that there is none, and `mastmena` waits for its controller forever, on a blank screen with a cursor.
+
 A 12-bit word is two bytes, the low one first, and the high four bits of the second are not used. The disk turns five times a second, the heads take 6 ms to a track, and a sector is waited for until it comes round, so the operating system's interleaving matters as it did; `fast-io` takes all that away. A deleted data mark is not kept.
 
 The specification does not give the status word or the error codes. That the status has 0200 for a ready drive is from the boot rom, and 0100 for an RX50 from the source of DEC's word processor, which reads a diskette in a drive without it as an 8-inch one of 26 sectors. The codes are the RX02's, and nothing that has been run looks at them.

@@ -34,14 +34,29 @@ pub struct Item {
     /// A config file, relative to the root, in place of a mode: it names
     /// the machine and everything it is given.
     pub config: Option<PathBuf>,
-    /// The file this machine runs when nothing is given.
+    /// What the list calls it in place of a file's name.
+    pub label: Option<&'static str>,
+    /// What this machine runs when nothing is given.
     pub is_default: bool,
+}
+
+/// A drive that can be filled beside what an item gives the machine, and
+/// what there is to put in it.
+pub struct Drive {
+    /// The option `--set` fills it by, and that option's help.
+    pub option: &'static str,
+    pub help: &'static str,
+    /// Never empty, relative to the root; `true` is a file that is not
+    /// there, which the machine makes.
+    pub files: Vec<(PathBuf, bool)>,
 }
 
 /// A machine and what was found for it.
 pub struct Entry {
     pub desc: &'static SystemDescriptor,
     pub items: Vec<Item>,
+    /// The drives there is something to put in.
+    pub drives: Vec<Drive>,
     /// Modes that found nothing, and fixed files that are not there, each as
     /// a line saying what is wanted and how to come by it.
     pub missing: Vec<String>,
@@ -89,6 +104,7 @@ fn scan_configs(root: &Path, entries: &mut [Entry]) {
                         rom: None,
                         disk: None,
                         config: Some(path),
+                        label: None,
                         is_default: false,
                     });
                 } else {
@@ -110,7 +126,7 @@ fn scan_one(root: &Path, desc: &'static SystemDescriptor) -> Entry {
         let mut wants: Vec<&str> = absent.clone();
         let runs = match mode.media {
             Media::Rom(_) => None,
-            Media::Fixed => Some(desc.default_rom()),
+            Media::Fixed | Media::Unnamed(_) => Some(desc.default_rom()),
             Media::Disk(_, rom) => Some(rom),
         };
         if let Some(rom) = runs.filter(|r| !root.join(r).is_file()) {
@@ -120,9 +136,20 @@ fn scan_one(root: &Path, desc: &'static SystemDescriptor) -> Entry {
             missing.push(format!("{}: needs {} ({})", mode.what, wants.join(", "), mode.fetch));
             continue;
         }
-        let item = |rom, disk, is_default| Item { variant: mode.variant, what: mode.what, rom, disk, config: None, is_default };
+        let item = |rom, disk, is_default| Item {
+            variant: mode.variant,
+            what: mode.what,
+            rom,
+            disk,
+            config: None,
+            label: None,
+            is_default,
+        };
         match &mode.media {
             Media::Fixed => items.push(item(None, None, mode.variant.is_empty())),
+            Media::Unnamed(label) => {
+                items.push(Item { label: Some(*label), ..item(None, None, mode.variant.is_empty()) })
+            }
             Media::Rom(files) | Media::Disk(files, _) => {
                 let found = find(root, files);
                 if found.is_empty() {
@@ -140,7 +167,17 @@ fn scan_one(root: &Path, desc: &'static SystemDescriptor) -> Entry {
             }
         }
     }
-    Entry { desc, items, missing }
+    let drives = desc.launch.drives.iter().filter_map(|d| scan_drive(root, desc, d)).collect();
+    Entry { desc, items, drives, missing }
+}
+
+/// What there is for a drive: the files found, then the one the machine
+/// would make, unless it is there already. `None` when that is nothing.
+fn scan_drive(root: &Path, desc: &SystemDescriptor, drive: &registry::LaunchDrive) -> Option<Drive> {
+    let mut files: Vec<(PathBuf, bool)> = find(root, &drive.files).into_iter().map(|f| (f, false)).collect();
+    files.extend(drive.makes.filter(|f| !root.join(f).exists()).map(|f| (PathBuf::from(f), true)));
+    let help = desc.options.iter().find(|o| o.name == drive.option).map_or("", |o| o.help);
+    (!files.is_empty()).then_some(Drive { option: drive.option, help, files })
 }
 
 /// The files `files` matches under `root`, as paths relative to it, sorted
@@ -293,6 +330,44 @@ mod tests {
             disks,
             [(None, PathBuf::from("disks/mbasic-games.img")), (None, PathBuf::from("disks/other.img"))]
         );
+    }
+
+    #[test]
+    fn a_drive_lists_what_fits_it_and_the_file_the_machine_would_make() {
+        let root = TempRoot::new("drives");
+        let files = |root: &TempRoot, name: &str| -> Vec<(String, bool)> {
+            let e = scan(&root.0);
+            let drives = &entry(&e, "decmate2").drives;
+            let found = drives.iter().find(|d| d.option == name);
+            found.map_or(vec![], |d| d.files.iter().map(|(f, new)| (f.display().to_string(), *new)).collect())
+        };
+        let file = |f: &str, new| (f.to_string(), new);
+        assert!(files(&root, "b").is_empty(), "no diskettes, no row");
+        assert_eq!(files(&root, "hd"), [file("disks/decmate2-hd.img", true)]);
+        root.put("disks/docs.rx50", 10);
+        root.put("disks/decmate2-os278.td0", 10);
+        root.put("disks/decmate2-wps-hd.img", 10);
+        root.put("disks/ray703-disc0.img", 10); // another machine's
+        for drive in ["b", "c", "d"] {
+            assert_eq!(files(&root, drive), [file("disks/decmate2-os278.td0", false), file("disks/docs.rx50", false)]);
+        }
+        assert_eq!(files(&root, "hd"), [file("disks/decmate2-wps-hd.img", false), file("disks/decmate2-hd.img", true)]);
+        root.put("disks/decmate2-hd.img", 10);
+        assert_eq!(files(&root, "hd"), [file("disks/decmate2-hd.img", false), file("disks/decmate2-wps-hd.img", false)]);
+    }
+
+    /// The DECmate's default names no diskette, which leaves the hard disk
+    /// to boot.
+    #[test]
+    fn the_decmate_starts_on_the_item_with_no_diskette() {
+        let root = TempRoot::new("decmate2");
+        for rom in crate::system::decmate2::ROMS.iter().chain([&crate::system::decmate2::FONT]) {
+            root.put(rom, 10);
+        }
+        root.put("disks/decmate2-os278.td0", 10);
+        let e = scan(&root.0);
+        let got: Vec<_> = entry(&e, "decmate2").items.iter().map(|i| (i.label.is_some(), i.disk.clone(), i.is_default)).collect();
+        assert_eq!(got, [(true, None, true), (false, Some(PathBuf::from("disks/decmate2-os278.td0")), false)]);
     }
 
     #[test]
