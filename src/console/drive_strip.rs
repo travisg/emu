@@ -7,7 +7,8 @@
  * https://opensource.org/licenses/MIT
  */
 //! The strip under the DECmate II's screen: a block for each drive, with a
-//! light, what is in it, and the track while it is at work.
+//! light, what is in it, and the track while it is at work; and a button that
+//! resets the machine.
 //!
 //! It is nothing the machine had, whose drives were in a box beside it.
 //! [`DriveLights`] is the controllers' side, written on the cpu thread when
@@ -108,6 +109,13 @@ struct Block {
     light: Option<(Access, u16)>,
 }
 
+/// What there is to click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Drive(usize),
+    Reset,
+}
+
 pub struct DriveStrip {
     lights: DriveLights,
     /// Each drive's accesses when last looked at, and when its light may go out.
@@ -115,8 +123,8 @@ pub struct DriveStrip {
     blocks: Vec<Block>,
     /// In place of the blocks, until then.
     notice: Option<(String, Instant)>,
-    /// The drive whose unsaved disk the notice is about.
-    warned: Option<usize>,
+    /// What the notice asks to have clicked again.
+    asked: Option<Spot>,
 }
 
 const PAPER: Color = Color::RGB(0x20, 0x22, 0x24);
@@ -124,6 +132,7 @@ const RULE: Color = Color::RGB(0x3c, 0x40, 0x44);
 const TEXT: Color = Color::RGB(0xc0, 0xc6, 0xc8);
 const DIM: Color = Color::RGB(0x70, 0x76, 0x7a);
 const WARNING: Color = Color::RGB(0xff, 0xb8, 0x40);
+const BUTTON_FACE: Color = Color::RGB(0x44, 0x49, 0x4d);
 const LIGHT_OFF: Color = Color::RGB(0x38, 0x3c, 0x3e);
 const READING: Color = Color::RGB(0x40, 0xe0, 0x60);
 const WRITING: Color = Color::RGB(0xff, 0xa0, 0x20);
@@ -132,12 +141,15 @@ const WRITING: Color = Color::RGB(0xff, 0xa0, 0x20);
 const PAD: usize = 6;
 const LIGHT: usize = 8;
 const TEXT_X: usize = PAD + LIGHT + 6;
+/// The button's part of a strip as wide as the window.
+const BUTTON: usize = 52;
+const RESET: &str = "RESET";
 
 impl DriveStrip {
     pub const HEIGHT: u32 = 28;
 
     pub fn new(lights: DriveLights) -> Self {
-        DriveStrip { lights, seen: Default::default(), blocks: Vec::new(), notice: None, warned: None }
+        DriveStrip { lights, seen: Default::default(), blocks: Vec::new(), notice: None, asked: None }
     }
 
     /// Look at the drives again. Whether there is anything new to draw.
@@ -149,9 +161,12 @@ impl DriveStrip {
             changed = true;
         }
         // the disk asked about may have been saved since
-        let settled = self.warned.is_some_and(|d| !drives[d].disk.as_ref().is_some_and(|d| d.unsaved));
+        let settled = match self.asked {
+            Some(Spot::Drive(d)) => !drives[d].disk.as_ref().is_some_and(|d| d.unsaved),
+            _ => false,
+        };
         if settled || self.notice.as_ref().is_some_and(|(_, until)| now >= *until) {
-            (self.notice, self.warned) = (None, None);
+            (self.notice, self.asked) = (None, None);
             changed = true;
         }
         let mut blocks = Vec::new();
@@ -171,22 +186,38 @@ impl DriveStrip {
     /// Put a line up in the blocks' place for a while.
     pub fn say(&mut self, what: String, now: Instant) {
         self.notice = Some((what, now + NOTICE));
-        self.warned = None;
+        self.asked = None;
+    }
+
+    /// Whether this is the second click on a spot, the first having been
+    /// answered with `question`, which this puts up if it is the first.
+    fn confirmed(&mut self, spot: Spot, question: String, now: Instant) -> bool {
+        let second = self.asked == Some(spot) && self.notice.as_ref().is_some_and(|(_, until)| now < *until);
+        if second {
+            (self.notice, self.asked) = (None, None);
+        } else {
+            self.say(question, now);
+            self.asked = Some(spot);
+        }
+        second
+    }
+
+    /// Whether to reset, which ends whatever is running: at the second click.
+    pub fn may_reset(&mut self, now: Instant) -> bool {
+        self.confirmed(Spot::Reset, "Click RESET again to restart the machine, with the disks that are in".into(), now)
     }
 
     /// Whether the disk in a drive may be taken out: it is saved, or this is
     /// the second time of asking. The first is answered with a notice.
     pub fn may_take_out(&mut self, drive: usize, now: Instant) -> bool {
-        let warned = self.warned == Some(drive) && self.notice.as_ref().is_some_and(|(_, until)| now < *until);
-        if self.is_unsaved(drive) && !warned {
-            let letter = drive_letter(drive);
-            let how = format!("savedisk {} FILE", letter.to_ascii_lowercase());
-            self.say(format!("Drive {letter} has unsaved changes: click again to lose them, or keep them at emu> with {how}"), now);
-            self.warned = Some(drive);
-            return false;
+        if !self.is_unsaved(drive) {
+            (self.notice, self.asked) = (None, None);
+            return true;
         }
-        (self.notice, self.warned) = (None, None);
-        true
+        let letter = drive_letter(drive);
+        let how = format!("savedisk {} FILE", letter.to_ascii_lowercase());
+        let question = format!("Drive {letter} has unsaved changes: click again to lose them, or keep them at emu> with {how}");
+        self.confirmed(Spot::Drive(drive), question, now)
     }
 
     /// Whether a drive has something in it, as it is now and not as it was
@@ -209,11 +240,14 @@ impl DriveStrip {
         self.notice.as_ref().map(|(what, _)| what.as_str())
     }
 
-    /// The drive whose block has this column of a strip so wide.
-    pub fn drive_at(&self, x: i32, width: u32) -> Option<usize> {
-        let edges = self.edges(width as usize);
-        let n = edges.windows(2).position(|e| (e[0]..e[1]).contains(&(x.max(0) as usize)))?;
-        Some(self.blocks[n].drive)
+    /// What is at this column of a strip so wide.
+    pub fn spot_at(&self, x: i32, width: u32) -> Option<Spot> {
+        let (x, edges) = (x.max(0) as usize, self.edges(width as usize));
+        if (edges[self.blocks.len()]..width as usize).contains(&x) {
+            return Some(Spot::Reset);
+        }
+        let n = edges.windows(2).position(|e| (e[0]..e[1]).contains(&x))?;
+        Some(Spot::Drive(self.blocks[n].drive))
     }
 
     /// What a drive has, whole, for the window's title.
@@ -226,13 +260,14 @@ impl DriveStrip {
         }
     }
 
-    /// Where the blocks begin, and the end of the last: the diskettes' alike,
-    /// and the hard disk's, with a longer name to it, a little wider.
+    /// Where the blocks begin, and the button after the last: the diskettes'
+    /// alike, and the hard disk's, with a longer name to it, a little wider.
     fn edges(&self, width: usize) -> Vec<usize> {
         let n = self.blocks.len();
         let has_hard_disk = self.blocks.last().is_some_and(|b| b.drive == HARD_DISK);
-        let each = if has_hard_disk { width * 168 / 848 } else { width / n.max(1) };
-        (0..n).map(|b| b * each).chain([width]).collect()
+        let blocks = width - width * BUTTON / 848;
+        let each = if has_hard_disk { width * 154 / 848 } else { blocks / n.max(1) };
+        (0..n).map(|b| b * each).chain([blocks]).collect()
     }
 
     /// The strip, as wide as the picture it goes under.
@@ -276,6 +311,10 @@ impl DriveStrip {
                 text(&mut fb, right - track.len() * GLYPH_W - 4, &track, DIM);
             }
         }
+        let left = edges[self.blocks.len()] + 2;
+        let face = width as usize - left - 3;
+        fb.fill_rect(left as i32, 5, face as u32, Self::HEIGHT - 9, BUTTON_FACE);
+        text(&mut fb, left + (face - RESET.len() * GLYPH_W) / 2, RESET, TEXT);
         fb
     }
 }
@@ -367,11 +406,14 @@ mod tests {
     fn a_click_finds_its_drive() {
         let (_, mut s) = strip(false);
         s.update(Instant::now());
-        assert_eq!([0, 211, 212, 847].map(|x| s.drive_at(x, 848)), [Some(0), Some(0), Some(1), Some(3)]);
-        assert_eq!(s.drive_at(848, 848), None);
+        let at = |s: &DriveStrip, x| s.spot_at(x, 848);
+        let drive = |d| Some(Spot::Drive(d));
+        assert_eq!([0, 198, 199, 795].map(|x| at(&s, x)), [drive(0), drive(0), drive(1), drive(3)]);
+        assert_eq!([796, 847, 848].map(|x| at(&s, x)), [Some(Spot::Reset), Some(Spot::Reset), None]);
         let (_, mut s) = strip(true);
         s.update(Instant::now());
-        assert_eq!([167, 168, 671, 672, 847].map(|x| s.drive_at(x, 848)), [Some(0), Some(1), Some(3), Some(4), Some(4)]);
+        assert_eq!([153, 154, 615, 616, 795].map(|x| at(&s, x)), [drive(0), drive(1), drive(3), drive(4), drive(4)]);
+        assert_eq!(at(&s, 796), Some(Spot::Reset));
     }
 
     /// An unsaved disk is not taken out on the first click, but on the next
@@ -402,6 +444,24 @@ mod tests {
         lights.show(0, Some(&written));
         assert!(s.update(start) && s.notice().is_none(), "nothing left to ask");
         assert!(s.may_take_out(0, start));
+    }
+
+    #[test]
+    fn a_reset_takes_two_clicks() {
+        let (lights, mut s) = strip(false);
+        let start = Instant::now();
+        assert!(!s.may_reset(start));
+        s.update(start);
+        assert!(s.notice().unwrap().contains("RESET again"), "and stays up");
+        assert!(s.may_reset(start) && s.notice().is_none());
+        assert!(!s.may_reset(start) && !s.may_reset(start + NOTICE), "too late");
+        assert!(s.update(start + 2 * NOTICE) && s.notice().is_none());
+        // a click on a drive in between is another question, or none
+        let mut written = disk("a.td0");
+        written.write_at(0, &[1]).unwrap();
+        lights.show(0, Some(&written));
+        assert!(!s.may_reset(start) && !s.may_take_out(0, start) && !s.may_reset(start) && s.may_reset(start));
+        assert!(!s.may_reset(start) && s.may_take_out(1, start) && !s.may_reset(start));
     }
 
     #[test]

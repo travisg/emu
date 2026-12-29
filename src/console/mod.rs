@@ -1362,11 +1362,13 @@ pub struct DriveBayDisplay {
 }
 
 /// The strip under the screen's share of [`Display::DecmateII`]: what the
-/// drives are doing, and the way to change what is in them.
+/// drives are doing, and the ways to change what is in them and to reset the
+/// machine.
 pub struct DriveStripDisplay {
     pub lights: drive_strip::DriveLights,
     pub control: DriveControl,
-    /// Raised to have the run loop listen to `control`.
+    pub panel: PanelControl,
+    /// Raised to have the run loop listen to them.
     pub wake: Arc<AtomicBool>,
 }
 

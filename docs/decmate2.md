@@ -79,6 +79,8 @@ What the default modes of the function keys are is a guess, the manual being ill
 
 A click on a diskette's block puts up a file chooser, and the diskette that is in stays in until another is picked; a right click ejects. **One with a `*` is not changed or ejected by the first click**, which says so in the strip: `savedisk a FILE` keeps the changes, and a second click within eight seconds loses them. The `disk` and `eject` commands do not ask. What the machine will not take as a diskette is told in the strip too, and the hard disk stays in.
 
+**`RESET`, at the strip's right end, starts the machine again** with what is in the drives, which is how to boot another diskette. It takes two clicks, since it ends what is running; a double click is two. Unsaved changes on a diskette are still there afterwards. At the `emu>` prompt it is `reset`, which leaves the machine halted, and then `run`.
+
 An image is one of two kinds. **A plain one is 409,600 bytes**, 80 tracks of 10 sectors of 512 bytes, each track's sectors in the order of their numbers, and writes go through to it. **A Teledisk image** (`.td0`, `src/dev/teledisk.rs`), which is how DEC's diskettes are archived, goes in as a copy in memory: what is written to it is gone when the machine is. To keep it, `savedisk a NEW.rx50` writes a plain one, and that is the one to mount. Teledisk's advanced compression is not read.
 
 **The launcher fills the other drives too**: `b`, `c`, `d` and `hd` are in its options column, `hd` offering `disks/*decmate2*.img` and, until there is one, a new `disks/decmate2-hd.img`. Its first item names no diskette, which is how the hard disk is booted from there.
@@ -93,7 +95,7 @@ The specification does not give the status word or the error codes. That the sta
 
 **`hd = PATH` (`--set hd=PATH`) fits the RD51D controller and a drive** (`src/dev/rd51.rs`), device 70. **A file that is not there is made**: a new disk, an RD51 of ten megabytes. Writes go through to the file, always. An image is the disk's sectors in order by cylinder, head and sector, of 512 bytes, and is known by its size: the RD50, RD51, RD31, RD52 and RD53 (5, 10, 20, 34 and 67 million bytes), or any other its own control block, in block 1, describes.
 
-The disk is divided into volumes, up to sixty, with a directory the controller keeps. A program has the controller mount one by its name on a device number, and then reads and writes the blocks of that, never seeing the rest of the disk. **OS/278 and the others only use volumes; DEC's Master Menu is what makes them**, and what the hard disk boots. To set a disk up, from the three diskettes `tools/fetch-roms.py` puts in `disks` (DO is F16 or Alt-F6). Where a step has `disk a`, a click on drive A in the strip does as well:
+The disk is divided into volumes, up to sixty, with a directory the controller keeps. A program has the controller mount one by its name on a device number, and then reads and writes the blocks of that, never seeing the rest of the disk. **OS/278 and the others only use volumes; DEC's Master Menu is what makes them**, and what the hard disk boots. To set a disk up, from the three diskettes `tools/fetch-roms.py` puts in `disks` (DO is F16 or Alt-F6). Where a step has `disk a`, a click on drive A in the strip does as well, and its `RESET` for `reset` and `run`:
 
 1. `emu -s decmate2 --set hd=disks/decmate2-hd.img --disk disks/decmate2-systest.td0`, the System Test Diskette. `Update internal data on hard disk drive` puts the terminal program on the disk, which is what a new one lacks. `Format hard disk drive` does too, and wipes it.
 2. At the `emu>` prompt, `disk a disks/decmate2-mastmena.td0`, `reset`, `run`. `INST` installs the Master Menu, asking for `decmate2-mastmenb.td0` and then for the first again, by `disk a`.
@@ -120,7 +122,7 @@ GOLD is PF1, which is the keypad's Num Lock or Clear, or Alt-F1: GOLD and `F` fi
 
 ## Where it stops
 
-- **OS/278's `MOUNT`**, `MOUNT/L` included, waits forever on a machine without the hard disk: it sends the board a command without asking whether there is one, and takes no Ctrl-C. `reset` and then `run` at the `emu>` prompt boot again.
+- **OS/278's `MOUNT`**, `MOUNT/L` included, waits forever on a machine without the hard disk: it sends the board a command without asking whether there is one, and takes no Ctrl-C. `RESET` boots again.
 - **The keyboard's** click and its test mode.
 - **The communications port**, devices 30, 31 and 36, answers nothing; the self test only uses it on a production line. The printer port has no printer.
 - **The other options**, the Z80 board, the graphics board and the RX78, for 8-inch drives, are absent, and `LAS` says so. It does not say that the hard disk is there: the specification has it share the RX78's bit, but DEC's System Test takes that bit for the RX78 alone, and tests the board. The controller's second hard disk drive is too.

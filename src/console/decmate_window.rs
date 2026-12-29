@@ -13,7 +13,8 @@
 //! A click on a diskette drive in the strip puts the platform's file chooser
 //! up, and what it picks goes in through the run loop's control channel, the
 //! old diskette staying until then; the right button ejects. One with unsaved
-//! changes takes a second click ([`DriveStrip::may_take_out`]).
+//! changes takes a second click ([`DriveStrip::may_take_out`]), and so does the
+//! button that resets the machine.
 //!
 //! The keyboard is an LK201 (`dev::lk201`), which the machine's own software
 //! makes characters of, so what goes to it is keys, up and down, by where
@@ -23,11 +24,11 @@
 //! is the host's.
 
 use super::decmate_view::DecmateView;
-use super::drive_strip::{DriveStrip, HARD_DISK};
+use super::drive_strip::{DriveStrip, Spot, HARD_DISK};
 use super::lk201_window::TOGGLE_NAME;
 use super::sdl::choose_disk;
 use super::zoom::ZoomWindow;
-use super::{DiskImage, DriveControl, DriveStripDisplay};
+use super::{DiskImage, DriveControl, DriveStripDisplay, PanelCommand, PanelControl};
 use crate::dev::lk201::{key, Key};
 use crate::dev::wd1793::drive_letter;
 use sdl2::keyboard::{Mod, Scancode};
@@ -46,9 +47,10 @@ pub(crate) struct DecmateWindow {
     shown_title: String,
     strip: DriveStrip,
     control: DriveControl,
+    panel: PanelControl,
     wake: Arc<AtomicBool>,
-    /// The drive the mouse is on.
-    under_mouse: Option<usize>,
+    /// What of the strip the mouse is on.
+    under_mouse: Option<Spot>,
     /// The chooser that is up, if one is: for which drive, whether what is in
     /// that may be lost, and where the answer arrives.
     chooser: Option<(usize, bool, Receiver<Option<PathBuf>>)>,
@@ -73,6 +75,7 @@ impl DecmateWindow {
             title,
             strip: DriveStrip::new(drives.lights),
             control: drives.control,
+            panel: drives.panel,
             wake: drives.wake,
             under_mouse: None,
             chooser: None,
@@ -97,7 +100,11 @@ impl DecmateWindow {
     pub(crate) fn frame(&mut self) {
         self.poll_chooser();
         let changed = self.strip.update(Instant::now());
-        let title = self.under_mouse.map_or_else(|| self.title.clone(), |d| self.strip.describe(d));
+        let title = match self.under_mouse {
+            Some(Spot::Drive(d)) => self.strip.describe(d),
+            Some(Spot::Reset) => "Restart the machine, with the disks that are in".to_string(),
+            None => self.title.clone(),
+        };
         if title != self.shown_title {
             let _ = self.win.canvas().window_mut().set_title(&title);
             self.shown_title = title;
@@ -107,19 +114,28 @@ impl DecmateWindow {
         }
     }
 
-    fn drive_at(&self, x: i32, y: i32) -> Option<usize> {
+    fn spot_at(&self, x: i32, y: i32) -> Option<Spot> {
         let strip = DecmateView::HEIGHT as i32..(DecmateView::HEIGHT + DriveStrip::HEIGHT) as i32;
-        strip.contains(&y).then(|| self.strip.drive_at(x, DecmateView::WIDTH)).flatten()
+        strip.contains(&y).then(|| self.strip.spot_at(x, DecmateView::WIDTH)).flatten()
     }
 
     /// The mouse is here, or not in the window at all.
     pub(crate) fn mouse(&mut self, at: Option<(i32, i32)>) {
-        self.under_mouse = at.and_then(|(x, y)| self.drive_at(x, y));
+        self.under_mouse = at.and_then(|(x, y)| self.spot_at(x, y));
     }
 
     pub(crate) fn click(&mut self, x: i32, y: i32, button: MouseButton) {
-        let Some(drive) = self.drive_at(x, y).filter(|_| self.chooser.is_none()) else {
-            return;
+        let drive = match self.spot_at(x, y).filter(|_| self.chooser.is_none()) {
+            Some(Spot::Drive(drive)) => drive,
+            Some(Spot::Reset) if button == MouseButton::Left && self.strip.may_reset(Instant::now()) => {
+                // the second for a machine that had been halted
+                for command in [PanelCommand::ResetLine, PanelCommand::Run] {
+                    let _ = self.panel.send(command);
+                }
+                self.wake.store(true, Ordering::Relaxed);
+                return;
+            }
+            _ => return,
         };
         match button {
             MouseButton::Left | MouseButton::Right if drive == HARD_DISK => {

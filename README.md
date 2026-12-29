@@ -40,7 +40,7 @@ A terminal-driven emulator for several vintage computer systems, written in Rust
   DECmate/WPS, the word processor it was sold for, runs from its own diskette or off the hard
   disk. Cmd-K (left Alt-K elsewhere) opens a picture of the keyboard, for the keys yours lacks.
   A strip under the screen shows what each drive is doing, and a click there changes its
-  diskette. DEC's own System Test finds nothing wrong with it.
+  diskette or resets the machine. DEC's own System Test finds nothing wrong with it.
 - **Raytheon 703 (1967, 16-bit)**: a machine with no ROM at all, running sixteen levels of real
   interrupts, an interrupt-driven teletype, a fixed-head disc and a working front panel. Not a
   port of anything — it is written from the manufacturer's manuals. See below.

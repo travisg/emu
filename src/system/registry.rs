@@ -784,7 +784,7 @@ fn build_decmate2(config: &Config, console: ConsoleEndpoint) -> io::Result<Machi
         bus.change_disk(drive, Some(image)).map_err(invalid)?;
     }
     let view = crate::console::decmate_view::DecmateView::new(bus.screen(), font);
-    // the clicks on the drives under the screen, as the Kaypro's doors
+    // the clicks on the strip under the screen, as the Kaypro's doors
     let (ctl_tx, ctl_rx) = mpsc::channel();
     let wake = Arc::new(AtomicBool::new(false));
     Ok(Machine {
@@ -798,6 +798,7 @@ fn build_decmate2(config: &Config, console: ConsoleEndpoint) -> io::Result<Machi
             drives: crate::console::DriveStripDisplay {
                 lights: bus.lights(),
                 control: crate::console::DriveControl(ctl_tx.clone()),
+                panel: crate::console::PanelControl(ctl_tx.clone()),
                 wake: Arc::clone(&wake),
             },
         }),
