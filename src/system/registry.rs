@@ -23,7 +23,8 @@ use crate::system::config::{CommandLine, Config, Kind, OptionSpec, Parsed, Pick,
 use crate::system::{altair680, altair8800, decmate2, kaypro, obc6809, pdp8, ray703, rc2014, sys09};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{mpsc, Arc};
 use crate::emulator::Control;
 
 /// Everything built for one machine: a core, the bus it drives, and -- if it
@@ -55,6 +56,10 @@ pub struct Machine {
 pub struct ControlChannel {
     pub tx: mpsc::Sender<Control>,
     pub rx: mpsc::Receiver<Control>,
+    /// Raised when the window first sends anything, by one that seldom does:
+    /// until then the run loop looks at this and not at the channel, which
+    /// would cost a flat-out run a fifth of its speed.
+    pub wake: Option<Arc<AtomicBool>>,
 }
 
 /// Open the one spare serial line of a machine that has one, if the
@@ -261,7 +266,7 @@ fn altair_panel(state: &crate::console::AltairPanel) -> (crate::console::AltairP
     let (ctl_tx, ctl_rx) = mpsc::channel();
     let display =
         crate::console::AltairPanelDisplay { panel: state.clone(), control: crate::console::PanelControl(ctl_tx.clone()) };
-    (display, ControlChannel { tx: ctl_tx, rx: ctl_rx }, Box::new(state.clone()))
+    (display, ControlChannel { tx: ctl_tx, rx: ctl_rx, wake: None }, Box::new(state.clone()))
 }
 
 fn build_altair680(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machine> {
@@ -536,7 +541,7 @@ fn build_pdp8(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Machi
             })
         };
         (panel8i, panel8e) = (panel("panel"), panel("panel8e"));
-        control = Some(ControlChannel { tx: ctl_tx, rx: ctl_rx });
+        control = Some(ControlChannel { tx: ctl_tx, rx: ctl_rx, wake: None });
         run_lamp = Some(Box::new(state) as Box<dyn crate::console::RunLamp>);
         throttle_hz = Some(crate::cpu::pdp8::CLOCK_HZ);
     }
@@ -618,7 +623,7 @@ fn build_ray703(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Mac
             control: crate::console::PanelControl(ctl_tx.clone()),
             rack: rack_state,
         });
-        control = Some(ControlChannel { tx: ctl_tx, rx: ctl_rx });
+        control = Some(ControlChannel { tx: ctl_tx, rx: ctl_rx, wake: None });
         // A live panel is meaningless uncapped -- the lamps would be a
         // uniform blur -- so a panel machine asks for real time even if its
         // registry entry names no clock rate to default to. --no-throttle on
@@ -689,7 +694,7 @@ fn build_ray703(config: &Config, mut console: ConsoleEndpoint) -> io::Result<Mac
         bus.attach_tape_deck(deck.clone());
         let tx = control.get_or_insert_with(|| {
             let (tx, rx) = mpsc::channel();
-            ControlChannel { tx, rx }
+            ControlChannel { tx, rx, wake: None }
         });
         crate::console::TapeDisplay { deck, control: crate::console::TapeControl(tx.tx.clone()) }
     });
@@ -779,6 +784,9 @@ fn build_decmate2(config: &Config, console: ConsoleEndpoint) -> io::Result<Machi
         bus.change_disk(drive, Some(image)).map_err(invalid)?;
     }
     let view = crate::console::decmate_view::DecmateView::new(bus.screen(), font);
+    // the clicks on the drives under the screen, as the Kaypro's doors
+    let (ctl_tx, ctl_rx) = mpsc::channel();
+    let wake = Arc::new(AtomicBool::new(false));
     Ok(Machine {
         display: Some(Display::DecmateII {
             title: "DECmate II",
@@ -787,11 +795,16 @@ fn build_decmate2(config: &Config, console: ConsoleEndpoint) -> io::Result<Machi
             bell: bus.bell(),
             lamps: bus.lamps(),
             keyboard: config.flag("keyboard"),
+            drives: crate::console::DriveStripDisplay {
+                lights: bus.lights(),
+                control: crate::console::DriveControl(ctl_tx.clone()),
+                wake: Arc::clone(&wake),
+            },
         }),
         cpu: Box::new(decmate2::DecmateII::cpu()),
         bus: Box::new(bus),
         throttle_hz: None,
-        control: None,
+        control: Some(ControlChannel { tx: ctl_tx, rx: ctl_rx, wake: Some(wake) }),
         panel: None,
     })
 }
@@ -842,7 +855,7 @@ fn build_kaypro(config: &Config, console: ConsoleEndpoint) -> io::Result<Machine
         bus: Box::new(bus),
         display: Some(display),
         throttle_hz: None,
-        control: Some(ControlChannel { tx: ctl_tx, rx: ctl_rx }),
+        control: Some(ControlChannel { tx: ctl_tx, rx: ctl_rx, wake: None }),
         panel: None,
     })
 }
@@ -2031,7 +2044,7 @@ mod tests {
             panic!("tape display expected");
         };
         m.bus.io_write16(0xc6, 0x5a); // DOT C,6: punch a frame
-        let ControlChannel { tx, rx } = m.control.take().expect("a tape machine carries the control channel");
+        let ControlChannel { tx, rx, .. } = m.control.take().expect("a tape machine carries the control channel");
         drop(tx);
         let mut emu = Emulator::new(m.cpu, m.bus, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
         emu.set_control(Some(rx));

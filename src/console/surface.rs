@@ -57,6 +57,14 @@ impl Framebuffer {
         Framebuffer { width, height, pixels: vec![0; width as usize * height as usize * 4] }
     }
 
+    /// This picture with another of its width under it.
+    pub fn above(mut self, under: &Framebuffer) -> Framebuffer {
+        assert_eq!(self.width, under.width);
+        self.height += under.height;
+        self.pixels.extend_from_slice(&under.pixels);
+        self
+    }
+
     /// Blend `color` over the pixel at byte offset `o` by `alpha`.
     fn blend(&mut self, o: usize, color: Color, alpha: u8) {
         let p = &mut self.pixels[o..o + 4];
@@ -398,6 +406,28 @@ mod tests {
             let row = &px[y * 600..][..600];
             assert!(row.chunks(3).take(100).all(|p| (110..175).contains(&p[0])), "half the light or so in each: {row:?}");
             assert!(row.chunks(3).skip(100).all(|p| p == [0, 0, 0]));
+        }
+        // the same with a strip under it, which is made for the window
+        let mut wide = Framebuffer::new(1000, 160);
+        wide.clear(red);
+        let mut asked = Vec::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        win.photograph(tx);
+        win.show_over(&wide, |width| {
+            asked.push(width);
+            let mut strip = Framebuffer::new(width, 40);
+            strip.clear(blue);
+            strip
+        });
+        assert_eq!(asked, [1000, 400]);
+        let photograph = rx.try_recv().unwrap().unwrap();
+        assert_eq!((photograph.width, photograph.height, photograph.rgb.len()), (1000, 200, 600_000));
+        assert_eq!((&photograph.rgb[..3], &photograph.rgb[599_997..]), (&[200, 0, 0][..], &[0, 0, 200][..]));
+        win.canvas().set_logical_size(0, 0).unwrap();
+        let px = win.canvas().read_pixels(None, sdl2::pixels::PixelFormatEnum::RGB24).unwrap();
+        win.canvas().set_logical_size(400, 200).unwrap();
+        for (y, color) in [(0, [200, 0, 0]), (78, [200, 0, 0]), (81, [0, 0, 200]), (99, [0, 0, 200])] {
+            assert!(px[y * 600..][..600].chunks(3).all(|p| p == color), "row {y}");
         }
         win.zoom(Zoom::Reset);
         assert_eq!(win.canvas().window().size(), (400, 200));

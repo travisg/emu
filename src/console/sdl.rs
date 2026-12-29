@@ -342,6 +342,19 @@ pub(crate) fn choose_file(prompt: &str, start: &Path) -> Option<PathBuf> {
     })
 }
 
+/// [`choose_file`] for a disk image, on a thread of its own: where its
+/// answer arrives.
+pub(crate) fn choose_disk(prompt: String) -> Receiver<Option<PathBuf>> {
+    // start where the images live, if that directory is there
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let start = if cwd.join("disks").is_dir() { cwd.join("disks") } else { cwd };
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(choose_file(&prompt, &start));
+    });
+    rx
+}
+
 /// [`choose_file`] for a file to write: the platform's save dialog,
 /// offering `name` in `start`.
 pub(crate) fn choose_new_file(prompt: &str, start: &Path, name: &str) -> Option<PathBuf> {
@@ -615,14 +628,7 @@ impl SdlFrontend {
             let _ = self.drives.control.change_disk(drive, None);
         }
         let prompt = format!("Insert a floppy in drive {}:", drive_letter(drive));
-        // start where the images live, if that directory is there
-        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let start = if cwd.join("disks").is_dir() { cwd.join("disks") } else { cwd };
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(choose_file(&prompt, &start));
-        });
-        self.chooser = Some((drive, rx));
+        self.chooser = Some((drive, choose_disk(prompt)));
     }
 
     /// The chooser's answer, if it has one this frame: open the image and

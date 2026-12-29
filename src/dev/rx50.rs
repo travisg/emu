@@ -28,6 +28,7 @@
 //! allows for. A deleted data mark is written as an ordinary one: an image
 //! has nowhere to keep it.
 
+use crate::console::drive_strip::{Access, DriveLights};
 use crate::console::DiskImage;
 use crate::dev::teledisk;
 use crate::dev::wd1793::drive_letter;
@@ -111,6 +112,8 @@ pub struct Rx50 {
     fast_io: bool,
     /// Disks a snapshot being loaded brought, until the load is known good.
     loaded: Option<Vec<Option<DiskImage>>>,
+    /// What the window shows of the drives.
+    lights: DriveLights,
 }
 
 /// The whole of a disk from an image of either kind.
@@ -164,7 +167,9 @@ impl Rx50 {
             hz,
             fast_io: false,
             loaded: None,
+            lights: DriveLights::default(),
         };
+        (0..DRIVES).for_each(|d| rx.show(d));
         rx.initialize();
         rx
     }
@@ -183,7 +188,34 @@ impl Rx50 {
     pub fn mount(&mut self, drive: usize, image: Option<DiskImage>) -> Result<(), String> {
         let image = image.map(sectors_of).transpose()?;
         *self.slot(drive)? = image;
+        self.show(drive);
         Ok(())
+    }
+
+    pub fn lights(&self) -> &DriveLights {
+        &self.lights
+    }
+
+    /// Have the window show what is in a drive.
+    fn show(&self, drive: usize) {
+        self.lights.show(drive, self.drives[drive].as_ref());
+    }
+
+    /// The diskette in a drive has been written out to a file.
+    pub fn mark_saved(&self, drive: usize) {
+        if let Some(Some(image)) = self.drives.get(drive) {
+            image.mark_saved();
+            self.show(drive);
+        }
+    }
+
+    /// Light the drive the read or write under way is on, and no other.
+    fn light(&self) {
+        (0..DRIVES).for_each(|d| self.lights.end(d));
+        if let State::Busy { disk: true, .. } = self.state {
+            let access = if self.command & FUNCTION == READ { Access::Read } else { Access::Write };
+            self.lights.begin(self.drive(), access, self.track as u16);
+        }
     }
 
     fn slot(&mut self, drive: usize) -> Result<&mut Option<DiskImage>, String> {
@@ -212,6 +244,7 @@ impl Rx50 {
         self.at = [0; DRIVES];
         let home = if self.fast_io { 0 } else { furthest * STEP_MS * 1000 };
         self.busy(10_000 + home, false);
+        self.light();
     }
 
     fn cycles(&self, microseconds: u64) -> u32 {
@@ -265,7 +298,9 @@ impl Rx50 {
         } else if disk.write_protected {
             Err(PROTECTED)
         } else {
-            disk.write_at(offset, &self.silo).map_err(|_| BAD_DATA)
+            let written = disk.write_at(offset, &self.silo).map_err(|_| BAD_DATA);
+            self.show(drive);
+            written
         }
     }
 
@@ -276,13 +311,17 @@ impl Rx50 {
             if *left > cycles {
                 *left -= cycles;
             } else {
-                if *disk {
+                let disk = *disk;
+                if disk {
                     if let Err(code) = self.access() {
                         self.error_code = code;
                         self.error = true;
                     }
                 }
                 self.finish();
+                if disk {
+                    self.light();
+                }
             }
         }
         self.done && self.enabled
@@ -375,6 +414,7 @@ impl Rx50 {
             State::Track => {
                 self.track = ac as u8;
                 self.state = State::Busy { cycles: self.access_cycles(), disk: true };
+                self.light();
                 return ac;
             }
             State::Fill(at) => (at as usize, true),
@@ -425,6 +465,7 @@ impl Rx50 {
             hz: _the_clocks,
             fast_io: _the_command_lines,
             loaded: _mid_load,
+            lights: _the_windows,
         } = self;
         let (kind, value, access) = match *state {
             State::Idle => (0, 0, false),
@@ -499,6 +540,7 @@ impl Rx50 {
             })?);
         }
         self.loaded = (!r.keeps_disks()).then_some(disks);
+        self.light();
         Ok(())
     }
 
@@ -509,6 +551,7 @@ impl Rx50 {
             for (slot, image) in self.drives.iter_mut().zip(disks) {
                 *slot = image;
             }
+            (0..DRIVES).for_each(|d| self.show(d));
         }
     }
 }
@@ -627,6 +670,53 @@ mod tests {
         rx.initialize();
         finish(&mut rx);
         assert_eq!(rx.iot(XDR, 0).0, IS_RX50);
+    }
+
+    /// The window's light is on for the seek and the wait as well, on the
+    /// drive the command is for, and a written diskette is unsaved until it
+    /// is written out.
+    #[test]
+    fn the_window_is_told_of_every_access() {
+        use crate::console::drive_strip::DriveStrip;
+        use std::time::{Duration, Instant};
+        let mut rx = ready();
+        rx.mount(3, Some(diskette("a"))).unwrap();
+        let mut strip = DriveStrip::new(rx.lights().clone());
+        let mut now = Instant::now();
+        let mut lit = |s: &mut DriveStrip| {
+            // long after the last, so that only an access under way is seen
+            s.update(now);
+            now += Duration::from_secs(1);
+            s.update(now);
+            s.lit()
+        };
+        rx.iot(0, 1);
+        assert_eq!(lit(&mut strip), []);
+        ask(&mut rx, 0o26, 40, 6);
+        rx.poll(1000);
+        // which SEL does not move
+        rx.iot(0, 0);
+        assert_eq!(lit(&mut strip), [(3, Access::Read, 40)]);
+        rx.iot(0, 1);
+        finish(&mut rx);
+        assert_eq!(lit(&mut strip), []);
+        assert!(strip.describe(3).starts_with("Drive D: a (click"));
+        silo(&mut rx);
+        ask(&mut rx, 0o24, 41, 6);
+        assert_eq!(lit(&mut strip), [(3, Access::Write, 41)]);
+        finish(&mut rx);
+        assert_eq!(lit(&mut strip), []);
+        assert!(strip.describe(3).starts_with("Drive D: a, changes not saved"));
+        rx.mark_saved(3);
+        // the same again is nothing to save
+        ask(&mut rx, 0o24, 41, 6);
+        finish(&mut rx);
+        lit(&mut strip);
+        assert!(strip.describe(3).starts_with("Drive D: a (click"));
+        // cut short
+        ask(&mut rx, 0o26, 3, 6);
+        rx.initialize();
+        assert_eq!(lit(&mut strip), []);
     }
 
     #[test]

@@ -30,6 +30,7 @@ use crate::settings::Settings;
 use sdl2::event::Event;
 use sdl2::keyboard::{Keycode, Mod};
 use sdl2::pixels::{Color, PixelFormatEnum};
+use sdl2::rect::Rect;
 use sdl2::render::{Canvas, ScaleMode, Texture, TextureCreator};
 use sdl2::video::{Window, WindowContext};
 use std::sync::mpsc::Sender;
@@ -180,26 +181,52 @@ impl ZoomWindow {
     /// window's own size, or as tall and with more dots across, which are
     /// all in a photograph of it.
     pub(crate) fn show(&mut self, picture: &Framebuffer) {
+        self.show_with(picture, None);
+    }
+
+    /// The same for a picture that leaves the bottom of the window to
+    /// another, which `under` draws as wide as it is asked to: the window's
+    /// own width whatever the picture's, so that it is not squeezed.
+    pub(crate) fn show_over(&mut self, picture: &Framebuffer, mut under: impl FnMut(u32) -> Framebuffer) {
+        self.show_with(picture, Some(&mut under));
+    }
+
+    fn show_with(&mut self, picture: &Framebuffer, mut under: Option<&mut dyn FnMut(u32) -> Framebuffer>) {
+        let mut whole = |photograph: &Framebuffer| {
+            let copy = Framebuffer { pixels: photograph.pixels.clone(), ..*photograph };
+            under.as_mut().map(|under| copy.above(&under(photograph.width)))
+        };
         let Framebuffer { width, height, .. } = *picture;
         if width == self.width {
+            let both = whole(picture);
             let creator = self.canvas.texture_creator();
-            if let Some(tex) = texture(&creator, picture) {
+            if let Some(tex) = texture(&creator, both.as_ref().unwrap_or(picture)) {
                 self.draw(|c| drop(c.copy(&tex, None, None)));
             }
             return;
         }
-        for p in std::mem::take(&mut self.photographers) {
-            let rgb = picture.pixels.as_chunks::<4>().0.iter().flat_map(|p| &p[..3]).copied().collect();
-            let _ = p.send(Ok(Picture { width, height, rgb }));
+        let photographers = std::mem::take(&mut self.photographers);
+        if !photographers.is_empty() {
+            let both = whole(picture);
+            let Framebuffer { width, height, pixels } = both.as_ref().unwrap_or(picture);
+            let rgb: Vec<u8> = pixels.as_chunks::<4>().0.iter().flat_map(|p| &p[..3]).copied().collect();
+            for p in photographers {
+                let _ = p.send(Ok(Picture { width: *width, height: *height, rgb: rgb.clone() }));
+            }
         }
         let output = self.canvas.output_size().unwrap_or((self.width, self.height));
         let fitted = picture.scaled_across(shown_width((self.width, self.height), output));
+        let strip = under.map(|under| under(self.width));
         self.canvas.set_draw_color(Color::BLACK);
         self.canvas.clear();
         let creator = self.canvas.texture_creator();
-        if let Some(mut tex) = texture(&creator, &fitted) {
-            tex.set_scale_mode(if output.1.is_multiple_of(height) { ScaleMode::Nearest } else { ScaleMode::Linear });
-            let _ = self.canvas.copy(&tex, None, None);
+        let crisp = output.1.is_multiple_of(self.height);
+        for (part, y) in [(Some(&fitted), 0), (strip.as_ref(), height)] {
+            let Some((part, mut tex)) = part.and_then(|p| Some((p, texture(&creator, p)?))) else {
+                continue;
+            };
+            tex.set_scale_mode(if crisp { ScaleMode::Nearest } else { ScaleMode::Linear });
+            let _ = self.canvas.copy(&tex, None, Rect::new(0, y as i32, self.width, part.height));
         }
         self.canvas.present();
     }

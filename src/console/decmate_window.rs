@@ -7,7 +7,13 @@
  * https://opensource.org/licenses/MIT
  */
 //! The DECmate II's window: its screen as [`DecmateView`] draws it, one of
-//! [`super::windows`]'s frontend, and its keyboard.
+//! [`super::windows`]'s frontend, the [`DriveStrip`] under that, and its
+//! keyboard.
+//!
+//! A click on a diskette drive in the strip puts the platform's file chooser
+//! up, and what it picks goes in through the run loop's control channel, the
+//! old diskette staying until then; the right button ejects. One with unsaved
+//! changes takes a second click ([`DriveStrip::may_take_out`]).
 //!
 //! The keyboard is an LK201 (`dev::lk201`), which the machine's own software
 //! makes characters of, so what goes to it is keys, up and down, by where
@@ -17,23 +23,61 @@
 //! is the host's.
 
 use super::decmate_view::DecmateView;
+use super::drive_strip::{DriveStrip, HARD_DISK};
 use super::lk201_window::TOGGLE_NAME;
+use super::sdl::choose_disk;
 use super::zoom::ZoomWindow;
+use super::{DiskImage, DriveControl, DriveStripDisplay};
 use crate::dev::lk201::{key, Key};
+use crate::dev::wd1793::drive_letter;
 use sdl2::keyboard::{Mod, Scancode};
-use std::sync::mpsc::Sender;
+use sdl2::mouse::MouseButton;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::time::Instant;
 
 pub(crate) struct DecmateWindow {
     view: DecmateView,
     win: ZoomWindow,
+    /// The title, and the one shown, which is a drive's with the mouse on it.
+    title: String,
+    shown_title: String,
+    strip: DriveStrip,
+    control: DriveControl,
+    wake: Arc<AtomicBool>,
+    /// The drive the mouse is on.
+    under_mouse: Option<usize>,
+    /// The chooser that is up, if one is: for which drive, whether what is in
+    /// that may be lost, and where the answer arrives.
+    chooser: Option<(usize, bool, Receiver<Option<PathBuf>>)>,
     pub(crate) keys: HostKeys,
 }
 
 impl DecmateWindow {
-    pub(crate) fn new(video: &sdl2::VideoSubsystem, title: &str, view: DecmateView, keys: Sender<Key>) -> Result<Self, String> {
+    pub(crate) fn new(
+        video: &sdl2::VideoSubsystem,
+        title: &str,
+        view: DecmateView,
+        keys: Sender<Key>,
+        drives: DriveStripDisplay,
+    ) -> Result<Self, String> {
         let title = format!("{title} ({TOGGLE_NAME}: keyboard)");
-        let win = ZoomWindow::new(video, &title, "decmate2", (DecmateView::WIDTH, DecmateView::HEIGHT), true)?;
-        Ok(DecmateWindow { view, win, keys: HostKeys::new(keys) })
+        let size = (DecmateView::WIDTH, DecmateView::HEIGHT + DriveStrip::HEIGHT);
+        let win = ZoomWindow::new(video, &title, "decmate2", size, true)?;
+        Ok(DecmateWindow {
+            view,
+            win,
+            shown_title: title.clone(),
+            title,
+            strip: DriveStrip::new(drives.lights),
+            control: drives.control,
+            wake: drives.wake,
+            under_mouse: None,
+            chooser: None,
+            keys: HostKeys::new(keys),
+        })
     }
 
     pub(crate) fn window_id(&self) -> u32 {
@@ -49,11 +93,86 @@ impl DecmateWindow {
         self.view.invalidate();
     }
 
-    pub(crate) fn render_if_needed(&mut self) {
-        if !self.view.take_redraw() {
+    /// Once a frame.
+    pub(crate) fn frame(&mut self) {
+        self.poll_chooser();
+        let changed = self.strip.update(Instant::now());
+        let title = self.under_mouse.map_or_else(|| self.title.clone(), |d| self.strip.describe(d));
+        if title != self.shown_title {
+            let _ = self.win.canvas().window_mut().set_title(&title);
+            self.shown_title = title;
+        }
+        if self.view.take_redraw() | changed {
+            self.win.show_over(&self.view.render(), |width| self.strip.render(width));
+        }
+    }
+
+    fn drive_at(&self, x: i32, y: i32) -> Option<usize> {
+        let strip = DecmateView::HEIGHT as i32..(DecmateView::HEIGHT + DriveStrip::HEIGHT) as i32;
+        strip.contains(&y).then(|| self.strip.drive_at(x, DecmateView::WIDTH)).flatten()
+    }
+
+    /// The mouse is here, or not in the window at all.
+    pub(crate) fn mouse(&mut self, at: Option<(i32, i32)>) {
+        self.under_mouse = at.and_then(|(x, y)| self.drive_at(x, y));
+    }
+
+    pub(crate) fn click(&mut self, x: i32, y: i32, button: MouseButton) {
+        let Some(drive) = self.drive_at(x, y).filter(|_| self.chooser.is_none()) else {
+            return;
+        };
+        match button {
+            MouseButton::Left | MouseButton::Right if drive == HARD_DISK => {
+                self.strip.say("The hard disk stays in: it is named when the machine is started, by hd =".into(), Instant::now());
+            }
+            MouseButton::Left if self.may_take_out(drive) => {
+                let losing = self.strip.is_unsaved(drive);
+                self.chooser = Some((drive, losing, choose_disk(format!("Put a diskette in drive {}:", drive_letter(drive)))));
+            }
+            // an empty one has nothing to eject
+            MouseButton::Right if self.strip.has_disk(drive) && self.may_take_out(drive) => {
+                self.change_disk(drive, None);
+            }
+            _ => {}
+        }
+    }
+
+    fn change_disk(&self, drive: usize, image: Option<DiskImage>) {
+        // Err only once the run loop is gone
+        let _ = self.control.change_disk(drive, image);
+        self.wake.store(true, Ordering::Relaxed);
+    }
+
+    fn may_take_out(&mut self, drive: usize) -> bool {
+        self.strip.may_take_out(drive, Instant::now())
+    }
+
+    /// The chooser's answer, if it has come. With none the drive keeps what
+    /// it has.
+    fn poll_chooser(&mut self) {
+        let Some((drive, losing, answer)) = &self.chooser else {
+            return;
+        };
+        let (drive, losing) = (*drive, *losing);
+        let picked = match answer.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            picked => picked.ok().flatten(),
+        };
+        self.chooser = None;
+        let Some(path) = picked else {
+            return;
+        };
+        // written to since the click, which nobody has been asked about
+        if !losing && !self.may_take_out(drive) {
             return;
         }
-        self.win.show(&self.view.render());
+        match DiskImage::open(path) {
+            Ok(image) => self.change_disk(drive, Some(image)),
+            Err(e) => {
+                eprintln!("drive {}: {e}", drive_letter(drive));
+                self.strip.say(e, Instant::now());
+            }
+        }
     }
 }
 

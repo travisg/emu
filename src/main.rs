@@ -589,21 +589,27 @@ fn main() -> ExitCode {
     // the console alone keeps no history until it is opened
     emu.set_history(args.debug.is_some() || scripted);
     // The run loop's control channel: the factory made one for a window
-    // with controls on it -- a panel, or the Kaypro's drive doors -- and
+    // with controls on it -- a panel, or the Kaypro's and DECmate's drives -- and
     // the window holds a clone of the sender inside the display; the debug
     // port shares it or gets one of its own.
     let has_window_controls = machine.control.is_some();
-    let (ctl_tx, ctl_rx) = match machine.control {
-        Some(registry::ControlChannel { tx, rx }) => (tx, rx),
-        None => mpsc::channel(),
+    let (ctl_tx, ctl_rx, window_wake) = match machine.control {
+        Some(registry::ControlChannel { tx, rx, wake }) => (tx, rx, wake),
+        None => {
+            let (tx, rx) = mpsc::channel();
+            (tx, rx, None)
+        }
     };
-    // The console's flag: raised when Ctrl-] first opens it.
-    let wake = Arc::new(AtomicBool::new(false));
-    if has_window_controls || args.debug.is_some() || scripted {
+    let window_waits = window_wake.is_some();
+    // The console's flag, raised when Ctrl-] first opens it, and that of a
+    // window which raises one.
+    let wake = window_wake.unwrap_or_default();
+    if has_window_controls && !window_waits || args.debug.is_some() || scripted {
         emu.set_control(Some(ctl_rx));
-    } else if interactive {
-        // nobody is on the channel until the console is opened, and until
-        // then the run loop only looks at the flag
+    } else if interactive || window_waits {
+        // nobody is on the channel until the console is opened or the
+        // window has something to send, and until then the run loop only
+        // looks at the flag
         emu.set_dormant_control(ctl_rx, Arc::clone(&wake));
     }
     if has_panel || args.debug.is_some() || scripted {

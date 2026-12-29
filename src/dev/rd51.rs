@@ -27,6 +27,7 @@
 //! sectors are laid in and the marks on bad ones are not kept, and no block
 //! is ever bad: the map of replacements is not looked at.
 
+use crate::console::drive_strip::{self, Access, DriveLights};
 use crate::console::DiskImage;
 use crate::snapshot::{Reader, Writer};
 use std::collections::VecDeque;
@@ -229,6 +230,8 @@ pub struct Rd51 {
     fast_io: bool,
     /// The disk a snapshot being loaded brought, until the load is known good.
     loaded: Option<(DiskImage, Geometry)>,
+    /// What the window shows of the drive.
+    lights: DriveLights,
 }
 
 /// What the drive has, from its control block if that fits the image's size.
@@ -243,7 +246,8 @@ fn physical_of(image: &mut DiskImage) -> Result<Geometry, String> {
 }
 
 impl Rd51 {
-    pub fn new(mut drive: DiskImage, hz: u64) -> Result<Self, String> {
+    /// The controller with this in its drive, which `lights` will show.
+    pub fn new(mut drive: DiskImage, hz: u64, lights: DriveLights) -> Result<Self, String> {
         let physical = physical_of(&mut drive)?;
         let mut rd = Rd51 {
             drive,
@@ -267,7 +271,9 @@ impl Rd51 {
             hz,
             fast_io: false,
             loaded: None,
+            lights,
         };
+        rd.show();
         rd.power_on();
         Ok(rd)
     }
@@ -283,6 +289,38 @@ impl Rd51 {
 
     pub fn image(&self) -> &DiskImage {
         &self.drive
+    }
+
+    /// Have the window show what is in the drive.
+    fn show(&self) {
+        self.lights.show(drive_strip::HARD_DISK, Some(&self.drive));
+    }
+
+    /// The disk has been written out to a file.
+    pub fn mark_saved(&self) {
+        self.drive.mark_saved();
+        self.show();
+    }
+
+    /// Light the drive if the command under way is one that uses it.
+    fn light(&self) {
+        let access = match self.command & COMMAND {
+            _ if !matches!(self.state, State::Busy(_)) => None,
+            READ | MOUNT_VOLUME | READ_DIRECTORIES | RESTORE | SELF_TEST => Some(Access::Read),
+            WRITE | FORMAT | UPDATE_VOLUME => Some(Access::Write),
+            _ => None,
+        };
+        match access {
+            Some(access) => {
+                let cylinder = match self.command & COMMAND {
+                    READ | WRITE | FORMAT => self.address().map_or(self.at.0, |to| to.0),
+                    // the directory's, and home
+                    _ => 0,
+                };
+                self.lights.begin(drive_strip::HARD_DISK, access, cylinder);
+            }
+            None => self.lights.end(drive_strip::HARD_DISK),
+        }
     }
 
     /// Whether there is something on the disk for the boot rom to start.
@@ -307,7 +345,12 @@ impl Rd51 {
             if *left > cycles {
                 *left -= cycles;
             } else {
+                let saved = !self.drive.is_unsaved();
                 self.carry_out();
+                self.light();
+                if saved && self.drive.is_unsaved() {
+                    self.show();
+                }
             }
         }
         self.done && self.enabled
@@ -361,6 +404,7 @@ impl Rd51 {
         } else {
             self.state = State::Busy(self.duration());
         }
+        self.light();
     }
 
     /// `RDTD`, whichever way the command goes. The accumulator after.
@@ -373,6 +417,7 @@ impl Rd51 {
                     self.request = true;
                 } else {
                     self.state = State::Busy(self.duration());
+                    self.light();
                 }
                 0
             }
@@ -735,6 +780,7 @@ impl Rd51 {
             hz: _the_clocks,
             fast_io: _the_command_lines,
             loaded: _mid_load,
+            lights: _the_windows,
         } = self;
         let contents = drive.contents().map_err(|e| format!("{}: {e}", drive.path.display()))?;
         w.str(&drive.path.display().to_string());
@@ -830,6 +876,7 @@ impl Rd51 {
         for flag in [&mut self.special, &mut self.done, &mut self.request, &mut self.error, &mut self.enabled] {
             *flag = r.bool()?;
         }
+        self.light();
         Ok(())
     }
 
@@ -838,6 +885,7 @@ impl Rd51 {
     pub fn commit_loaded(&mut self) {
         if let Some((drive, physical)) = self.loaded.take() {
             (self.drive, self.physical) = (drive, physical);
+            self.show();
         }
     }
 }
@@ -866,7 +914,7 @@ mod tests {
     }
 
     fn with(disk: Vec<u8>) -> Rd51 {
-        Rd51::new(DiskImage::in_memory("test".into(), disk, false), HZ).unwrap()
+        Rd51::new(DiskImage::in_memory("test".into(), disk, false), HZ, DriveLights::default()).unwrap()
     }
 
     /// A command as a program gives one, to its end: what came, or the error.
@@ -923,6 +971,38 @@ mod tests {
     }
 
     const BOTH: u16 = MAY_READ | MAY_WRITE;
+
+    /// The window's light is the drive's, for as long as a command keeps it.
+    #[test]
+    fn the_window_is_told_of_every_access() {
+        use crate::console::drive_strip::DriveStrip;
+        use std::time::{Duration, Instant};
+        let lights = DriveLights::default();
+        let mut strip = DriveStrip::new(lights.clone());
+        let mut now = Instant::now();
+        let mut lit = || {
+            strip.update(now);
+            now += Duration::from_secs(1);
+            strip.update(now);
+            (strip.lit(), strip.describe(drive_strip::HARD_DISK).ends_with("changes not saved"))
+        };
+        let light = |access, cylinder| vec![(drive_strip::HARD_DISK, access, cylinder)];
+        let mut rd = Rd51::new(DiskImage::in_memory("test".into(), formatted(), false), HZ, lights).unwrap();
+        assert_eq!(lit(), (light(Access::Read, 0), false), "its self test");
+        rd.poll(1_000_000);
+        assert_eq!(lit(), (vec![], false));
+        assert!(skips(&mut rd, RDSD));
+        tell(&mut rd, SPECIAL_MODE, &[]).unwrap();
+        tell(&mut rd, FILL_BUFFER, &[0o1234; 256]).unwrap();
+        tell(&mut rd, PHYSICAL_ADDRESS, &[0, 200, 1, 3]).unwrap();
+        assert_eq!(lit(), (vec![], false), "none of these is the drive's");
+        rd.iot(RDSC, WRITE);
+        assert_eq!(lit(), (light(Access::Write, 200), false));
+        rd.poll(HZ as u32);
+        assert_eq!(lit(), (vec![], true));
+        rd.mark_saved();
+        assert_eq!(lit(), (vec![], false));
+    }
 
     #[test]
     fn a_new_disk_is_formatted_and_has_one_volume() {

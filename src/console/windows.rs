@@ -181,11 +181,11 @@ impl WindowsFrontend {
                 }
                 (title, None, None, Vec::new(), vt100)
             }
-            Display::DecmateII { title, view, keys, bell, lamps: its_lamps, keyboard } => {
+            Display::DecmateII { title, view, keys, bell, lamps: its_lamps, keyboard, drives } => {
                 // the click that goes to the keyboard's window is on a key
                 sdl2::hint::set("SDL_MOUSE_FOCUS_CLICKTHROUGH", "1");
                 lamps = Some((its_lamps, keyboard));
-                decmate = Some((DecmateWindow::new(&video, title, view, keys)?, bell, 0));
+                decmate = Some((DecmateWindow::new(&video, title, view, keys, drives)?, bell, 0));
                 (title, None, None, Vec::new(), None)
             }
             Display::CharCell { .. } => return Err("WindowsFrontend takes no character screen".to_string()),
@@ -376,6 +376,18 @@ impl WindowsFrontend {
                             if let Some((d, ..)) = self.decmate.as_mut().filter(|_| mouse_btn == MouseButton::Left) {
                                 k.click(x, y, &mut d.keys);
                             }
+                        } else if let Some((d, ..)) = self.decmate.as_mut().filter(|(d, ..)| d.window_id() == window_id) {
+                            d.click(x, y, mouse_btn);
+                        }
+                    }
+                    Event::MouseMotion { window_id, x, y, .. } => {
+                        if let Some((d, ..)) = self.decmate.as_mut().filter(|(d, ..)| d.window_id() == window_id) {
+                            d.mouse(Some((x, y)));
+                        }
+                    }
+                    Event::Window { win_event: WindowEvent::Leave, window_id, .. } => {
+                        if let Some((d, ..)) = self.decmate.as_mut().filter(|(d, ..)| d.window_id() == window_id) {
+                            d.mouse(None);
                         }
                     }
                     Event::MouseButtonUp { mouse_btn: MouseButton::Left, .. } => {
@@ -448,7 +460,7 @@ impl WindowsFrontend {
                 rung |= std::mem::replace(heard, rings) != rings;
             }
             if let Some((d, bell, heard)) = &mut self.decmate {
-                d.render_if_needed();
+                d.frame();
                 if let Some(k) = &mut self.keyboard {
                     k.render_if_needed(&d.keys);
                 }

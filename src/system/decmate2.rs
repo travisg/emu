@@ -37,6 +37,7 @@
 //! options. The printer port has nothing on it.
 
 use crate::bus::{Bus, Endian, IntStatus};
+use crate::console::drive_strip::DriveLights;
 use crate::console::{Bell, ConsoleEndpoint, DiskImage};
 use crate::cpu::pdp8::{Cpu8, Model, CAF, CLOCK_HZ};
 use crate::dev::decmate_video::{Screen, Video};
@@ -265,7 +266,7 @@ impl DecmateII {
         }
         let drive = DiskImage::open(path)?;
         println!("DECmate II: hard disk '{}'{}", drive.path.display(), image_note(&drive));
-        let mut hard_disk = Rd51::new(drive, self.hz)?;
+        let mut hard_disk = Rd51::new(drive, self.hz, self.lights())?;
         if self.fast_io {
             hard_disk.set_fast_io();
         }
@@ -284,6 +285,11 @@ impl DecmateII {
 
     pub fn lamps(&self) -> crate::dev::lk201::Lamps {
         self.keyboard.lamps()
+    }
+
+    /// What the drives are doing.
+    pub fn lights(&self) -> DriveLights {
+        self.disk.lights().clone()
     }
 
     /// Where a window's keyboard sends its keys.
@@ -515,7 +521,15 @@ impl Bus for DecmateII {
         if drive == HARD_DISK_DRIVE && self.hard_disk.is_some() {
             return Err("the hard disk does not come out".into());
         }
-        self.disk.mount(drive, image)?;
+        let named = image.as_ref().map(|i| (i.path.display().to_string(), i.path.file_name().map(|n| n.to_string_lossy().into_owned())));
+        if let Err(e) = self.disk.mount(drive, image) {
+            // the window has a line for why, and no room for a whole path
+            self.disk.lights().refuse(match &named {
+                Some((path, Some(name))) => e.replace(path, name),
+                _ => e.clone(),
+            });
+            return Err(e);
+        }
         match self.disk.disk(drive) {
             Some(i) => println!("DECmate II: drive {}: inserted '{}'{}", drive_letter(drive), i.path.display(), image_note(i)),
             None => println!("DECmate II: drive {}: ejected", drive_letter(drive)),
@@ -528,7 +542,12 @@ impl Bus for DecmateII {
             Some(d) if drive == HARD_DISK_DRIVE => d.image().contents().map_err(|e| e.to_string())?,
             _ => self.disk.disk_contents(drive)?,
         };
-        crate::snapshot::write_new_file(path, &contents)
+        crate::snapshot::write_new_file(path, &contents)?;
+        match &self.hard_disk {
+            Some(d) if drive == HARD_DISK_DRIVE => d.mark_saved(),
+            _ => self.disk.mark_saved(drive),
+        }
+        Ok(())
     }
 
     fn commit_loaded_disks(&mut self) {
@@ -628,6 +647,7 @@ impl Bus for DecmateII {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::console::drive_strip::DriveStrip;
     use crate::cpu::Cpu;
     use crate::dev::decmate_video::RowSize;
 
@@ -783,7 +803,7 @@ mod tests {
 
     fn with_hard_disk(mut m: DecmateII, disk: Vec<u8>) -> DecmateII {
         let image = DiskImage::in_memory("hard.img".into(), disk, false);
-        m.hard_disk = Some(Rd51::new(image, CLOCK_HZ).unwrap());
+        m.hard_disk = Some(Rd51::new(image, CLOCK_HZ, m.lights()).unwrap());
         m
     }
 
@@ -975,6 +995,13 @@ mod tests {
         m.save_disk(1, &path).unwrap();
         assert!(std::fs::read(&path).unwrap() == bytes);
         assert!(m.save_disk(1, &path).is_err(), "never over a file");
+        // the window hears why one will not go in, by its name alone
+        let mut strip = DriveStrip::new(m.lights());
+        let short = DiskImage::in_memory("/some/where/short.img".into(), vec![0; 3], false);
+        assert!(m.change_disk(1, Some(short)).unwrap_err().starts_with("/some/where/short.img: 3 bytes"));
+        strip.update(std::time::Instant::now());
+        assert!(strip.notice().unwrap().starts_with("short.img: 3 bytes is not"));
+        assert!(strip.describe(1).starts_with("Drive B: x "), "and the drive keeps what it had");
         std::fs::remove_file(&path).unwrap();
         let mut w = Writer::new();
         m.save_state(&mut w).unwrap();

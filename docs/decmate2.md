@@ -68,7 +68,16 @@ What the default modes of the function keys are is a guess, the manual being ill
 
 ## The diskettes
 
-**Four drives, `a` to `d`** (`src/dev/rx50.rs`), two to an RX50. `a` is `disks/decmate2-os278.td0`, which `tools/fetch-roms.py` puts there, and is empty if that is missing; `--disk PATH` or `a = PATH` names another. OS/278 calls them `RX50` to `RX53`. They are changed at run time by the debug port's and the `emu>` prompt's `disk`, `eject` and `savedisk`; the window has no doors to click.
+**Four drives, `a` to `d`** (`src/dev/rx50.rs`), two to an RX50. `a` is `disks/decmate2-os278.td0`, which `tools/fetch-roms.py` puts there, and is empty if that is missing; `--disk PATH` or `a = PATH` names another. OS/278 calls them `RX50` to `RX53`. They are changed at run time by a click on the strip under the screen, or by the debug port's and the `emu>` prompt's `disk`, `eject` and `savedisk`.
+
+**The strip under the screen has a block for each drive** (`src/console/drive_strip.rs`), and one for the hard disk if there is one. It is the emulator's: the machine's drives were in a box beside it. In a block are
+
+- a light, green for a read and amber for a write, on from the start of the seek and for a tenth of a second at least;
+- the file, without `decmate2-` and its extension; the window's title has the whole path while the mouse is on the block;
+- a `*` when what has been written is only in memory, a Teledisk image's or a restored snapshot's, and has not been saved: it is lost when the machine ends;
+- the track, or the hard disk's cylinder, during an access.
+
+A click on a diskette's block puts up a file chooser, and the diskette that is in stays in until another is picked; a right click ejects. **One with a `*` is not changed or ejected by the first click**, which says so in the strip: `savedisk a FILE` keeps the changes, and a second click within eight seconds loses them. The `disk` and `eject` commands do not ask. What the machine will not take as a diskette is told in the strip too, and the hard disk stays in.
 
 An image is one of two kinds. **A plain one is 409,600 bytes**, 80 tracks of 10 sectors of 512 bytes, each track's sectors in the order of their numbers, and writes go through to it. **A Teledisk image** (`.td0`, `src/dev/teledisk.rs`), which is how DEC's diskettes are archived, goes in as a copy in memory: what is written to it is gone when the machine is. To keep it, `savedisk a NEW.rx50` writes a plain one, and that is the one to mount. Teledisk's advanced compression is not read.
 
@@ -84,7 +93,7 @@ The specification does not give the status word or the error codes. That the sta
 
 **`hd = PATH` (`--set hd=PATH`) fits the RD51D controller and a drive** (`src/dev/rd51.rs`), device 70. **A file that is not there is made**: a new disk, an RD51 of ten megabytes. Writes go through to the file, always. An image is the disk's sectors in order by cylinder, head and sector, of 512 bytes, and is known by its size: the RD50, RD51, RD31, RD52 and RD53 (5, 10, 20, 34 and 67 million bytes), or any other its own control block, in block 1, describes.
 
-The disk is divided into volumes, up to sixty, with a directory the controller keeps. A program has the controller mount one by its name on a device number, and then reads and writes the blocks of that, never seeing the rest of the disk. **OS/278 and the others only use volumes; DEC's Master Menu is what makes them**, and what the hard disk boots. To set a disk up, from the three diskettes `tools/fetch-roms.py` puts in `disks` (DO is F16 or Alt-F6):
+The disk is divided into volumes, up to sixty, with a directory the controller keeps. A program has the controller mount one by its name on a device number, and then reads and writes the blocks of that, never seeing the rest of the disk. **OS/278 and the others only use volumes; DEC's Master Menu is what makes them**, and what the hard disk boots. To set a disk up, from the three diskettes `tools/fetch-roms.py` puts in `disks` (DO is F16 or Alt-F6). Where a step has `disk a`, a click on drive A in the strip does as well:
 
 1. `emu -s decmate2 --set hd=disks/decmate2-hd.img --disk disks/decmate2-systest.td0`, the System Test Diskette. `Update internal data on hard disk drive` puts the terminal program on the disk, which is what a new one lacks. `Format hard disk drive` does too, and wipes it.
 2. At the `emu>` prompt, `disk a disks/decmate2-mastmena.td0`, `reset`, `run`. `INST` installs the Master Menu, asking for `decmate2-mastmenb.td0` and then for the first again, by `disk a`.

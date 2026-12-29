@@ -22,6 +22,7 @@
 //! Nothing is shared, so the equivalent race is unrepresentable rather than
 //! merely avoided.
 
+use std::cell::Cell;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -36,6 +37,7 @@ pub mod decmate_view;
 pub mod decmate_window;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lk201_window;
+pub mod drive_strip;
 pub(crate) mod lamps;
 pub mod panel680;
 pub mod panel703;
@@ -1021,6 +1023,9 @@ pub struct DiskImage {
     /// go to this copy, so the session keeps what it writes and the file
     /// never changes.
     copy: Option<Vec<u8>>,
+    /// The copy has been changed since it was made or last saved. What a
+    /// snapshot brought back starts out saved: the snapshot has it.
+    unsaved: Cell<bool>,
 }
 
 impl DiskImage {
@@ -1030,16 +1035,16 @@ impl DiskImage {
     /// `Bus::change_disk`, since only the machine knows its geometry.
     pub fn open(path: PathBuf) -> Result<Self, String> {
         let file = match OpenOptions::new().read(true).write(true).open(&path) {
-            Ok(file) => return Ok(DiskImage { path, file: Some(file), write_protected: false, copy: None }),
+            Ok(file) => return Ok(DiskImage { path, file: Some(file), write_protected: false, copy: None, unsaved: Cell::new(false) }),
             Err(_) => File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?,
         };
-        Ok(DiskImage { path, file: Some(file), write_protected: true, copy: None })
+        Ok(DiskImage { path, file: Some(file), write_protected: true, copy: None, unsaved: Cell::new(false) })
     }
 
     /// Open `path` copy-on-write: see `copy_on_write`.
     pub fn open_copy_on_write(path: PathBuf) -> Result<Self, String> {
         let file = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut image = DiskImage { path, file: Some(file), write_protected: false, copy: None };
+        let mut image = DiskImage { path, file: Some(file), write_protected: false, copy: None, unsaved: Cell::new(false) };
         image.copy_on_write()?;
         Ok(image)
     }
@@ -1064,10 +1069,20 @@ impl DiskImage {
         self.copy.is_some()
     }
 
+    /// Whether it has been written to, and only in memory.
+    pub fn is_unsaved(&self) -> bool {
+        self.unsaved.get()
+    }
+
+    /// What is in memory has been written out somewhere.
+    pub fn mark_saved(&self) {
+        self.unsaved.set(false);
+    }
+
     /// A disk a snapshot held, in memory and copy-on-write: what is
     /// written to it stays in the session, and `path` only names it.
     pub fn in_memory(path: PathBuf, bytes: Vec<u8>, write_protected: bool) -> Self {
-        DiskImage { path, file: None, write_protected, copy: Some(bytes) }
+        DiskImage { path, file: None, write_protected, copy: Some(bytes), unsaved: Cell::new(false) }
     }
 
     /// The whole disk, as a snapshot embeds it.
@@ -1119,7 +1134,11 @@ impl DiskImage {
         }
         match &mut self.copy {
             Some(c) => {
-                c[offset as usize..offset as usize + buf.len()].copy_from_slice(buf);
+                let there = &mut c[offset as usize..offset as usize + buf.len()];
+                if there != buf {
+                    there.copy_from_slice(buf);
+                    self.unsaved.set(true);
+                }
                 Ok(())
             }
             None => self
@@ -1312,6 +1331,7 @@ pub enum Display {
         bell: Bell,
         lamps: crate::dev::lk201::Lamps,
         keyboard: bool,
+        drives: DriveStripDisplay,
     },
 }
 
@@ -1339,6 +1359,15 @@ pub struct TtyDisplay {
 pub struct DriveBayDisplay {
     pub state: DriveBayState,
     pub control: DriveControl,
+}
+
+/// The strip under the screen's share of [`Display::DecmateII`]: what the
+/// drives are doing, and the way to change what is in them.
+pub struct DriveStripDisplay {
+    pub lights: drive_strip::DriveLights,
+    pub control: DriveControl,
+    /// Raised to have the run loop listen to `control`.
+    pub wake: Arc<AtomicBool>,
 }
 
 /// The front panel window's share of [`Display::Ray703`]: the lamp state
