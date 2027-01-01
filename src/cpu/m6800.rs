@@ -1387,7 +1387,7 @@ impl Cpu for Cpu6800 {
 mod tests {
     use super::*;
     use crate::cpu::testbus::{
-        check_set_register, registers_as_trace, run_steps, trace_of, TestBus,
+        check_set_register, check_state_round_trips, registers_as_trace, run_steps, trace_of, TestBus,
     };
 
     /// Load a hand-assembled program at 0xe000 and reset into it.
@@ -1891,6 +1891,19 @@ mod tests {
         // 0x00 is not a 6800 instruction and has no table entry
         let (mut cpu, mut bus) = boot(&[0x00]);
         assert_eq!(cpu.step(&mut bus), StepResult::BadOpcode);
+    }
+
+    /// A snapshot has every field: the registers each with a value of its
+    /// own, then each flag on alone.
+    #[test]
+    fn the_state_round_trips_a_snapshot() {
+        let state = |flag: usize| {
+            let mut c = Cpu6800::new();
+            (c.a, c.b, c.ix, c.pc, c.sp, c.cc, c.cycles) = (1, 2, 0x0304, 0x0506, 0x0708, 9, 10);
+            (c.waiting, c.nmi_line) = (flag == 1, flag == 2);
+            c
+        };
+        check_state_round_trips(Cpu6800::new, &[0, 1, 2].map(state));
     }
 
     // -- cycle counts ---

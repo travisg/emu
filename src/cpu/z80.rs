@@ -1932,7 +1932,7 @@ impl Cpu for CpuZ80 {
 mod tests {
     use super::*;
     use crate::cpu::testbus::{
-        check_set_register, registers_as_trace, run_steps, trace_of, TestBus,
+        check_set_register, check_state_round_trips, registers_as_trace, run_steps, trace_of, TestBus,
     };
 
     /// Load a hand-assembled program at 0 and reset into it -- the z80 has no
@@ -2921,6 +2921,53 @@ mod tests {
             let (mut cpu, mut bus) = boot(&[op, 0x00, 0x00, 0x00]);
             if cpu.step(&mut bus) == StepResult::Ok {
                 assert!(cpu.last_step_cycles() >= 4, "op {op:#04x}");
+            }
+        }
+    }
+
+    /// A snapshot has every field: the registers each with a value of its
+    /// own, then each flag on alone.
+    #[test]
+    fn the_state_round_trips_a_snapshot() {
+        let state = |flag: usize| CpuZ80 {
+            a: 1, f: 2, b: 3, c: 4, d: 5, e: 6, h: 7, l: 8,
+            a_alt: 9, f_alt: 10, b_alt: 11, c_alt: 12, d_alt: 13, e_alt: 14, h_alt: 15, l_alt: 16,
+            pc: 0x1112, sp: 0x1314, ix: 0x1516, iy: 0x1718,
+            im: 0, i: 0x19, r: 0x1a, wz: 0x1b1c, q: 0x1d,
+            iff1: flag == 1,
+            iff2: flag == 2,
+            ei_shadow: flag == 3,
+            halted: flag == 4,
+            nmi_line: flag == 5,
+            prefix_dd: flag == 6,
+            prefix_fd: flag == 7,
+            flags_written: flag == 8,
+            cycles: 30,
+        };
+        check_state_round_trips(CpuZ80::new, &[0, 1, 2, 3, 4, 5, 6, 7, 8].map(state));
+    }
+
+    /// DAA after SBC A,n of two BCD bytes is their decimal difference, over
+    /// every pair of two-digit operands and both borrows in: C says it went
+    /// below zero, and N, which is how DAA knew to subtract, stays set.
+    #[test]
+    fn daa_after_a_subtract_is_the_decimal_difference_for_every_bcd_pair() {
+        let bcd = |n: i32| (((n / 10) << 4) | (n % 10)) as u8;
+        let (mut cpu, mut bus) = boot(&[0xde, 0x00, 0x27]); // sbc a,n; daa
+        for x in 0..100 {
+            for y in 0..100 {
+                for borrow in [0, 1] {
+                    bus.mem[1] = bcd(y);
+                    cpu.pc = 0;
+                    cpu.a = bcd(x);
+                    cpu.f = if borrow == 1 { F_C } else { 0 };
+                    run_steps(&mut cpu, &mut bus, 2);
+                    let want = x - y - borrow;
+                    assert_eq!(cpu.a, bcd(want.rem_euclid(100)), "{x} - {y} - {borrow}");
+                    assert_eq!(cpu.flag(F_C), want < 0, "{x} - {y} - {borrow}: C");
+                    assert_eq!(cpu.flag(F_Z), want.rem_euclid(100) == 0, "{x} - {y} - {borrow}: Z");
+                    assert!(cpu.flag(F_N), "{x} - {y} - {borrow}: N");
+                }
             }
         }
     }

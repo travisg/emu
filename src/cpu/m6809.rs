@@ -1655,7 +1655,7 @@ fn reg_from_nibble(n: u8) -> Option<Reg> {
 mod tests {
     use super::*;
     use crate::cpu::testbus::{
-        check_set_register, registers_as_trace, run_steps, trace_of, TestBus,
+        check_set_register, check_state_round_trips, registers_as_trace, run_steps, trace_of, TestBus,
     };
 
     /// Load a hand-assembled program at 0xe000 and reset into it.
@@ -2185,6 +2185,21 @@ mod tests {
             assert_eq!(cpu.cc_set(CC_V), v & 1 != 0, "{ctx}: V");
             assert_eq!(cpu.cc_set(CC_C), wide < 0, "{ctx}: C");
         }
+    }
+
+    /// A snapshot has every field: the registers each with a value of its
+    /// own, then each flag and wait alone.
+    #[test]
+    fn the_state_round_trips_a_snapshot() {
+        let state = |(wait, nmi_line)| Cpu6809 {
+            a: 1, b: 2, x: 0x0304, y: 0x0506, u: 0x0708, s: 0x090a, pc: 0x0b0c, dp: 13, cc: 14,
+            wait,
+            nmi_line,
+            cycles: 15,
+        };
+        let states =
+            [(Wait::Running, false), (Wait::Running, true), (Wait::Cwai, false), (Wait::Sync, false)].map(state);
+        check_state_round_trips(Cpu6809::new, &states);
     }
 
     // -- cycle counts ---

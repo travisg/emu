@@ -338,6 +338,8 @@ something fetched and is run by name with `cargo test --release -- --ignored NAM
 
 - `sst`: the Z80 and 8080 cores against the whole of their SingleStepTests suites, which `cargo test`
   runs a sample of (`tools/fetch-sst.py`)
+- `m6809_cputest`: the 6809 core against a program with a real part's results in it
+  (`tools/fetch-6809-cputest.py`, which needs ASxxxx)
 - `i8080_exercisers`: the 8080 core against the CP/M instruction exercisers
   (`tools/fetch-i8080-tests.py`)
 - `pdp8_maindec` and `pdp8_sbc6120`: the PDP-8 core against DEC's MAINDEC tapes, and its 6120

@@ -829,7 +829,7 @@ impl Cpu for Cpu8080 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cpu::testbus::{check_set_register, registers_as_trace, run_steps, trace_of, TestBus};
+    use crate::cpu::testbus::{check_set_register, check_state_round_trips, registers_as_trace, run_steps, trace_of, TestBus};
 
     fn boot(prog: &[u8]) -> (Cpu8080, TestBus) {
         let mut bus = TestBus::new();
@@ -1296,5 +1296,22 @@ mod tests {
             assert!(steps < 100);
         }
         assert_eq!((cpu.a, cpu.pc), (0x16, 0x000c));
+    }
+
+    /// A snapshot has every field: the registers each with a value of its
+    /// own, then each flag on alone.
+    #[test]
+    fn the_state_round_trips_a_snapshot() {
+        let state = |flag: usize| Cpu8080 {
+            a: 1, f: F_ONE | F_C, b: 4, c: 5, d: 6, e: 7, h: 8, l: 9,
+            sp: 0x0a0b,
+            pc: 0x0c0d,
+            inte: flag == 1,
+            ei_shadow: flag == 2,
+            halted: flag == 3,
+            cycles: 14,
+            panel: None,
+        };
+        check_state_round_trips(Cpu8080::new, &[0, 1, 2, 3].map(state));
     }
 }

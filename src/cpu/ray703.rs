@@ -1181,7 +1181,7 @@ impl Cpu for Cpu703 {
 mod tests {
     use super::*;
     use crate::cpu::testbus::{
-        check_set_register, registers_as_trace, run_steps, trace_of, TestBus,
+        check_set_register, check_state_round_trips, registers_as_trace, run_steps, trace_of, TestBus,
     };
 
     /// Assemble words at word address `at` and reset with PC there.
@@ -1405,6 +1405,27 @@ mod tests {
         cpu.acr = 0xff80;
         run_steps(&mut cpu, &mut bus, 1);
         assert!(cpu.neg && !cpu.eql, "-128 < 1 as signed bytes");
+    }
+
+    /// CMB compares the accumulator's low byte with the byte its address
+    /// names, and leaves the accumulator alone.
+    #[test]
+    fn cmb_compares_with_the_byte_addressed() {
+        // byte 0xa1 is the low half of word 0x50, 0xa0 its high half
+        for (insn, acr, less, equal) in [
+            (0x40a1u16, 0x5505u16, false, true),
+            (0x40a1, 0x0580, true, false), // -128 < 5
+            (0x40a1, 0x0006, false, false),
+            (0x40a0, 0x00f0, false, true),
+            (0x40a0, 0x0005, false, false), // 5 > -16
+            (0x40a0, 0xffef, true, false),
+        ] {
+            let (mut cpu, mut bus) = boot(&[insn]);
+            bus.load(0x50 << 1, &[0xf0, 0x05]);
+            cpu.acr = acr;
+            run_steps(&mut cpu, &mut bus, 1);
+            assert_eq!((cpu.neg, cpu.eql, cpu.acr), (less, equal, acr), "{insn:04x} with {acr:04x}");
+        }
     }
 
     #[test]
@@ -1790,6 +1811,26 @@ mod tests {
         bus.load(0x1001 << 1, &0x3030u16.to_be_bytes());
         run_steps(&mut cpu, &mut bus, 3);
         assert_eq!(cpu.acr, 0x3030, "SGM must not disturb direct addressing");
+    }
+
+    /// The same of a byte address, whose page is all five bits of EXR.
+    #[test]
+    fn global_mode_affects_byte_indexing_but_not_direct_bytes() {
+        // SGM or SLM / SML 4 / LDB *0x001 or 0x001, with IXR = 2
+        for (mode, load, want) in [
+            (0x0050u16, 0x5801u16, 0x11u16), // global, indexed: byte 0x0003
+            (0x0040, 0x5801, 0x22),          // local, indexed: byte 0x2003
+            (0x0050, 0x5001, 0x33),          // direct in either: byte 0x2001
+            (0x0040, 0x5001, 0x33),
+        ] {
+            let (mut cpu, mut bus) = boot(&[mode, 0x0084, load]);
+            bus.mem[0x0003] = 0x11;
+            bus.mem[0x2003] = 0x22;
+            bus.mem[0x2001] = 0x33;
+            cpu.ixr = 2;
+            run_steps(&mut cpu, &mut bus, 3);
+            assert_eq!(cpu.acr, want, "{mode:04x} {load:04x}");
+        }
     }
 
     #[test]
@@ -2673,5 +2714,23 @@ mod tests {
         assert_eq!(bus.polled_cycles, 2, "the LDW");
         run_steps(&mut cpu, &mut bus, 1);
         assert_eq!(bus.polled_cycles, 2 + 3, "and the STB");
+    }
+
+    /// A snapshot has every field: the registers each with a value of its
+    /// own, then each flag, and each flag of each level, on alone.
+    #[test]
+    fn the_state_round_trips_a_snapshot() {
+        let state = |flag: usize| {
+            let mut c = Cpu703::new();
+            (c.acr, c.ixr, c.pcr, c.exr, c.cycles) = (0x0102, 0x0304, 0x0506, 7, 8);
+            (c.neg, c.eql, c.ovf, c.global, c.inhibit) = (flag == 1, flag == 2, flag == 3, flag == 4, flag == 5);
+            for (i, l) in c.levels.iter_mut().enumerate() {
+                let n = 6 + 3 * i;
+                (l.enabled, l.pending, l.active) = (flag == n, flag == n + 1, flag == n + 2);
+            }
+            c
+        };
+        let states: Vec<Cpu703> = (0..6 + 3 * 16).map(state).collect();
+        check_state_round_trips(Cpu703::new, &states);
     }
 }

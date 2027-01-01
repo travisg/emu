@@ -1781,6 +1781,67 @@ mod tests {
         assert_eq!((cpu.ifld, cpu.inhibit), (5, false));
     }
 
+    /// SKON, SRQ and SGT skip on what they name, SKON turning interrupts
+    /// off as it looks.
+    #[test]
+    fn the_processors_skips() {
+        for on in [false, true] {
+            let to = if on { 0o202 } else { 0o201 };
+            let (mut cpu, mut bus) = boot(&[0o6000]);
+            cpu.ion = on;
+            run(&mut cpu, &mut bus, 1);
+            assert_eq!((cpu.pc, cpu.ion), (to, false), "SKON");
+
+            let (mut cpu, mut bus) = boot(&[0o6003]);
+            bus.irq = on;
+            run(&mut cpu, &mut bus, 1);
+            assert_eq!(cpu.pc, to, "SRQ, with interrupts off");
+
+            let (mut cpu, mut bus) = boot(&[0o6006]);
+            cpu.gtf = on;
+            run(&mut cpu, &mut bus, 1);
+            assert_eq!((cpu.pc, cpu.gtf), (to, on), "SGT");
+        }
+    }
+
+    /// RDF, RIF and RIB OR a field or the save field into the accumulator.
+    #[test]
+    fn the_field_reads_or_into_the_accumulator() {
+        for (iot, want) in [(0o6214, 0o4050), (0o6224, 0o4030), (0o6234, 0o4126)] {
+            let mut bus = Core8::new();
+            bus.words[0o30200] = iot;
+            let mut cpu = Cpu8::new();
+            cpu.set_start(3, 0o200);
+            (cpu.ac, cpu.dfld, cpu.sf) = (0o4000, 5, 0o126);
+            run(&mut cpu, &mut bus, 1);
+            assert_eq!(cpu.ac, want, "{iot:o}");
+        }
+    }
+
+    /// RMF puts the save field back: the data field at once, the
+    /// instruction field and user mode at the next jump, with interrupts
+    /// held off until then.
+    #[test]
+    fn rmf_restores_the_fields_at_the_next_jump() {
+        let (mut cpu, mut bus) = boot(&[0o6244, 0o5300]); // RMF; JMP 0300
+        cpu.sf = 0o126;
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.dfld, cpu.ifld, cpu.uf, cpu.inhibit), (6, 0, false, true));
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!((cpu.ifld, cpu.pc, cpu.uf, cpu.inhibit), (2, 0o300, true, false));
+    }
+
+    /// SINT skips on the time-share control's request, which CINT clears.
+    #[test]
+    fn sint_skips_until_cint() {
+        let (mut cpu, mut bus) = boot(&[0o6254, 0, 0o6204, 0o6254]);
+        cpu.user_trap = true;
+        run(&mut cpu, &mut bus, 1);
+        assert_eq!(cpu.pc, 0o202);
+        run(&mut cpu, &mut bus, 2);
+        assert_eq!((cpu.pc, cpu.user_trap), (0o204, false));
+    }
+
     /// CAF clears the processor and goes on to the bus, and so does the
     /// operator's START; other devices' IOTs go to the bus with the
     /// accumulator.

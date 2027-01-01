@@ -183,3 +183,32 @@ pub(crate) fn check_set_register(cpu: &mut dyn Cpu, cases: &[(&str, u32, u32)]) 
     }
     assert!(!cpu.set_register("NOPE", 0), "an unknown register must be refused");
 }
+
+/// Save each of `states`, load it into a core from `fresh`, and expect the
+/// same registers and, saved again, the same bytes -- which is what shows a
+/// field loaded into another's place. Every state has to save differently,
+/// so one that differs from another in a single field shows that the field
+/// is saved at all. A state cut short anywhere has to be refused.
+pub(crate) fn check_state_round_trips<C: Cpu>(fresh: fn() -> C, states: &[C]) {
+    use crate::snapshot::{Reader, Writer};
+    let save = |cpu: &C| {
+        let mut w = Writer::new();
+        cpu.save_state(&mut w).unwrap();
+        w.into_bytes()
+    };
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    for (i, cpu) in states.iter().enumerate() {
+        let bytes = save(cpu);
+        let mut back = fresh();
+        let mut r = Reader::new(&bytes);
+        back.load_state(&mut r).unwrap();
+        r.finish().unwrap();
+        assert_eq!(back.registers(), cpu.registers(), "state {i}");
+        assert_eq!(save(&back), bytes, "state {i} saved again");
+        assert!(!seen.contains(&bytes), "state {i} saves as an earlier one does");
+        seen.push(bytes);
+    }
+    for n in 0..seen[0].len() {
+        assert!(fresh().load_state(&mut Reader::new(&seen[0][..n])).is_err(), "cut to {n} bytes");
+    }
+}

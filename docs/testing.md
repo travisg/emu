@@ -114,6 +114,8 @@ The negative control is the Z80's H rule on a subtract in place of the 8080's AC
 
 It is the exception to taking expected values from the implementation: **nothing in the table or the model may be copied from a core**, or it agrees with the core's mistakes. What the datasheets leave undefined is not compared, and the module doc lists it. Interrupts, CWAI, SYNC and WAI past their first step, and the quirks worth a name are the in-module tests' to hold, as are the 6800's `CPX`, whose N and V are the high bytes' subtraction alone (`cpx_takes_n_and_v_from_the_high_bytes`), and where an instruction that goes to itself is a dead end (`a_branch_to_self_is_a_dead_end_only_while_masked`, in each).
 
+**The 6809 has one program from a real part**: W. Schwotzer's validation program, whose tables are an EF6809P's results, over most of the operations and every indexed mode. `tools/fetch-6809-cputest.py` fetches it, turns it into as6809's syntax and assembles it, so it wants ASxxxx (`--bin` names its directory), and `cargo test -- --ignored m6809_cputest` (`src/cpu/m6809_cputest.rs`) runs it. It passes. It reaches about a quarter of the opcodes, so it stands beside the model and not in its place.
+
 ## PDP-8/E core
 
 **The PDP-8 core has DEC's own diagnostics as its reference**, sixteen MAINDEC paper tapes:
@@ -181,6 +183,8 @@ Needs `roms/rc2014/24886009.BIN` from `tools/fetch-roms.py`, so it is local like
 Both harnesses were run against a negative control before being trusted: a blank card never reaches the `A>`, and the CTC test on a core without IM 2 never reaches its handler.
 
 ## Save states
+
+Each core's own state is a unit test's, `the_state_round_trips_a_snapshot`: every field with a value of its own and every flag on alone, saved, loaded and saved again to the same bytes, which a field loaded into another's place fails.
 
 **Save states have a harness of their own** (`make -C test snapshot-test`, `test/run_snapshot_test.py`). Each machine is brought to a moment where a device is mid-flight and snapshotted (S1), stepped M instructions and snapshotted again (S_M), then driven somewhere else with more input before S1 is restored: a snapshot straight after the restore must be S1 byte for byte, and M steps from there must make S_M again with the same output.
 
