@@ -67,15 +67,16 @@ cargo build --release    # target/release/emu, considerably faster
 ## ROM and disk images
 
 The images the machines boot are not in the repository, but for the one-board 6809's own monitor.
-They are third-party ROM dumps, paper tapes and disks, and their licensing does not allow
-redistribution. `tools/rom-manifest.txt` records what each one is and what it hashes to, and
+They are third-party ROM dumps, paper tapes and disks, which this project's license does not
+cover. `tools/rom-manifest.txt` records what each one is and what it hashes to, and
 
 ```bash
 tools/fetch-roms.py      # into roms/ and disks/, verified against the manifest
 ```
 
-fetches them: from a local archive if `EMU_ROM_ARCHIVE` names one, otherwise from the source that
-publishes it. An image already there is checked and never overwritten. `--dry-run` says what it
+fetches them: from a local archive if `EMU_ROM_ARCHIVE` names one, otherwise from the copies kept
+on this repository's GitHub release, or failing that from the site each came from.
+`tools/mirror-index.txt` lists those copies, with their origins and terms. An image already there is checked and never overwritten. `--dry-run` says what it
 would do and fetches nothing.
 
 The emulator looks for them under `roms/` and `disks/` relative to the **current directory**, so

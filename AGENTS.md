@@ -8,7 +8,7 @@ This file is what every change needs. The reference for each machine and subsyst
 | --- | --- |
 | the launcher, config files and startup commands, `--throttle`, `--fast-io`, `--serial` | `docs/running.md` |
 | the debug port, `tools/emudbg.py`, save states, the Ctrl-] console | `docs/debug-port.md` |
-| a test, a harness, or what to check by hand | `docs/testing.md` |
+| a test, a harness, a file to fetch, or what to check by hand | `docs/testing.md` |
 | the module layout, the run loop, the registry and machine options | `docs/architecture.md` |
 | the 6800, 6809, Z80 or 8080 core, interrupts | `docs/cores.md` |
 | the Raytheon 703: core, devices, windows, `tools/asm703.py` | `docs/ray703.md`; `test/703/WRITING.md` before writing 703 assembly |

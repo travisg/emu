@@ -9,17 +9,18 @@
 """Populate roms/ and disks/ from tools/rom-manifest.txt.
 
 None of the images the emulator boots are in the repo: they are third-party
-ROM dumps and a CP/M floppy, and their licensing does not permit
-redistribution. The manifest records what each one is and what it hashes to,
-and this fetches them into place.
+ROM dumps, disks and tapes, which its license does not cover. The manifest
+records what each one is and what it hashes to, and this fetches them into
+place.
 
-Two sources, in order. A local archive -- $EMU_ROM_ARCHIVE, defaulting to the
-Dropbox tech_docs tree -- is checked first; entries with a public URL fall back
-to downloading. The archive is searched at the manifest's archive path, if the
-entry has one, then at the destination path, so an archive can be laid out by
-machine or like this tree. Either way the sha256 has to match before the file
-is kept, so a half-finished download or a wrong dump is caught here rather than
-as a machine that boots to garbage.
+Three sources, in order: a local archive, $EMU_ROM_ARCHIVE, defaulting to the
+Dropbox tech_docs tree; the copy on this repo's GitHub release, for what
+tools/mirror-index.txt says is there; and the URL it came from. The archive is
+searched at the manifest's archive path, if the entry has one, then at the
+destination path, so an archive can be laid out by machine or like this tree.
+Whichever it is, the sha256 has to match before the file is kept, so a
+half-finished download or a wrong dump is caught here rather than as a machine
+that boots to garbage.
 
 A URL ending in "#member" names a file inside a zip to extract, which is how
 the 6809 BASIC image is published. A server that cannot be reached, or goes
@@ -50,11 +51,11 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+import mirror
+
 MANIFEST = Path(__file__).resolve().parent / "rom-manifest.txt"
 ROOT = MANIFEST.parent.parent
 DEFAULT_ARCHIVE = "/storage/cloud/dropbox/tech_docs"
-# Seconds a server may go without answering, not a limit on a whole download.
-TIMEOUT = 15
 
 
 def sha256(path):
@@ -113,20 +114,32 @@ def is_unreachable(error):
 
 
 def fetch_from_url(url, dest, digest, unreachable):
-    """Download `url`. `unreachable` is the servers given up on, added to here."""
+    """Download `url`, from the release if it is there or else its origin.
+
+    `unreachable` is the servers given up on, added to here."""
     # The member may carry %20s: a manifest field cannot hold a space.
     url, _, member = url.partition("#")
     member = urllib.parse.unquote(member)
+    whys = []
+    for source in mirror.sources(url):
+        how, why = download(source, member, dest, digest, unreachable)
+        if how is not None:
+            return how, None
+        whys.append(why)
+    return None, "; ".join(whys)
+
+
+def download(url, member, dest, digest, unreachable):
     server = urllib.parse.urlsplit(url).netloc
     if server in unreachable:
         return None, f"not tried, {server} did not answer"
     try:
-        with urllib.request.urlopen(url, timeout=TIMEOUT) as response:
+        with urllib.request.urlopen(url, timeout=mirror.TIMEOUT) as response:
             body = response.read()
     except (urllib.error.URLError, OSError) as e:
         if is_unreachable(e):
             unreachable.add(server)
-        return None, f"download failed: {e}"
+        return None, f"download of {url} failed: {e}"
 
     if member:
         try:
@@ -166,7 +179,7 @@ def main():
             if src is not None:
                 print(f"would copy     {relpath} (from {src})")
             elif url is not None:
-                print(f"would download {relpath} (from {url})")
+                print(f"would download {relpath} (from {mirror.sources(url.partition('#')[0])[0]})")
             else:
                 print(f"MISSING  {relpath}: not in the archive, and it has no URL")
                 missing.append(relpath)

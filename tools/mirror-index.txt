@@ -1,0 +1,119 @@
+# The files kept on this repo's GitHub release, and where each came from.
+# tools/mirror.py reads this, and the tools/fetch-*.py through it; the release
+# has a copy of it, as mirror-index.txt.
+#
+# One entry per line: the file's name on the release, its sha256, its terms,
+# and its origin, spelled as the script or manifest that fetches it does, or
+# "-" if it has none. A file is as its origin has it, a zip unopened; what is
+# wanted out of one is in tools/rom-manifest.txt. An origin ending in "/" is a
+# directory, and the file a tar of it.
+#
+# Terms are the license a file came under, and "-" that none is known of that
+# lets it be redistributed. Those are old software, or written for old
+# machines, kept so that it is not lost. They belong to whoever holds the
+# rights to them, and this repo's LICENSE covers nothing here.
+#
+# Not here: Grant Searle's 6809 BASIC (roms/6809/BASIC.HEX), whose page asks
+# that it not be reproduced elsewhere. It is only fetched from there.
+
+# No other origin: the Altair 680b's PROM monitor, from the listing in its manual,
+# and a raw image made from a Kaypro II floppy.
+mits680b.bin                   5269c2ea17282e6d77d3294ecd345b75223e5f9d67f0ed239eed3af2b5ddd201  -        -
+mbasic-games.img               e0d3fe74578b5914cdb8e36d028fb0e3ec70f434df3a710ea41ea1534304101b  -        -
+
+# Kaypro II: the boot PROM and the character generator.
+kaypro-kayproii_u47.bin        0f72f1cecb5a66f7d623156a69c0ea4036e47eb4df8e8fa165c0e95bd45067a0  -        http://www.retroarchive.org/maslin/roms/kaypro/81-232.rom
+kaypro-kayproii_u43.bin        cde431c9e506edf11261f7e7d52fd60b1a43fe2d9ea0d3e06f271d4cab4884fa  -        http://www.retroarchive.org/maslin/roms/kaypro/81-146a.rom
+
+# MITS Altair 680b and 8800: from Mike Douglas's archive at deramp.com.
+altair680-vtl2.bin             d13bb55080a846c09861f82252de4b43be15d22ac7ef544b008cb8c9cccccf1d  -        https://deramp.com/downloads/altair/software/altair_680/VTL-2%20(Very%20Tiny%20Language)/VTL2.BIN
+altair680-basic680.s19         3786080be98f83850f0f6677ac8381800b2e37e6d3d6eeb5516d6e4164b04cc6  -        https://deramp.com/downloads/altair/software/altair_680/BASIC/Paper%20BASIC%20V1.1%20R3.2.S19
+altair8800-basic8k40.tap       e610937291d20860ff12068e5bb41edecdd7473097e1344cf504046e120cbb6a  -        https://deramp.com/downloads/altair/software/papertape_cassette/8K%20BASIC%20Ver%204-0.tap
+altair8800-basic4k40.tap       1a55167cc55d252a350b2f40a661559b2b09a423dabc7f4d36f4bdd81c5389ca  -        https://deramp.com/downloads/altair/software/papertape_cassette/4K%20BASIC%20Ver%204-0.tap
+altair8800-dbl.hex             71c4d830ffc915427c43e83794f0ea823d4a2ee818b8298014468376e8bc3b70  -        https://deramp.com/downloads/altair/software/roms/orginal_roms/DBL.HEX
+altair8800-cpm.dsk             21598ab22d09a19ed95cdcdc219bba0636602a435eb470ec40f987aeba01e347  -        https://deramp.com/downloads/altair/software/8_inch_floppy/CPM/CPM%202.2/Burcon%20CPM/cpm56k.dsk
+altair8800-zork.dsk            daa4daed556523b2c2537603bd7842a6d9dd77c7da3e0943c88f0a45f70e1772  -        https://deramp.com/downloads/altair/software/8_inch_floppy/CPM/CPM%202.2/Zork/zork.dsk
+
+# RC2014: the factory rom and the CP/M card, as the RC2014 project publishes them.
+rc2014-24886009.BIN            db0312ada33065281781fc9b0f6c85ac0f987265c11cd51afac8ac58244f7fd6  -        https://raw.githubusercontent.com/RC2014Z80/RC2014/master/ROMs/Factory/24886009.BIN
+rc2014-cf-sio2.zip             8f88d7772e76605fae639a6dfabdbbe756eed140df892a7f1368d56c2243fc03  -        https://raw.githubusercontent.com/RC2014Z80/RC2014/master/CPM/CPM%20Inc%20Transient%20Apps%20SIO2.img.zip
+
+# Frank Cringle's Z80 exercisers, and the smoke test that goes before them,
+# with their source.
+prelim.com                     3b3578f19030a4df7e25ce852f763af26053b12582a576c4dffb014aa7c590d1  GPL-2.0  https://raw.githubusercontent.com/superzazu/z80/master/roms/prelim.com
+zexdoc.com                     34923a7ed82285d3038b2d54bd64899e12173eebb61f9d07b4fc72e78af2ae8f  GPL-2.0  https://raw.githubusercontent.com/agn453/ZEXALL/master/zexdoc.com
+zexall.com                     6e2da55147a04f28d303d5da6a1e6b771557ac244653590a0f24a2d39c8537e8  GPL-2.0  https://raw.githubusercontent.com/agn453/ZEXALL/master/zexall.com
+zexall-src.tar.gz              8a38d9885d343d4191af9609c9ccb31ae1a85e569e4c1918dabc778d3c005d07  GPL-2.0  https://codeload.github.com/agn453/ZEXALL/tar.gz/8f71d418bae69a476a5a0e5c6e122c8801b8d9f4
+prelim.z80                     273489a20a9ec28bfd7b48ba9e25bce2396f2e8e0bef8d150726b0b48bc2a495  GPL-2.0  https://raw.githubusercontent.com/superzazu/z80/master/roms/prelim.z80
+
+# DEC PDP-8/E: OS/8 as the PiDP-8/I project builds it.
+pdp8-os8.rk05                  df718d488e03815d5d2f6a71a1ee340d6a290b1f7bae542072cbddd00fce9e76  -        https://tangentsoft.com/pidp8i/uv/v3d.rk05
+
+# DEC's PDP-8 diagnostics, for tools/fetch-pdp8-maindec.py.
+maindec-8e-d0ab-pb.bin         66e7458b5de98a6e74e60a0416119583f0c30ae09f43a5e6b03070a0c6c88238  -        https://raw.githubusercontent.com/open-simh/simh/89a9414aebf79969c4b7cbc59f182df47e9a08cc/PDP8/tests/diags/maindec-8e-d0ab-pb.bin
+maindec-8e-d0bb-pb.bin         f3fd281c8fc478da80a6c70373bb92d3545355511683ca555e8db54802ad8205  -        https://raw.githubusercontent.com/open-simh/simh/89a9414aebf79969c4b7cbc59f182df47e9a08cc/PDP8/tests/diags/maindec-8e-d0bb-pb.bin
+maindec-8e-d0cc-pb.bin         26bc1d490a208d439e697af2151bb71beade981d1e368b01788ea342d6d7189c  -        https://raw.githubusercontent.com/open-simh/simh/89a9414aebf79969c4b7cbc59f182df47e9a08cc/PDP8/tests/diags/maindec-8e-d0cc-pb.bin
+maindec-8e-d0db-pb.bin         1fb29fffab65d47aa5a27be52eb72d689959e6a66a973ab62dbf14ba7f4d6b64  -        https://raw.githubusercontent.com/open-simh/simh/89a9414aebf79969c4b7cbc59f182df47e9a08cc/PDP8/tests/diags/maindec-8e-d0db-pb.bin
+maindec-8e-d0eb-pb.bin         199479ca00bda159cd66ddf11291f5185f3f43177ce9c2e86ff9a44a9e02217b  -        https://raw.githubusercontent.com/open-simh/simh/89a9414aebf79969c4b7cbc59f182df47e9a08cc/PDP8/tests/diags/maindec-8e-d0eb-pb.bin
+maindec-8e-d0fc-pb.bin         288ee2ae0d402eee5a86e4c40698ec3e914c543d7a3d7ef81bc27e9133088946  -        https://raw.githubusercontent.com/open-simh/simh/89a9414aebf79969c4b7cbc59f182df47e9a08cc/PDP8/tests/diags/maindec-8e-d0fc-pb.bin
+maindec-8e-d0gc-pb.bin         9cec4f594e566e4ab2e7c0cc55163119c0003aa240651174ba8dc5ae0024cfb4  -        https://raw.githubusercontent.com/open-simh/simh/89a9414aebf79969c4b7cbc59f182df47e9a08cc/PDP8/tests/diags/maindec-8e-d0gc-pb.bin
+maindec-08-dhkea-a-pb.bin      99e889334ab361bd582ec1786a4cfe063663b61a737b788a75c2120d37937a54  -        https://www.bernhard-baehr.de/pdp8e/MAINDECs/MAINDEC-08-DHKEA-A-PB
+maindec-8e-d0hc-pb.bin         f03c05a9f7b1a4dd28adbb8dcef54c73f5bb97c8d731660b0a2dbd4fbcd4aaaa  -        https://www.bernhard-baehr.de/pdp8e/MAINDECs/MAINDEC-8E-D0HC-PB
+maindec-8e-d0ib-pb.bin         3a42049cf50b3bd94dac621cfb05d4b4f5805efe3b1f5716cfdb21019dcba426  -        https://www.bernhard-baehr.de/pdp8e/MAINDECs/MAINDEC-8E-D0IB-PB
+maindec-8e-d0jc-pb.bin         a08368df5884d8827a02c10ad87651adbf4edb2a8d95bd929aa8c02ecda01b3d  -        https://www.bernhard-baehr.de/pdp8e/MAINDECs/MAINDEC-8E-D0JC-PB
+maindec-8e-d0lb-pb.bin         bf482750d8d4297d065990b209c89d02b735e9e7e0a4ca488eb021d64d9a282f  -        https://www.bernhard-baehr.de/pdp8e/MAINDECs/MAINDEC-8E-D0LB-PB
+maindec-8e-d0mb-pb.bin         52033952ac5cb6e15ea83f850b43d694821118ce8333c6ab15ebe93a834ed547  -        https://www.bernhard-baehr.de/pdp8e/MAINDECs/MAINDEC-8E-D0MB-PB
+maindec-8e-d1ha-pb.bin         2bb06a544624cc590a3db0a3e688c708f10b4e05393da1c5bf083d4d73578dfb  -        https://www.bernhard-baehr.de/pdp8e/MAINDECs/MAINDEC-8E-D1HA-PB
+maindec-8i-d01b-pb.bin         aa3a3188f24eace211b2044e4e951c1ed6ddbd40a8cd5d8f534e8a470a6f6ece  -        https://www.pdp8online.com/ftp/software/paper_tapes/alltapes/maindec-8i-d01b-pb.bin
+maindec-8i-d02b-pb.bin         8407f757b7d173415b66fd2f8db0fb54004fda2924102170452bec480b033541  -        https://www.pdp8online.com/ftp/software/paper_tapes/alltapes/maindec-8i-d02b-pb.bin
+
+# Spare Time Gizmos' SBC6120 rom, for the same, with its source.
+sbc6120-320h.hex               3fe56da9b8bf2d91e1a403b55fe5855ca87d2c4151b1523af7e4d3ed04c10215  GPL-2.0  https://raw.githubusercontent.com/SpareTimeGizmos/SBC6120/047091e1001bb2d025be67cf5ae32ee44f7b2535/sw/320h.hex
+sbc6120-320l.hex               e563dff823c07cdd410ba9acc33d41384a9952f8daab5a6e93e0ff7144accf9c  GPL-2.0  https://raw.githubusercontent.com/SpareTimeGizmos/SBC6120/047091e1001bb2d025be67cf5ae32ee44f7b2535/sw/320l.hex
+sbc6120-src.tar.gz             2f03ca36f92c483931a47b8d876315188786b470a2983a2377f9fc0838a313ae  GPL-2.0  https://codeload.github.com/SpareTimeGizmos/SBC6120/tar.gz/047091e1001bb2d025be67cf5ae32ee44f7b2535
+
+# DEC DECmate II: the roms, and the diskettes as Teledisk saved them.
+decmate2-23-399E2.bin          e2ec072a60f7ddb0650f6b5e7da58751639bf5245c9a5410c7bdca331934ec90  -        https://www.9track.net/roms/files/dec/pc278/23-399E2.bin
+decmate2-23-400E2.bin          16f9af01ef43aa73718cd5530ddd92c0a91cc156b307c9ab2a5682448f67a684  -        https://www.9track.net/roms/files/dec/pc278/23-400E2.bin
+decmate2-23-401E2.bin          52a78476e03f6d15fbbc201c7c0e92df12f6c524001a62876c2f8c0d1b7cc914  -        https://www.9track.net/roms/files/dec/pc278/23-401E2.bin
+decmate2-23-114E4.bin          1034a6c8e7ae92b9b80a3761828949a14848b958746a55689c236efc6e16c11f  -        https://www.9track.net/roms/files/dec/pc278/23-114E4.bin
+decmate2-os278wc.zip           1b6a7bb4f7dea38acbd39edafff50693ed27f02d7bc430c354aad56b9e01bc72  -        https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/os278wc.zip
+decmate2-testdisk.zip          4c0d4441c2374c0fb8409709f50d6e88f3722f3d4c5abebfdec5d11cff8de342  -        https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/testdisk.zip
+decmate2-mastmena.zip          4f0d8e7915afa95e54f1f0ec1abb305a2a04000aa57b088df42435d6b3afce66  -        https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/mastmena.zip
+decmate2-mastmenb.zip          cf5fe1a12b64849f0b98773f46d4aabc11f578b5a7781a32b7c7ab53ae8ee54a  -        https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/mastmenb.zip
+decmate2-wpsystem.zip          8dc8864132a80d38e5ccf9d4a0c2f561769b4d2a489ebd5f5526d7411f0df238  -        https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wpsystem.zip
+decmate2-wpinstal.zip          421c5fafb140c2572ffb7b9b382d86e949187cccd0543de643f0be66eadfb090  -        https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wpinstal.zip
+decmate2-wputilty.zip          ba513544256edae0ad22b4738245f86ef08a6a6ae0fd78cfd08a0383f5fb333f  -        https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wputilty.zip
+decmate2-wprefrnc.zip          9f83f69dbaddab50367813a90734bec241811bce4b503762e472342d48ecd90d  -        https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wprefrnc.zip
+decmate2-wpspell.zip           88c49bd43f6fa8768da25cdfdcc0701270dc2d41f0c55b66f1dc8d5e6250b554  -        https://www.ibiblio.org/pub/academic/computer-science/history/pdp-8/diskimages/rx50/teledisk/wpspell.zip
+
+# Raytheon 703: paper tapes read by the University of Stuttgart's computer museum.
+ray703-390392C.bin             6ab98087e77008456f93bf62e36baef06e3fb7eecac0df0d3199df31d1d8fd38  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390392C.bin
+ray703-390389C.bin             638dad37850e3d304bd0687a62ac092f9fd737de69f12b91d6c3b43896b19e79  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390389C.bin
+ray703-390390C.bin             59cf55bf76335890fcbdaae1ed7908d1a2c0cfb9931d931cd9c74b0a0c02c770  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390390C.bin
+ray703-390391C.bin             9c4b4486ad54ab3d14b9eae5848b9e5b1b87c5ab03935bb8367be1c249fce8f7  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390391C.bin
+ray703-390388C.bin             a54b25fbdfd0345919e42671b0b69bbafcaaf58267579cb248d91d9d3b511ce8  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390388C.bin
+ray703-390387C.bin             b0bb8385804228723a0c2bdfd172e0ca58e100cf39a24f14da2571385db7b714  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390387C.bin
+ray703-390894B.bin             ce95757c9b9a0ad709ea0ac3f56992914e02df5722067023f294fb9fddd5d003  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390894B.bin
+ray703-390403C.bin             0e77d9e983284ac24a213e0da21145b8631d9d2c37a8e83daf70680ef39f072a  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390403C.bin
+ray703-390332B.bin             238faa450ca8539415437222f5eb3fb68c5768579ac4c6338693134f36315821  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390332B.bin
+ray703-390443B.bin             adb163c55d8a49b836794a072db7f838877d49d8fbf0f164f317075c86d650f9  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390443B.bin
+ray703-390444B.bin             1384bc138f7f1fdd761437d4c3a9b55bb1313a1cd4503f6cc627f493f60b61a9  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390444B.bin
+ray703-PTIOS.bin               ee003d017ac22d90340e2c73e35088f7ff0d85b8f7029ca7722d405a1ff250c0  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/PTIOS.bin
+ray703-393295B.bin             42630ce45c4ffec11366ac621a4f0831f3899e76f2dc86afce1d178313b2e6a5  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/393295B.bin
+ray703-394002B.bin             27f694d68db6ccb21d045f97f7715c30a3181d380984cc78f437ef2e31d5f3fb  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/394002B.bin
+ray703-392325.bin              4c45d4ff62a0eb602412e95076fbb6976236463754e342850bb4795b999b50db  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/392325.bin
+ray703-390470.BIN              cc0df9070e4463359b14100161a05fef1264a11e24cc57248fe134adc736486b  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/390470.BIN
+ray703-PTIOS_SYM.bin           034df3b3668b8796f2f8dd4ecc319a1c0d15e682295ac8e508beff2b6bedbf1a  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/PTIOS_SYM.bin
+ray703-SYMED_B.bin             c95841da7161fdb1f8fd295e502376a0f80400d2ce7fd54591a46c0514ab5563  -        http://computermuseum.informatik.uni-stuttgart.de/ftp/ray704/papertapes/SYMED_B.bin
+
+# For the cores' ignored tests: tools/fetch-6809-cputest.py, fetch-asxxxx.py,
+# fetch-i8080-tests.py and fetch-sst.py.
+m6809-6809test.asm             a578f2237777acd3836cdba8b7f8359a130cdd2b21df43ca5fe3fbba6da0dc10  -        https://raw.githubusercontent.com/hoglet67/6809Decoder/4f7e1846375024888ad7987bd390f434897953cf/test/assembler/6809test.asm
+asxv6p10.zip                   486eb14b963fb3b8217b9b57c6550a54d895c9177648b9e1dff060fd8c634777  GPL-3.0  https://shop-pdp.net/_ftp/asxxxx/asxv6p10.zip
+i8080-8080PRE.COM              18eb3c79cba42c0718f160be6a1853cb64cdce7aa47d65780189a57bdd98c4e0  -        https://raw.githubusercontent.com/superzazu/8080/274ffd700b81baabea99b0963bc1260b67132185/cpu_tests/8080PRE.COM
+i8080-TST8080.COM              9561c6fb6c99efe3de00eb77e4044fd102151058b39ac2d7bce10483838a08e7  -        https://raw.githubusercontent.com/superzazu/8080/274ffd700b81baabea99b0963bc1260b67132185/cpu_tests/TST8080.COM
+i8080-CPUTEST.COM              e61a9a75348c774486c2207080ea4effbf6c2367fdace31b0731081a4144030b  -        https://raw.githubusercontent.com/superzazu/8080/274ffd700b81baabea99b0963bc1260b67132185/cpu_tests/CPUTEST.COM
+i8080-8080EXM.COM              6e3286e11bb1a8f47b8ee1280b4a067be813193363e3223c99b0d21912f44aeb  -        https://raw.githubusercontent.com/superzazu/8080/274ffd700b81baabea99b0963bc1260b67132185/cpu_tests/8080EXM.COM
+sst-z80-ebe1875.tar.gz         f44683f0edf1c1c37f98861ccd1bfda3b9bce65b5b258d4817a0f1d2012076a7  MIT      https://codeload.github.com/SingleStepTests/z80/tar.gz/ebe1875d48f374bcfd4b505d8eb8ee751568b5f7
+sst-i8080-minimal.tar          f226217eec51ea2e64373b016ef6acccf8db02020b5a4a00f743cd7fe87abdd4  MIT      https://raw.githubusercontent.com/SingleStepTests/8080/af4a84983c7347507960aecfb6730210fe9915af/v1/minimal/core/

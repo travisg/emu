@@ -21,6 +21,8 @@ is 190 MB of random ones.
 
 Each tree is pinned by commit, which names its contents, rather than by a hash
 of the tarball GitHub generates for it, which is not promised to be stable.
+This repo's GitHub release has a copy of that tarball, and a tar of the 8080's
+files, each with its hash, and they are tried first (tools/mirror.py).
 
 Each file becomes tests/data/sst-<part>/<name>.txt, one case per line, tab
 separated -- the format `src/cpu/sst.rs` reads:
@@ -52,9 +54,10 @@ import io
 import json
 import sys
 import tarfile
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import mirror
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "tests" / "data"
@@ -110,7 +113,7 @@ def fetch_z80(tarball):
         src = open(tarball, "rb")
     else:
         print(f"fetching {Z80_URL} (~290 MB)")
-        src = io.BytesIO(urllib.request.urlopen(Z80_URL).read())
+        src = io.BytesIO(mirror.get(Z80_URL))
     prefix = f"z80-{Z80_COMMIT}/v1/"
     files = 0
     with tarfile.open(fileobj=src, mode="r:gz") as tar:
@@ -127,10 +130,16 @@ def fetch_z80(tarball):
 
 def fetch_i8080():
     print(f"fetching {I8080_URL} (~2 MB)")
+    data = mirror.release_copy(I8080_URL)
+    bundle = {}
+    if data is not None:
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            bundle = {m.name: tar.extractfile(m).read() for m in tar}
 
     def one(opcode):
-        with urllib.request.urlopen(f"{I8080_URL}{opcode:02X}.json.gz") as r:
-            write("i8080", f"{opcode:02x}", json.loads(gzip.decompress(r.read())), i8080_case)
+        name = f"{opcode:02X}.json.gz"
+        packed = bundle.get(name) or mirror.download(I8080_URL + name)
+        write("i8080", f"{opcode:02x}", json.loads(gzip.decompress(packed)), i8080_case)
 
     with ThreadPoolExecutor(8) as pool:
         return len(list(pool.map(one, range(256))))

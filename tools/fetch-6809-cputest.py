@@ -12,7 +12,8 @@ W. Schwotzer's "MC6809 CPU Emulation Validation" (2003) checks most of the
 6809's operations and all its indexed modes against results from a real
 part, an SGS Thomson EF6809P. It comes as the copy in hoglet67's
 6809Decoder, pinned by commit and checked by hash. It carries no license, so
-it is fetched rather than kept here.
+it is fetched rather than kept here: from this repo's GitHub release, or there
+(tools/mirror.py).
 
 Its source is in Motorola's syntax; this turns it into as6809's and assembles
 it with ASxxxx, leaving tests/data/m6809/cputest.hex for `cargo test --
@@ -30,8 +31,9 @@ import re
 import shutil
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
+
+import mirror
 
 COMMIT = "4f7e1846375024888ad7987bd390f434897953cf"
 URL = f"https://raw.githubusercontent.com/hoglet67/6809Decoder/{COMMIT}/test/assembler/6809test.asm"
@@ -83,7 +85,7 @@ def main():
     if None in tools:
         sys.exit(f"as6809 and aslink are not {'in ' + args.bin if args.bin else 'on the path; try --bin'}")
 
-    data = Path(args.src).read_bytes() if args.src else urllib.request.urlopen(URL).read()
+    data = Path(args.src).read_bytes() if args.src else mirror.get(URL, SHA256)
     digest = hashlib.sha256(data).hexdigest()
     if digest != SHA256:
         sys.exit(f"6809test.asm hashes to {digest}, not {SHA256}")

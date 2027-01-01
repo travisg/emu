@@ -15,7 +15,8 @@ JMS tests, the memory extension's, and the arithmetic element's three); and
 pdp8online.com (the 8/I's own two instruction tests). They land in
 tests/data/pdp8-maindec/, where `cargo test --release -- --ignored
 pdp8_maindec` (src/cpu/pdp8_maindec.rs) runs them. They are DEC's programs,
-so they are fetched rather than kept here, and checked by hash.
+so they are fetched rather than kept here, and checked by hash: from the copies
+on this repo's GitHub release, or from those three (tools/mirror.py).
 
 With them comes the rom of Spare Time Gizmos' SBC6120, in two Intel HEX
 files, which pdp8_sbc6120 (src/cpu/pdp8_sbc6120.rs) runs. It is under the GPL.
@@ -30,8 +31,9 @@ files, which pdp8_sbc6120 (src/cpu/pdp8_sbc6120.rs) runs. It is under the GPL.
 import argparse
 import hashlib
 import sys
-import urllib.request
 from pathlib import Path
+
+import mirror
 
 COMMIT = "89a9414aebf79969c4b7cbc59f182df47e9a08cc"
 SIMH = f"https://raw.githubusercontent.com/open-simh/simh/{COMMIT}/PDP8/tests/diags/"
@@ -74,7 +76,7 @@ def main():
     for url, name, want in FILES:
         dest = DEST / (name if name.endswith(".hex") else name.lower().removesuffix(".bin") + ".bin")
         here = [p for d in args.src for p in (d / name, d / dest.name) if p.exists()]
-        data = here[0].read_bytes() if here else urllib.request.urlopen(url + name).read()
+        data = here[0].read_bytes() if here else mirror.get(url + name, want)
         digest = hashlib.sha256(data).hexdigest()
         if digest != want:
             print(f"error: {name} hashes to {digest}, not {want}", file=sys.stderr)

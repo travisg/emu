@@ -12,6 +12,10 @@ from source in this tree, or written into RAM by the harness. The 6809 BASIC
 test stays local because it boots Microsoft BASIC, as do both Altairs',
 the RC2014 BASIC and CP/M ones because they boot the factory rom, and the PDP-8's and the DECmate II's, whose tapes, packs, roms and diskettes are DEC's.
 
+## Where the fetched files come from
+
+What the local tests need comes from the `tools/fetch-*.py`, each of which pins what it fetches by hash, or by commit for SingleStepTests. They go first to the copies kept on this repo's GitHub release and then to the site a file came from, so a test does not stop working when a site does. `tools/mirror-index.txt` lists the copies with their origins, hashes and terms, and `tools/mirror.py` keeps them: `check` holds the release to the index, `origins` downloads each from its site (about 375 MB) and says which have changed or gone, and `upload` adds to the release what is new in the index. Grant Searle's 6809 BASIC is left out, by the wish on his page, and is only ever fetched from there.
+
 ## Unit and integration tests
 
 Each CPU core has an in-module `mod tests` driving hand-assembled programs over `cpu::testbus::TestBus` (flat 64K plus an IO space, a `watch` counter for operand re-reads, and `run_steps`). These need no ROMs and nothing outside the repo, so they are the bulk of what `cargo test` covers. Several of them pin the deliberate quirks listed in [cores.md](cores.md) and [ray703.md](ray703.md). Derive expected values from the implementation, not from a datasheet, and keep a named test per quirk: those are what a future cleanup would silently break.

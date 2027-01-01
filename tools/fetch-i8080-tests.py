@@ -15,7 +15,8 @@ to the 8080, with the CRCs of real silicon built in so that each group says
 PASS or ERROR. They land in tests/data/i8080/, where `cargo test --release
 -- --ignored i8080_exercisers` (src/cpu/i8080_exer.rs) runs them. They are
 other people's programs under other people's terms, so they are fetched
-rather than kept here, pinned by commit and checked by hash.
+rather than kept here, pinned by commit and checked by hash: from the copies
+on this repo's GitHub release, or from there (tools/mirror.py).
 
     tools/fetch-i8080-tests.py              # download
     tools/fetch-i8080-tests.py --from DIR   # copy from a directory already here
@@ -24,8 +25,9 @@ rather than kept here, pinned by commit and checked by hash.
 import argparse
 import hashlib
 import sys
-import urllib.request
 from pathlib import Path
+
+import mirror
 
 COMMIT = "274ffd700b81baabea99b0963bc1260b67132185"
 URL = f"https://raw.githubusercontent.com/superzazu/8080/{COMMIT}/cpu_tests/"
@@ -48,7 +50,7 @@ def main():
         if args.src:
             data = (Path(args.src) / name).read_bytes()
         else:
-            data = urllib.request.urlopen(URL + name).read()
+            data = mirror.get(URL + name, want)
         digest = hashlib.sha256(data).hexdigest()
         if digest != want:
             print(f"error: {name} hashes to {digest}, not {want}", file=sys.stderr)

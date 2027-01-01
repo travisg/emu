@@ -14,7 +14,8 @@ tree already carries the 6809's (`test/6809/t6809.asm`, which `cargo test`
 reads); the 6800's, the Z80's and as8085's 8080-mode one come from the
 v6.10 release into tests/data/asxxxx/, where `cargo test -- --ignored t6800
 tz80 t8080` finds them.
-The release is a fixed file, so it is pinned by its hash. Only those
+The release is a fixed file, so it is pinned by its hash, and this repo's
+GitHub release has a copy, tried first (tools/mirror.py). Only those
 files are kept; nothing in the archive is built or run.
 
     tools/fetch-asxxxx.py                    # download (~80 MB) and extract
@@ -25,9 +26,10 @@ import argparse
 import hashlib
 import io
 import sys
-import urllib.request
 import zipfile
 from pathlib import Path
+
+import mirror
 
 URL = "https://shop-pdp.net/_ftp/asxxxx/asxv6p10.zip"
 SHA256 = "486eb14b963fb3b8217b9b57c6550a54d895c9177648b9e1dff060fd8c634777"
@@ -48,7 +50,7 @@ def main():
         data = Path(args.zip).read_bytes()
     else:
         print(f"fetching {URL} (~80 MB)")
-        data = urllib.request.urlopen(URL).read()
+        data = mirror.get(URL, SHA256)
     digest = hashlib.sha256(data).hexdigest()
     if digest != SHA256:
         print(f"error: the release hashes to {digest}, not {SHA256}", file=sys.stderr)
