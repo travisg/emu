@@ -106,6 +106,12 @@ Two fields are compared on terms of their own, both named in the test's module d
 
 The negative control is the Z80's H rule on a subtract in place of the 8080's AC: CPUTEST reports an error and 8080EXM fails both `aluop` groups. The core's quirks against the Z80 each have a named test in `i8080.rs` — the fixed flag bits, P as parity after an add, AC on a subtract set when the low digit does *not* borrow (held over every operand pair), ANA's AC from bit 3 of the OR of its operands, DAA always adjusting as after an add, the undocumented opcodes as their documented twins.
 
+## 6800 and 6809 cores
+
+**Neither has a single-step suite to be held to, so `src/cpu/m68xx_ops.rs` is one**, run by `cargo test`: every opcode either part defines, 197 and 268, in every addressing mode, against a second description of the part. That is a table in the shape of the datasheet's, mnemonic by addressing mode with opcodes and cycles, and a model that carries a row out with its flags from the boolean formulae in Motorola's manuals. Each opcode runs from 2048 machine states, and every register, every byte written and its order, the cycle count and the step's result have to agree; an opcode in neither table has to be refused. A failure names the instruction, the state it ran from and what the two made of it.
+
+It is the exception to taking expected values from the implementation: **nothing in the table or the model may be copied from a core**, or it agrees with the core's mistakes. What the datasheets leave undefined is not compared, and the module doc lists it. Interrupts, CWAI, SYNC and WAI past their first step, and the quirks worth a name are the in-module tests' to hold, as are the 6800's `CPX`, whose N and V are the high bytes' subtraction alone (`cpx_takes_n_and_v_from_the_high_bytes`), and where an instruction that goes to itself is a dead end (`a_branch_to_self_is_a_dead_end_only_while_masked`, in each).
+
 ## PDP-8/E core
 
 **The PDP-8 core has DEC's own diagnostics as its reference**, sixteen MAINDEC paper tapes:

@@ -31,6 +31,8 @@ mod z80_dis;
 #[cfg(test)]
 mod asxxxx_check;
 #[cfg(test)]
+mod m68xx_ops;
+#[cfg(test)]
 mod testbus;
 #[cfg(test)]
 mod z80_sst;

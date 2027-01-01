@@ -649,10 +649,6 @@ impl Cpu6800 {
         let t = a ^ b ^ r;
         self.set_cc(CC_V, ((t ^ (t >> 1)) >> 7) & 1 != 0);
     }
-    fn set_v2(&mut self, a: u32, b: u32, r: u32) {
-        let t = a ^ b ^ r;
-        self.set_cc(CC_V, ((t ^ (t >> 1)) >> 15) & 1 != 0);
-    }
     fn set_h(&mut self, a: u32, b: u32, r: u32) {
         self.set_cc(CC_H, ((a ^ b ^ r) >> 4) & 1 != 0);
     }
@@ -673,11 +669,6 @@ impl Cpu6800 {
     fn set_hnzvc1(&mut self, a: u32, b: u32, r: u32) {
         self.set_nzvc1(a, b, r);
         self.set_h(a, b, r);
-    }
-    fn set_nzv2(&mut self, a: u32, b: u32, r: u32) {
-        self.set_n2(r);
-        self.set_z2(r);
-        self.set_v2(a, b, r);
     }
 
     /// V after a shift/rotate is N xor C, computed from the post-operation
@@ -714,6 +705,18 @@ impl Cpu6800 {
             0x1 => false,
             _ => true,
         }
+    }
+
+    /// Go to `target` from the instruction at `at`. An instruction that
+    /// goes to itself is how a program waits for an interrupt, so it is
+    /// only a dead end with I set.
+    fn go(&mut self, at: u16, target: u16) -> StepResult {
+        self.pc = target;
+        if target == at && self.cc_set(CC_I) {
+            eprintln!("infinite loop detected, aborting cpu");
+            return StepResult::InfiniteLoop;
+        }
+        StepResult::Ok
     }
 
     fn push8(&mut self, bus: &mut dyn Bus, val: u8) {
@@ -858,14 +861,15 @@ impl Cpu for Cpu6800 {
             return StepResult::Ok;
         }
 
-        let opcode = self.rd(bus, self.pc);
+        let at = self.pc;
+        let opcode = self.rd(bus, at);
         self.pc = self.pc.wrapping_add(1);
 
         let op = OPS[opcode as usize];
         self.cycles = CYCLES[opcode as usize] as u32;
 
         if op.op == Op::Bad {
-            eprintln!("unhandled opcode {:#04x} at {:#06x}", opcode, self.pc.wrapping_sub(1));
+            eprintln!("unhandled opcode {:#04x} at {:#06x}", opcode, at);
             return StepResult::BadOpcode;
         }
 
@@ -985,7 +989,15 @@ impl Cpu for Cpu6800 {
                 if op.width == 1 {
                     self.set_nzvc1(a, b, r);
                 } else {
-                    self.set_nzv2(a, b, r);
+                    // CPX compares a byte at a time: N and V are the high
+                    // bytes' subtraction alone, with no borrow from the low
+                    // ones, and C is not touched (Programming Reference
+                    // Manual, A-33)
+                    let (ah, bh) = (a >> 8, b >> 8);
+                    let rh = ah.wrapping_sub(bh);
+                    self.set_n1(rh);
+                    self.set_v1(ah, bh, rh);
+                    self.set_z2(r);
                 }
             }
 
@@ -1194,26 +1206,11 @@ impl Cpu for Cpu6800 {
 
             Op::Bra => {
                 if self.test_branch_cond(op.cond) {
-                    // a branch to self is how a program waits for an
-                    // interrupt, so it is only a dead end with I set
-                    if arg == -2 && self.cc & CC_I != 0 {
-                        eprintln!("infinite loop detected, aborting cpu");
-                        result = StepResult::InfiniteLoop;
-                    }
-                    self.pc = (self.pc as i32).wrapping_add(arg) as u16;
+                    result = self.go(at, (self.pc as i32).wrapping_add(arg) as u16);
                 }
             }
 
-            Op::Jmp => {
-                // NOTE: PC here already points past the operand, so this only
-                // fires for a jump to the *next* instruction, not a jump to
-                // self. Preserved as-is from the C++.
-                if arg == self.pc as i32 {
-                    eprintln!("infinite loop detected, aborting cpu");
-                    result = StepResult::InfiniteLoop;
-                }
-                self.pc = arg as u16;
-            }
+            Op::Jmp => result = self.go(at, arg as u16),
 
             Op::Jsr => {
                 let pc = self.pc;
@@ -1843,15 +1840,50 @@ mod tests {
         assert_eq!(bus.mem[0x2011], 0x5a, "looking writes nothing");
     }
 
-    /// A branch to self ends the run only with I set; otherwise it is a
-    /// program waiting for an interrupt.
+    /// A branch or a jump to self ends the run only with I set; otherwise
+    /// it is a program waiting for an interrupt.
     #[test]
     fn a_branch_to_self_is_a_dead_end_only_while_masked() {
-        let (mut cpu, mut bus) = boot(&[0x20, 0xfe]); // bra *
-        assert_eq!(cpu.step(&mut bus), StepResult::InfiniteLoop);
-        cpu.pc = 0xe000;
-        cpu.cc = 0;
-        assert_eq!(cpu.step(&mut bus), StepResult::Ok);
+        for prog in [&[0x20, 0xfe][..], &[0x7e, 0xe0, 0x00], &[0x6e, 0x00]] { // bra *; jmp *; jmp ,x
+            let (mut cpu, mut bus) = boot(prog);
+            cpu.ix = 0xe000;
+            assert_eq!(cpu.step(&mut bus), StepResult::InfiniteLoop, "{prog:02x?}");
+            cpu.cc = 0;
+            assert_eq!(cpu.step(&mut bus), StepResult::Ok, "{prog:02x?}");
+            assert_eq!(cpu.pc, 0xe000);
+        }
+    }
+
+    /// A branch or a jump to the instruction after it just goes there,
+    /// masked or not.
+    #[test]
+    fn a_jump_to_the_next_instruction_goes_on() {
+        for prog in [&[0x20, 0x00][..], &[0x7e, 0xe0, 0x03], &[0x6e, 0x02]] { // bra, jmp, jmp 2,x
+            let (mut cpu, mut bus) = boot(prog);
+            cpu.ix = 0xe000;
+            assert_eq!(cpu.step(&mut bus), StepResult::Ok, "{prog:02x?}");
+            assert_eq!(cpu.pc, 0xe000 + prog.len() as u16);
+        }
+    }
+
+    /// CPX takes N and V from the high bytes alone, without the low bytes'
+    /// borrow, where Z sees all sixteen bits; C stays as it was.
+    #[test]
+    fn cpx_takes_n_and_v_from_the_high_bytes() {
+        for (x, m, want) in [
+            (0x8000u16, 0x0001u16, CC_N), // 0x80 - 0x00; all of it is 0x7fff, V and not N
+            (0x1200, 0x1201, 0),          // the high bytes are equal, if the low ones borrow
+            (0x8000, 0x0100, CC_V),
+            (0x1234, 0x1234, CC_Z),
+            (0x0100, 0x0200, CC_N),
+        ] {
+            for carry in [0, CC_C] {
+                let (mut cpu, mut bus) = boot(&[0x8c, (m >> 8) as u8, m as u8]);
+                (cpu.ix, cpu.cc) = (x, carry);
+                run_steps(&mut cpu, &mut bus, 1);
+                assert_eq!(cpu.cc, want | carry, "{x:04x} - {m:04x}");
+            }
+        }
     }
 
     #[test]

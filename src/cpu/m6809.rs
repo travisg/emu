@@ -756,6 +756,18 @@ impl Cpu6809 {
         }
     }
 
+    /// Go to `target` from the instruction at `at`. An instruction that
+    /// goes to itself is how a program waits for an interrupt, so it is
+    /// only a dead end with both masked.
+    fn go(&mut self, at: u16, target: u16) -> StepResult {
+        self.pc = target;
+        if target == at && self.cc_set(CC_I) && self.cc_set(CC_F) {
+            eprintln!("infinite loop detected, aborting cpu");
+            return StepResult::InfiniteLoop;
+        }
+        StepResult::Ok
+    }
+
     // Stack access. Unlike the 6800, pushes *pre*-decrement and pulls start at
     // the current pointer.
     fn push16(&mut self, bus: &mut dyn Bus, stack: Reg, val: u16) {
@@ -1051,7 +1063,8 @@ impl Cpu for Cpu6809 {
             return StepResult::Ok;
         }
 
-        let mut opcode = bus.read8(self.pc as u32) as usize;
+        let at = self.pc;
+        let mut opcode = bus.read8(at as u32) as usize;
         self.pc = self.pc.wrapping_add(1);
 
         // 0x10 and 0x11 select the second and third opcode pages
@@ -1390,13 +1403,7 @@ impl Cpu for Cpu6809 {
 
             Op::Bra => {
                 if self.test_branch_cond(op.cond) {
-                    // a branch to self is how a program waits for an
-                    // interrupt, so it is only a dead end with both masked
-                    if arg == -2 && self.cc & (CC_I | CC_F) == CC_I | CC_F {
-                        eprintln!("infinite loop detected, aborting cpu");
-                        result = StepResult::InfiniteLoop;
-                    }
-                    self.pc = (self.pc as i32).wrapping_add(arg) as u16;
+                    result = self.go(at, (self.pc as i32).wrapping_add(arg) as u16);
                     // A taken long *conditional* branch is 6, not its base
                     // 5; LBRA (cond 0, always) really is a flat 5.
                     if op.width == 2 && op.cond != 0 {
@@ -1411,15 +1418,7 @@ impl Cpu for Cpu6809 {
                 self.pc = (self.pc as i32).wrapping_add(arg) as u16;
             }
 
-            Op::Jmp => {
-                // as in the 6800 core, PC is already past the operand so this
-                // only catches a jump to the following instruction
-                if arg == self.pc as i32 {
-                    eprintln!("infinite loop detected, aborting cpu");
-                    result = StepResult::InfiniteLoop;
-                }
-                self.pc = arg as u16;
-            }
+            Op::Jmp => result = self.go(at, arg as u16),
 
             Op::Jsr => {
                 let pc = self.pc;
@@ -2077,16 +2076,33 @@ mod tests {
         assert_eq!(&bus.mem[0x8000 - 2..0x8000], &[0xe0, 0x01]);
     }
 
-    /// A branch to self ends the run only with both interrupts masked;
-    /// otherwise it is a program waiting for one.
+    /// A branch or a jump to self ends the run only with both interrupts
+    /// masked; otherwise it is a program waiting for one.
     #[test]
     fn a_branch_to_self_is_a_dead_end_only_while_masked() {
-        let (mut cpu, mut bus) = boot(&[0x20, 0xfe]); // bra *
-        assert_eq!(cpu.step(&mut bus), StepResult::InfiniteLoop);
-        for cc in [0, CC_I, CC_F] {
-            cpu.pc = 0xe000;
-            cpu.cc = cc;
-            assert_eq!(cpu.step(&mut bus), StepResult::Ok, "cc {cc:#04x}");
+        // bra *; lbra *; jmp *; jmp ,x
+        for prog in [&[0x20, 0xfe][..], &[0x16, 0xff, 0xfd], &[0x7e, 0xe0, 0x00], &[0x6e, 0x84]] {
+            let (mut cpu, mut bus) = boot(prog);
+            cpu.x = 0xe000;
+            assert_eq!(cpu.step(&mut bus), StepResult::InfiniteLoop, "{prog:02x?}");
+            for cc in [0, CC_I, CC_F] {
+                cpu.cc = cc;
+                assert_eq!(cpu.step(&mut bus), StepResult::Ok, "{prog:02x?}, cc {cc:#04x}");
+                assert_eq!(cpu.pc, 0xe000);
+            }
+        }
+    }
+
+    /// A branch or a jump to the instruction after it just goes there,
+    /// masked or not.
+    #[test]
+    fn a_jump_to_the_next_instruction_goes_on() {
+        // bra; jmp; jmp 2,x
+        for prog in [&[0x20, 0x00][..], &[0x7e, 0xe0, 0x03], &[0x6e, 0x02]] {
+            let (mut cpu, mut bus) = boot(prog);
+            cpu.x = 0xe000;
+            assert_eq!(cpu.step(&mut bus), StepResult::Ok, "{prog:02x?}");
+            assert_eq!(cpu.pc, 0xe000 + prog.len() as u16);
         }
     }
 
