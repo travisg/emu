@@ -46,7 +46,7 @@
 //! page as the eight-cycle NOP it is on silicon.
 //!
 //! The undocumented side is modelled to the extent SingleStepTests can see
-//! it (`z80_sst.rs`): the flag register's bits 3 and 5 (copies of the
+//! it (`sst.rs`): the flag register's bits 3 and 5 (copies of the
 //! result's, or of the operand's for `CP`, of the address's for `BIT n,
 //! (HL)`), the `Q` latch that `SCF` and `CCF` take them through, the halves
 //! of IX/IY as registers, every `DD CB` operation with its register

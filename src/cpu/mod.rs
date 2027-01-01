@@ -35,7 +35,7 @@ mod m68xx_ops;
 #[cfg(test)]
 mod testbus;
 #[cfg(test)]
-mod z80_sst;
+mod sst;
 #[cfg(test)]
 mod i8080_exer;
 

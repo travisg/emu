@@ -336,7 +336,8 @@ make -C test basic6809-test         # end-to-end: boots BASIC and runs a languag
 `cargo test` needs nothing outside the repo, except for the tests it skips, each of which wants
 something fetched and is run by name with `cargo test --release -- --ignored NAME`:
 
-- `sst`: the Z80 core against the SingleStepTests suite (`tools/fetch-sst.py`)
+- `sst`: the Z80 and 8080 cores against the whole of their SingleStepTests suites, which `cargo test`
+  runs a sample of (`tools/fetch-sst.py`)
 - `i8080_exercisers`: the 8080 core against the CP/M instruction exercisers
   (`tools/fetch-i8080-tests.py`)
 - `pdp8_maindec` and `pdp8_sbc6120`: the PDP-8 core against DEC's MAINDEC tapes, and its 6120

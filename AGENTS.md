@@ -84,8 +84,8 @@ Beyond that, run what covers the change. Build `emu` first: the harnesses run `t
 
 | Change | Run |
 | --- | --- |
-| Z80 core | `cargo test --release -- --ignored sst` (local); `make -C test rc2014-ctc-test`; `rc2014-zex-test` or `kaypro-zex-test` (local, cpmtools) |
-| 8080 core | `cargo test --release -- --ignored i8080_exercisers` (local); `make -C test altair8800-irq-test` |
+| Z80 core | `cargo test --release -- --ignored sst::z80` (local); `make -C test rc2014-ctc-test`; `rc2014-zex-test` or `kaypro-zex-test` (local, cpmtools) |
+| 8080 core | `cargo test --release -- --ignored i8080_exercisers sst::i8080` (local); `make -C test altair8800-irq-test` |
 | 6800 or 6809 core | `cargo test`, whose `m68xx_ops` runs every opcode; `make -C test altair680-irq-test`; `basic6809-test` (local) |
 | PDP-8/E, DECmate II | `cargo test --release -- --ignored pdp8` (local); `make -C test pdp8-os8-test` (local) |
 | 703 core or devices | `make -C test ray703-test ray703-basic-test ray703-fbasic-test ray703-disc-test ray703-boot-test ray703-xray-test ray703-initload-test`; `make -C rex test`; `ray703-diag-test`, `ray703-punch-test`, `ray703-math-test`, `ray703-fortran-test`, `ray703-sym-test`, `ray703-edit-test` (local) |

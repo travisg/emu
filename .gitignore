@@ -42,5 +42,5 @@ __pycache__/
 /disks/*
 !/disks/README.md
 
-# the SingleStepTests suite, converted by tools/fetch-sst.py
+# what the tools/fetch-*.py for the cores' ignored tests leave
 /tests/data/
