@@ -35,8 +35,7 @@ driver: the panel's lamps charged every machine cycle, and the console on
 the VT100's screen rather than the terminal, the session read from the
 debug port's tap, which the screen does not replace. The two compose.
 
-Needs `roms/altair8800/basic8k40.tap` (tools/fetch-roms.py), so it runs
-locally rather than in CI.
+Needs `roms/altair8800/basic8k40.tap` (tools/fetch-roms.py).
 """
 
 import os

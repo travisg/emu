@@ -28,7 +28,7 @@ set -euo pipefail
 # port's commands, each wait a failure if what it waits for does not come
 # (docs/running.md, config files). The emulator's exit status is the verdict.
 #
-# Needs disks/pdp8-os8.rk05 (tools/fetch-roms.py), so it is not run in CI.
+# Needs disks/pdp8-os8.rk05 (tools/fetch-roms.py).
 #
 # PDP8_OS8_PANEL=1 runs it all with both front panels attached, and
 # PDP8_OS8_VT100=1 with the console on the VT100's screen. PDP8_OS8_CPU=8i

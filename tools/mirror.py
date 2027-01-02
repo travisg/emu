@@ -28,6 +28,7 @@ release has is never replaced; the copy of the index there always is.
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -111,8 +112,11 @@ def get(url, digest=None):
 
 
 def release_digests():
-    url = f"https://api.github.com/repos/{REPO}/releases/tags/{TAG}"
-    return {a["name"]: a["digest"].removeprefix("sha256:") for a in json.loads(download(url))["assets"]}
+    request = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/tags/{TAG}")
+    # A CI runner shares its address, and so GitHub's limit for the anonymous.
+    if token := os.environ.get("GH_TOKEN"):
+        request.add_header("Authorization", f"Bearer {token}")
+    return {a["name"]: a["digest"].removeprefix("sha256:") for a in json.loads(download(request))["assets"]}
 
 
 def check(entries):

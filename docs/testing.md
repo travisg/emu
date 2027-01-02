@@ -8,13 +8,13 @@ CI runs `cargo test` and `cargo clippy --all-targets`, clippy for wasm32 (the li
 the disassembler's and the listing verification, the editor syntax check, the launcher's, the RC2014 CTC
 and both Altair IRQ tests, REX's session, the web module's node check and the snapshot harness's own-guest cases
 (`.github/workflows/rust.yml` is the list), none of which needs a third-party ROM image — their guests are built
-from source in this tree, or written into RAM by the harness. The 6809 BASIC
-test stays local because it boots Microsoft BASIC, as do both Altairs',
-the RC2014 BASIC and CP/M ones because they boot the factory rom, and the PDP-8's and the DECmate II's, whose tapes, packs, roms and diskettes are DEC's.
+from source in this tree, or written into RAM by the harness.
+
+A second job beside it, `fetched`, runs what does need somebody else's software or data: the ignored tests, in release, and the harnesses over Raytheon's tapes, OS/8, and both Altairs' and the RC2014's BASIC and CP/M. It starts with `tools/mirror.py check` and fetches the rest off the release below, with nothing cached. Three things stay local: the 6809 BASIC test, whose rom the release does not have; the 6809's validation program, which wants ASxxxx to assemble it; and the exercisers under CP/M on the Kaypro and the RC2014, which take cpmtools and minutes.
 
 ## Where the fetched files come from
 
-What the local tests need comes from the `tools/fetch-*.py`, each of which pins what it fetches by hash, or by commit for SingleStepTests. They go first to the copies kept on this repo's GitHub release and then to the site a file came from, so a test does not stop working when a site does. `tools/mirror-index.txt` lists the copies with their origins, hashes and terms, and `tools/mirror.py` keeps them: `check` holds the release to the index, `origins` downloads each from its site (about 375 MB) and says which have changed or gone, and `upload` adds to the release what is new in the index. Grant Searle's 6809 BASIC is left out, by the wish on his page, and is only ever fetched from there.
+What the local tests need comes from the `tools/fetch-*.py`, each of which pins what it fetches by hash, or by commit for SingleStepTests. They go first to the copies kept on this repo's GitHub release and then to the site a file came from, so a test does not stop working when a site does. `tools/mirror-index.txt` lists the copies with their origins, hashes and terms, and `tools/mirror.py` keeps them: `check` holds the release to the index, `origins` downloads each from its site (about 375 MB) and says which have changed or gone, and `upload` adds to the release what is new in the index, which is to be done before the line is pushed, or CI fails. Grant Searle's 6809 BASIC is left out, by the wish on his page, and is only ever fetched from there.
 
 ## Unit and integration tests
 
@@ -68,7 +68,7 @@ The multiply/divide option is on no tape. The punch and reader test, 390444B, is
 
 ## 703: Raytheon's FORTRAN, math library and SYM I
 
-**Four more harnesses run Raytheon's software off the museum's tapes**, which `tools/fetch-roms.py` puts in `roms/703/tapes`; all are local. `make -C test ray703-fortran-test` (`test/run_ray703_fortran_test.py`) is the paper tape devices' test under period code: it starts the Paper Tape I/O System (DN 393954, the museum site's stand-in for X-RAY: 128 words in words 0-7F, the I/O entry at 44, an absolute loader at 78) and from there the machine does the work — PTIOS's loader reads the Conversational FORTRAN compiler and then its run-time library off the high speed reader, the compiler reads its source off it, one program punches a table and a second reads that tape back — with each tape threaded by the port's `tape` and the punched one torn off by `savetape`. PTIOS enables no interrupt level and asks each device's status word instead, so the session is paced on breakpoints at PTIOS's own entries rather than on the clock, and its module doc is the reference for driving PTIOS and the compiler. `FORTRAN_CONTROL=source`, `=answer` and `=tape` are its negative controls.
+**Four more harnesses run Raytheon's software off the museum's tapes**, which `tools/fetch-roms.py` puts in `roms/703/tapes`. `make -C test ray703-fortran-test` (`test/run_ray703_fortran_test.py`) is the paper tape devices' test under period code: it starts the Paper Tape I/O System (DN 393954, the museum site's stand-in for X-RAY: 128 words in words 0-7F, the I/O entry at 44, an absolute loader at 78) and from there the machine does the work — PTIOS's loader reads the Conversational FORTRAN compiler and then its run-time library off the high speed reader, the compiler reads its source off it, one program punches a table and a second reads that tape back — with each tape threaded by the port's `tape` and the punched one torn off by `savetape`. PTIOS enables no interrupt level and asks each device's status word instead, so the session is paced on breakpoints at PTIOS's own entries rather than on the clock, and its module doc is the reference for driving PTIOS and the compiler. `FORTRAN_CONTROL=source`, `=answer` and `=tape` are its negative controls.
 
 `make -C test ray703-math-test` (`test/run_ray703_math_test.py`) takes the math library tape (DN 392325, relocatable text), has `tools/reload703.py --library` place its twenty-seven modules and fill the references between them, and calls eleven routines over a spread of arguments, each result the host's to a part in ten million. Two routines are run other than as the tape has them, because the tape's modules are not all one revision, and the module doc says which and how; `MATH_CONTROL=unpatched` and `=swapped` are its negative controls. Neither tape uses the multiply/divide option.
 
@@ -90,7 +90,7 @@ The disc has its own end-to-end test on the same harness: `make -C test ray703-d
 
 **The Z80 core has two references.** The first is Frank Cringle's instruction exerciser, run under CP/M on the Kaypro: `make -C test kaypro-zex-test` (`test/run_kaypro_zex_test.py`) boots the stock floppy's CP/M with `zexdoc.com` and `zexall.com` put on a scratch copy of it by cpmtools, drives the machine headless over the debug port, transcribes the console at the BDOS entry (the Kaypro's console is its screen, which the port's output tap never sees), and requires every group to print OK. zexdoc checks the documented flags, zexall the undocumented bits 3 and 5 as well, and both pass — every group of both, 67 each.
 
-A group is one instruction over a few thousand register and memory combinations, CRC'd against real silicon, so a failure names the instruction and nothing finer; from there it is the flag tables (The Undocumented Z80 Documented, and memptr_eng.txt for the MEMPTR leak). It needs the Kaypro ROMs, the floppy and `disks/cpm/` (all from `tools/fetch-roms.py`) plus `cpmtools`, so it is local like the 6809 one, and it wants the release binary: zexall is billions of instructions, minutes flat out and most of an hour in a debug build (`ZEX_PROGRAMS=zexdoc` for the short form).
+A group is one instruction over a few thousand register and memory combinations, CRC'd against real silicon, so a failure names the instruction and nothing finer; from there it is the flag tables (The Undocumented Z80 Documented, and memptr_eng.txt for the MEMPTR leak). It needs the Kaypro ROMs, the floppy and `disks/cpm/` (all from `tools/fetch-roms.py`) plus `cpmtools`, so it is local, and it wants the release binary: zexall is billions of instructions, minutes flat out and most of an hour in a debug build (`ZEX_PROGRAMS=zexdoc` for the short form).
 
 Ian Bartholomew's 8080 exerciser fails on this core in every group, as it does on a real Z80: the 8080 hardwires flag bits 1, 3 and 5, and CRCs the flag byte.
 
@@ -176,7 +176,7 @@ Each disassembler is written from its datasheet's opcode map rather than from it
 
 Two things it has to know about the guest: BASIC checks for a break between the lines it prints and that check eats a waiting character, so type-ahead typed while it is printing disappears — the harness paces each line on its echo, as a typist would (the SIO's flow control keeps a paste from overrunning, but not from being read by the wrong routine); and this rom's BASIC cannot run a `FOR` unattended — its `FOR` enters the break check with A=1, which the SIO/2 rom's RST 18 takes as "check channel B", whose buffer count cell is a byte of BASIC's own workspace and reads as a waiting character, so the read that follows blocks on channel A until a key is pressed. That is the rom's behaviour on real hardware too (the emulator runs the bytes it is given), and the test program loops with `IF`/`GOTO` instead.
 
-Needs `roms/rc2014/24886009.BIN` from `tools/fetch-roms.py`, so it is local like the 6809 one.
+Needs `roms/rc2014/24886009.BIN` from `tools/fetch-roms.py`.
 
 ## RC2014 CP/M and CTC
 

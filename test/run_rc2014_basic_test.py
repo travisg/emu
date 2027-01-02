@@ -29,8 +29,7 @@ factory image fails at the byte check of the handler before anything is
 typed, and a core that accepts an interrupt right after `EI` fails the
 return-address check on the second character of the first line.
 
-Needs `roms/rc2014/24886009.BIN` (tools/fetch-roms.py), so it runs locally
-rather than in CI.
+Needs `roms/rc2014/24886009.BIN` (tools/fetch-roms.py).
 """
 
 import os

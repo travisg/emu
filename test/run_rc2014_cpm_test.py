@@ -24,7 +24,7 @@ one (`CF_IMAGE` at a blank file) never reaches the `A>` prompt, and a card
 that dropped writes fails the check of the image afterwards.
 
 Needs `roms/rc2014/24886009.BIN` and `disks/rc2014-cf.img`
-(tools/fetch-roms.py), so it runs locally rather than in CI.
+(tools/fetch-roms.py).
 """
 
 import os

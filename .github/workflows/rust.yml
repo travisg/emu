@@ -41,8 +41,8 @@ jobs:
 
     # The 703 guests are built from source in this tree with stdlib python, and
     # the harnesses need only python3 and, for the shell ones, script(1), so
-    # these run without any third-party ROM image. The 6809 BASIC test does
-    # need one and stays local.
+    # these run without any third-party ROM image. Those that need one are in
+    # the other job.
     # The assembler first, on its own: its literals and its warnings.
     - name: 703 assembler test
       run: make -C test ray703-asm-test
@@ -113,3 +113,60 @@ jobs:
     # Save states, on the machines whose guests the harness writes itself.
     - name: Snapshot test
       run: make -C test snapshot-test
+
+  # The tests that need somebody else's software or data: the cores against
+  # the suites and diagnostics that are their references, and the machines
+  # against the software they ran. All of it comes off this repo's own
+  # GitHub release (tools/mirror-index.txt), so nothing is cached. The paths
+  # given to fetch-roms.py leave out the 6809 BASIC, which the release does
+  # not have: it would be a download from its author's page every run.
+  fetched:
+    runs-on: ubuntu-latest
+    env:
+      EMU_BIN: ${{ github.workspace }}/target/release/emu
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install SDL2
+      run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+
+    # First, since a file the release lacks is one the fetch scripts would
+    # go to its origin for. A new line in the index wants its upload before
+    # the push.
+    - name: The release holds what the index says
+      run: tools/mirror.py check
+      env:
+        GH_TOKEN: ${{ github.token }}
+
+    - name: Fetch the images
+      run: tools/fetch-roms.py roms/703 roms/altair8800 roms/decmate2 roms/mits680b roms/rc2014 disks
+
+    - name: Fetch the cores' test data
+      run: |
+        tools/fetch-i8080-tests.py
+        tools/fetch-pdp8-maindec.py
+        tools/fetch-asxxxx.py
+        tools/fetch-sst.py
+
+    - name: Build
+      run: cargo build --release --verbose
+
+    # All the ignored tests but the 6809's validation program, which has to
+    # be assembled with ASxxxx.
+    - name: Ignored tests
+      run: cargo test --release -- --ignored --skip m6809_cputest
+
+    - name: Raytheon's software on the 703
+      run: >
+        make -C test ray703-diag-test ray703-punch-test ray703-math-test
+        ray703-fortran-test ray703-sym-test ray703-edit-test
+        ray703-disasm-test
+
+    - name: PDP-8 OS/8
+      run: make -C test pdp8-os8-test
+
+    - name: Altair and RC2014 BASIC and CP/M
+      run: >
+        make -C test altair680-basic-test altair8800-basic-test
+        altair8800-cpm-test rc2014-basic-test rc2014-cpm-test

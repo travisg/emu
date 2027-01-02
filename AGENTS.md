@@ -80,21 +80,21 @@ cargo clippy --all-targets       # kept clean; CI denies warnings
 cargo clippy --lib --target wasm32-unknown-unknown    # when touching what the library shares with the web
 ```
 
-Beyond that, run what covers the change. Build `emu` first: the harnesses run `target/debug/emu` unless `EMU_BIN` names another, and neither `cargo clippy` nor `cargo test --lib` rebuilds it. "Local" ones need images or data from a `tools/fetch-*.py`, and CI does not run them.
+Beyond that, run what covers the change. Build `emu` first: the harnesses run `target/debug/emu` unless `EMU_BIN` names another, and neither `cargo clippy` nor `cargo test --lib` rebuilds it. "Fetched" ones need images or data from a `tools/fetch-*.py`, and CI runs them; it does not run the "local" ones.
 
 | Change | Run |
 | --- | --- |
-| Z80 core | `cargo test --release -- --ignored sst::z80` (local); `make -C test rc2014-ctc-test`; `rc2014-zex-test` or `kaypro-zex-test` (local, cpmtools) |
-| 8080 core | `cargo test --release -- --ignored i8080_exercisers sst::i8080` (local); `make -C test altair8800-irq-test` |
+| Z80 core | `cargo test --release -- --ignored sst::z80` (fetched); `make -C test rc2014-ctc-test`; `rc2014-zex-test` or `kaypro-zex-test` (local, cpmtools) |
+| 8080 core | `cargo test --release -- --ignored i8080_exercisers sst::i8080` (fetched); `make -C test altair8800-irq-test` |
 | 6800 or 6809 core | `cargo test`, whose `m68xx_ops` runs every opcode; `cargo test -- --ignored m6809_cputest` (local); `make -C test altair680-irq-test`; `basic6809-test` (local) |
-| PDP-8/E, DECmate II | `cargo test --release -- --ignored pdp8` (local); `make -C test pdp8-os8-test` (local) |
-| 703 core or devices | `make -C test ray703-test ray703-basic-test ray703-fbasic-test ray703-disc-test ray703-boot-test ray703-xray-test ray703-initload-test`; `make -C rex test`; `ray703-diag-test`, `ray703-punch-test`, `ray703-math-test`, `ray703-fortran-test`, `ray703-sym-test`, `ray703-edit-test` (local) |
-| a disassembler | `cargo test -- --ignored t6800 tz80 t8080` (local); `make -C test ray703-dis-test` |
+| PDP-8/E, DECmate II | `cargo test --release -- --ignored pdp8` (fetched); `make -C test pdp8-os8-test` (fetched) |
+| 703 core or devices | `make -C test ray703-test ray703-basic-test ray703-fbasic-test ray703-disc-test ray703-boot-test ray703-xray-test ray703-initload-test`; `make -C rex test`; `ray703-diag-test`, `ray703-punch-test`, `ray703-math-test`, `ray703-fortran-test`, `ray703-sym-test`, `ray703-edit-test` (fetched) |
+| a disassembler | `cargo test -- --ignored t6800 tz80 t8080` (fetched); `make -C test ray703-dis-test` |
 | `tools/asm703.py` | `make -C test ray703-asm-test ray703-verify`; `make -C rex reloc-check asm-test`, since `rex/util/asm.asm` is the same language; if a mnemonic changed, `make -C tools/editor` |
 | a device's state, or `src/snapshot.rs` | `make -C test snapshot-test` |
 | the launcher | `make -C test launcher-test` |
 | `web/`, or a view the pages draw | `make -C web check` |
-| a machine's boot or console | its BASIC or CP/M harness: `make -C test altair680-basic-test`, `altair8800-basic-test`, `altair8800-cpm-test`, `rc2014-basic-test`, `rc2014-cpm-test` (local) |
+| a machine's boot or console | its BASIC or CP/M harness: `make -C test altair680-basic-test`, `altair8800-basic-test`, `altair8800-cpm-test`, `rc2014-basic-test`, `rc2014-cpm-test` (fetched) |
 
 Windows have no automated end-to-end test but the `screenshot` command's, which is also how to look at one (`--do 'screenshot vt100 /tmp/a.png'`, with `SDL_VIDEODRIVER=dummy` where there is no display); `docs/testing.md` ends with what to check by hand for each.
 

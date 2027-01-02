@@ -18,7 +18,7 @@ checked of each:
 - it is exactly what writing it again gives, so that what is in it is
   what its notes and its runs say and nothing was edited in by hand.
 
-The tapes are in roms/703/tapes (tools/fetch-roms.py), so it is local. The
+The tapes are in roms/703/tapes (tools/fetch-roms.py). The
 second check needs the emulator, whose disassembler the tool uses.
 
 Negative controls, each of which must FAIL: DISASM_CONTROL=operand (one

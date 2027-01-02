@@ -37,7 +37,7 @@ session read from the debug port's tap, which the screen does not replace;
 the two compose.
 
 Needs `roms/mits680b/mits680b.bin` and `roms/mits680b/basic680.s19`
-(tools/fetch-roms.py), so it runs locally rather than in CI.
+(tools/fetch-roms.py).
 """
 
 import os

@@ -63,23 +63,23 @@ the terminal, and which opens a pty of its own with python's `pty`.
     make -C test ray703-blank-disc   # a blank platter on unit 0
 
 The two Altair IRQ ones, the CTC one, the launcher's and the 703 ones but those that run
-Raytheon's tapes need nothing outside the repo, and CI runs them; the 6809 one, both Altairs' BASIC ones, the
+Raytheon's tapes need nothing outside the repo; the 6809 one, both Altairs' BASIC ones, the
 Altair 8800's CP/M one, the PDP-8's, the RC2014 BASIC, CP/M and exerciser ones and the Kaypro's need images from
-outside it and run locally. The snapshot one is both: CI runs its cases
+outside it. CI runs them all but the 6809 one and the exercisers, which are local. The snapshot one is both: CI runs its cases
 whose guests the tree builds, the 8800's floppy controller mid-sector
 among them, and `SNAPSHOT_MACHINES` adds the 6809, both Altairs' tape,
 the 8800's CP/M boot, RC2014 and Kaypro ones, which need the images. REX's session is
 `make -C rex test`, under its own directory. The 703 diagnostics, math
 library, FORTRAN and SYM I are Raytheon's paper tapes, `roms/703/diag` and
-`roms/703/tapes` from `tools/fetch-roms.py`, and run locally. The 6809 one
+`roms/703/tapes` from `tools/fetch-roms.py`. The 6809 one
 boots Microsoft BASIC, so it needs `roms/6809/BASIC.HEX` in place
 (`tools/fetch-roms.py`) and runs only locally. The RC2014 BASIC one boots the
-factory rom's BASIC, `roms/rc2014/24886009.BIN` from the same script, and
-is local likewise; it is also the Z80 core's interrupt test, since every
+factory rom's BASIC, `roms/rc2014/24886009.BIN` from the same script; it
+is also the Z80 core's interrupt test, since every
 character typed at that machine is an SIO interrupt. The RC2014 CP/M one
 boots the same rom's monitor into CP/M off `disks/rc2014-cf.img`, also from
 the script, on a scratch copy of it. The CTC one writes its program into RAM
-itself under a rom of zeros, so it is not local. The RC2014 exerciser one
+itself under a rom of zeros. The RC2014 exerciser one
 needs the card, `disks/cpm/` and `cpmtools`, like the Kaypro one below, and
 `diskdefs` here is the card's geometry for cpmtools. The Kaypro one boots CP/M
 off the stock floppy with the Kaypro ROMs, needs `cpmtools` to put the

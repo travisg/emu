@@ -31,6 +31,11 @@ An image already in place is verified, never overwritten: a mismatch is
 reported and the file left alone, because the copy on disk may be the good one
 and the manifest stale.
 
+Arguments are the images wanted, or directories of them, as the manifest has
+their paths; with none it is all of them.
+
+    tools/fetch-roms.py roms/703 disks/pdp8-os8.rk05
+
 --dry-run says what would be done for each image and does none of it. It
 hashes what is on disk and in the archive but never goes to the network, so
 "would download" is no promise that the URL answers.
@@ -158,13 +163,22 @@ def download(url, member, dest, digest, unreachable):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-n", "--dry-run", action="store_true", help="say what would be fetched, and fetch nothing")
+    parser.add_argument("path", nargs="*", help="an image or a directory of them, such as roms/703; default all")
     args = parser.parse_args()
+
+    entries = read_manifest()
+    wanted = [p.rstrip("/") for p in args.path]
+    for p in wanted:
+        if not any(e[0] == p or e[0].startswith(p + "/") for e in entries):
+            parser.error(f"the manifest has nothing at {p}")
+    if wanted:
+        entries = [e for e in entries if any(e[0] == p or e[0].startswith(p + "/") for p in wanted)]
 
     archive = os.environ.get("EMU_ROM_ARCHIVE", DEFAULT_ARCHIVE)
     missing = []
     unreachable = set()
 
-    for relpath, digest, url, candidates in read_manifest():
+    for relpath, digest, url, candidates in entries:
         dest = ROOT / relpath
         if dest.exists():
             if sha256(dest) == digest:

@@ -28,7 +28,7 @@ a blank disk in drive 0, which the loader never boots (no `A>`), and
 =readonly makes B's copy read-only, so the save never reaches its image.
 
 Needs `roms/altair8800/dbl.hex` and `disks/altair8800-cpm.dsk`
-(tools/fetch-roms.py), so it runs locally rather than in CI.
+(tools/fetch-roms.py).
 """
 
 import os
